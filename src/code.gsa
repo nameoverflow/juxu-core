@@ -1,0 +1,271 @@
+// Base-27 positional encoding for 1..=5 letter fixed codes (`PackedCode`),
+// 2-letter Wubi stems (`Stem2`), Cangjie radical glyphs, wildcard expansion,
+// and 1..=6 letter Pinyin syllable encoding (`PackedPinyin`).
+
+use std.option.{Option, Some, None}
+use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr}
+use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
+use util.{utf8Next, bufPushCodepoint}
+
+pub def b0(): Int = 531441   // 27^4
+pub def b1(): Int = 19683    // 27^3
+pub def b2(): Int = 729      // 27^2
+pub def b3(): Int = 27
+pub def maxPackedCode(): Int = 14348906
+
+pub data PackedCode {
+    MkPackedCode { raw: Int },
+}
+
+pub def packedEmpty(): PackedCode = MkPackedCode { raw: 0 }
+
+pub def packedFromAscii(s: String): Option PackedCode = {
+    let n = strLen(s);
+    if (n <= 0 || n > 5) None
+    else {
+        let acc = cellNew(0);
+        let ok = cellNew(true);
+        let i = cellNew(0);
+        while (cellGet(i) < n && cellGet(ok)) {
+            let idx = cellGet(i);
+            let b = strByteAt(s, idx);
+            let d =
+                if (b >= 97 && b <= 122) b - 96
+                else if (b >= 65 && b <= 90) b - 64
+                else 0;
+            if (d == 0) {
+                cellSet(ok, false)
+            } else {
+                let w =
+                    if (idx == 0) b0()
+                    else if (idx == 1) b1()
+                    else if (idx == 2) b2()
+                    else if (idx == 3) b3()
+                    else 1;
+                cellSet(acc, cellGet(acc) + d * w)
+            };
+            cellSet(i, idx + 1)
+        };
+        if (cellGet(ok)) Some(MkPackedCode { raw: cellGet(acc) }) else None
+    }
+}
+
+pub def packedIsEmpty(c: PackedCode): Bool = c.raw == 0
+
+pub def packedDigits(c: PackedCode): (Int, Int, Int, Int, Int) = {
+    let v = c.raw;
+    let d0 = v / b0();
+    let r0 = v % b0();
+    let d1 = r0 / b1();
+    let r1 = r0 % b1();
+    let d2 = r1 / b2();
+    let r2 = r1 % b2();
+    let d3 = r2 / b3();
+    let d4 = r2 % b3();
+    (d0, d1, d2, d3, d4)
+}
+
+pub def packedLen(c: PackedCode): Int = {
+    let (d0, d1, d2, d3, d4) = packedDigits(c);
+    if (d0 == 0) 0
+    else if (d1 == 0) 1
+    else if (d2 == 0) 2
+    else if (d3 == 0) 3
+    else if (d4 == 0) 4
+    else 5
+}
+
+pub def packedAsString(c: PackedCode): String = {
+    let (d0, d1, d2, d3, d4) = packedDigits(c);
+    let b = bufNew();
+    if (d0 > 0) {
+        bufPushByte(b, 96 + d0);
+        if (d1 > 0) {
+            bufPushByte(b, 96 + d1);
+            if (d2 > 0) {
+                bufPushByte(b, 96 + d2);
+                if (d3 > 0) {
+                    bufPushByte(b, 96 + d3);
+                    if (d4 > 0) bufPushByte(b, 96 + d4) else ()
+                } else ()
+            } else ()
+        } else ()
+    } else ();
+    bufToString(b)
+}
+
+pub def packedPrefixRange(c: PackedCode): (PackedCode, PackedCode) = {
+    let n = packedLen(c);
+    let hiTail =
+        if (n == 0) maxPackedCode()
+        else if (n == 1) 26 * b1() + 26 * b2() + 26 * b3() + 26
+        else if (n == 2) 26 * b2() + 26 * b3() + 26
+        else if (n == 3) 26 * b3() + 26
+        else if (n == 4) 26
+        else 0;
+    (c, MkPackedCode { raw: c.raw + hiTail })
+}
+
+pub def isCjkIdeograph(cp: Int): Bool =
+    (cp >= 19968 && cp <= 40959)       // 0x4E00..=0x9FFF
+    || (cp >= 13312 && cp <= 19903)    // 0x3400..=0x4DBF
+    || (cp >= 131072 && cp <= 205743)  // 0x20000..=0x323AF
+    || (cp >= 63744 && cp <= 64255)    // 0xF900..=0xFAFF
+    || cp == 12295                     // 0x3007 '〇'
+
+pub def cangjieRadicalStr(b: Int): Option String = {
+    let idx =
+        if (b >= 97 && b <= 122) b - 97
+        else if (b >= 65 && b <= 90) b - 65
+        else -1;
+    if (idx == 0) Some("日")
+    else if (idx == 1) Some("月")
+    else if (idx == 2) Some("金")
+    else if (idx == 3) Some("木")
+    else if (idx == 4) Some("水")
+    else if (idx == 5) Some("火")
+    else if (idx == 6) Some("土")
+    else if (idx == 7) Some("竹")
+    else if (idx == 8) Some("戈")
+    else if (idx == 9) Some("十")
+    else if (idx == 10) Some("大")
+    else if (idx == 11) Some("中")
+    else if (idx == 12) Some("一")
+    else if (idx == 13) Some("弓")
+    else if (idx == 14) Some("人")
+    else if (idx == 15) Some("心")
+    else if (idx == 16) Some("手")
+    else if (idx == 17) Some("口")
+    else if (idx == 18) Some("尸")
+    else if (idx == 19) Some("廿")
+    else if (idx == 20) Some("山")
+    else if (idx == 21) Some("女")
+    else if (idx == 22) Some("田")
+    else if (idx == 23) Some("難")
+    else if (idx == 24) Some("卜")
+    else if (idx == 25) Some("重")
+    else None
+}
+
+pub def cangjieRadicalsStr(code: String): String = {
+    let out = bufNew();
+    let n = strLen(code);
+    let pos = cellNew(0);
+    while (cellGet(pos) < n) {
+        let (cp, next) = utf8Next(code, cellGet(pos));
+        if (cp < 128) {
+            match cangjieRadicalStr(cp) {
+                Some(r) -> bufPushStr(out, r),
+                None -> bufPushByte(out, cp),
+            }
+        } else {
+            bufPushCodepoint(out, cp)
+        };
+        cellSet(pos, next)
+    };
+    bufToString(out)
+}
+
+pub data Stem2 {
+    MkStem2 { raw: Int },
+}
+
+pub def stem2FromAscii(s: String): Option Stem2 = {
+    let n = strLen(s);
+    if (n <= 0) None
+    else {
+        let b0 = strByteAt(s, 0);
+        let d0 = stemDigit(b0);
+        if (d0 == 0) None
+        else {
+            let d1 = if (n >= 2) stemDigit(strByteAt(s, 1)) else d0;
+            if (d1 == 0) None
+            else Some(MkStem2 { raw: (d0 << 8) | d1 })
+        }
+    }
+}
+
+def stemDigit(b: Int): Int =
+    if (b >= 97 && b <= 121) b - 96
+    else if (b >= 65 && b <= 89) b - 64
+    else 0
+
+pub def stem2First(s: Stem2): Int = (s.raw >> 8) & 255
+pub def stem2Second(s: Stem2): Int = s.raw & 255
+
+pub def stem2IsValid(s: Stem2): Bool = {
+    let f = stem2First(s);
+    let sc = stem2Second(s);
+    f >= 1 && f <= 25 && sc >= 1 && sc <= 25
+}
+
+pub def composePhraseCode(stems: Vec Stem2): Option PackedCode = {
+    let n = vecLen(stems);
+    if (n < 2) None
+    else {
+        let s0 = vecGetOr(stems, 0, MkStem2 { raw: 0 });
+        let s1 = vecGetOr(stems, 1, MkStem2 { raw: 0 });
+        let (d0, d1, d2, d3) =
+            if (n == 2) (stem2First(s0), stem2Second(s0), stem2First(s1), stem2Second(s1))
+            else if (n == 3) {
+                let s2 = vecGetOr(stems, 2, MkStem2 { raw: 0 });
+                (stem2First(s0), stem2First(s1), stem2First(s2), stem2Second(s2))
+            } else {
+                let s2 = vecGetOr(stems, 2, MkStem2 { raw: 0 });
+                let sn = vecGetOr(stems, n - 1, MkStem2 { raw: 0 });
+                (stem2First(s0), stem2First(s1), stem2First(s2), stem2First(sn))
+            };
+        if (d0 < 1 || d0 > 25 || d1 < 1 || d1 > 25 || d2 < 1 || d2 > 25 || d3 < 1 || d3 > 25) None
+        else Some(MkPackedCode { raw: d0 * b0() + d1 * b1() + d2 * b2() + d3 * b3() })
+    }
+}
+
+pub def expandWildcards(code: String): Vec PackedCode = {
+    let out: Vec PackedCode = vecNew();
+    let n = strLen(code);
+    if (n <= 0 || n > 4) out
+    else {
+        let zCount = cellNew(0);
+        let i = cellNew(1);
+        while (cellGet(i) < n) {
+            if (strByteAt(code, cellGet(i)) == 122) cellSet(zCount, cellGet(zCount) + 1) else ();
+            cellSet(i, cellGet(i) + 1)
+        };
+        let zc = cellGet(zCount);
+        if (zc == 0 || zc > 2) {
+            match packedFromAscii(code) {
+                Some(p) -> vecPush(out, p),
+                None -> (),
+            };
+            out
+        } else {
+            let buf = ptrAllocBytes(4);
+            let k = cellNew(0);
+            while (cellGet(k) < n) {
+                ptrSetByte(buf, cellGet(k), strByteAt(code, cellGet(k)));
+                cellSet(k, cellGet(k) + 1)
+            };
+            expandDfs(0, n, buf, out);
+            out
+        }
+    }
+}
+
+def expandDfs(pos: Int, len: Int, buf: Ptr, out: Vec PackedCode): Void =
+    if (pos == len) {
+        let s = ptrSliceToString(buf, len);
+        match packedFromAscii(s) {
+            Some(p) -> vecPush(out, p),
+            None -> (),
+        }
+    } else if (pos > 0 && ptrByteAt(buf, pos) == 122) {
+        let c = cellNew(97);
+        while (cellGet(c) <= 121) {
+            ptrSetByte(buf, pos, cellGet(c));
+            expandDfs(pos + 1, len, buf, out);
+            cellSet(c, cellGet(c) + 1)
+        };
+        ptrSetByte(buf, pos, 122)
+    } else {
+        expandDfs(pos + 1, len, buf, out)
+    }

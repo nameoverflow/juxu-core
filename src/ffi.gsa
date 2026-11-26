@@ -1,0 +1,715 @@
+// C FFI implementation layer (`ffi`):
+// implements all 51 `gs_juxu_*` operations called by `csrc/juxu_ffi_shim.c`,
+// state/action JSON serialization, layout/touch-profile marshaling, and GC handle management.
+
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr}
+use std.map.{StrMap, MkStrMap, strMapLen}
+use std.buf.{StringBuf, bufWithCap, bufPushByte, bufPushStr, bufPushInt, bufToString}
+use std.str.{intToStr, boolToStr}
+use std.math.{abs}
+use util.{fmtFloat, fmtFloat3, minInt, vecSortBy}
+use code.{packedAsString}
+use config.{
+    CandidateOrientation, Vertical,
+    schemaId, schemaFromId, schemaDisplayName, schemaIsPinyin,
+    configToTomlString, configFromTomlStr, configToJsonString, configFromJsonStr,
+    configTomlToJson, configJsonToToml, configLoadFile, configSaveFile,
+}
+use format.{dictOpenMmap, auxOpenMmap, encodePhrase}
+use pinyin_dict.{pinyinDictOpenMmap}
+use english.{enDictOpenMmap}
+use emoji.{emojiTableOpenMmap}
+use json_out.{pushJsonStr, pushCandidatesJson}
+use typo.{
+    TouchKeyOffset, MkTouchKeyOffset,
+    clampKeyTouchOffset, touchProfileReset, touchProfileGetKey, touchProfileSetKey,
+    touchProfileGetT9Key, keyLayoutSetQwerty, keyLayoutSetT9,
+}
+use user_data.{
+    UserPhrase, MkUserPhrase,
+    userStoreSeq, userStoreIsDirty, userStoreSetDirty,
+    userStoreRemovePhrase, userStoreToTsvString, userStoreFromTsvStr, userStoreLoadFile,
+}
+use engine.{
+    JuxuEngine, EngineOutput, MkEngineOutput, emptyOutput,
+    engineDefault, engineActiveDict, engineIsT9PinyinMode,
+    engineCurrentPage, engineTotalPages, enginePageCandidatesJson, engineAllCandidatesJson,
+    enginePreedit, engineSegmentedCode, engineDrainEvalLogJsonl,
+    engineSetRecentContext, engineResetQuoteState, engineAcceptPrediction, enginePredictNextWords,
+    engineLoadDict, engineRetainOnlySchemaDict, engineLoadPinyinDict,
+    engineLoadEnglishDict, engineLoadEmojiTable, engineSetAux,
+    engineSetConfig, engineSetUserStore, engineSyncContinuationsForExport,
+    engineAddUserPhrase, engineT9SyllableOptions, engineT9LockedPrefix, engineLockT9Syllable,
+    engineT9NextKeyMaskAndPriors, engineNextKeyMaskAndPriors,
+    engineClearComposition, engineTrimIdleMemory, engineAbandonComposition,
+    engineNotifyPostCommitBackspace, enginePagePrev, enginePageNext,
+    engineToggleAsciiMode, engineCommitPending,
+    engineSelectPageCandidate, engineSelectAbsCandidate,
+    enginePushTouchLetter, enginePushTouchT9, engineHandleKeyEvent,
+}
+
+// ============================================================================
+// Handle Helpers
+// ============================================================================
+
+def getEngine(h: Int64): JuxuEngine = gcHandleGet(h)
+
+def isFiniteFloat(v: Float): Bool =
+    v == v && v > -1.0e30 && v < 1.0e30
+
+def strCmpLex(a: String, b: String): Int = {
+    let la = strLen(a);
+    let lb = strLen(b);
+    let lim = minInt(la, lb);
+    let i = cellNew(0);
+    let diff = cellNew(0);
+    while (cellGet(i) < lim && cellGet(diff) == 0) {
+        let ba = strByteAt(a, cellGet(i));
+        let bb = strByteAt(b, cellGet(i));
+        if (ba != bb) cellSet(diff, ba - bb) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    let d = cellGet(diff);
+    if (d != 0) d else la - lb
+}
+
+// ============================================================================
+// State & Action JSON Serialization
+// ============================================================================
+
+def serializeActionAndState(eng: JuxuEngine, actOpt: Option EngineOutput): String = {
+    let j = bufWithCap(1024);
+    bufPushByte(j, 123); // '{'
+    let consumed = match actOpt { Some(a) -> a.consumed, None -> false };
+    let bell = match actOpt { Some(a) -> a.bell, None -> false };
+    let commit = match actOpt { Some(a) -> a.commitText, None -> "" };
+    let notice = match actOpt { Some(a) -> a.notice, None -> "" };
+    let includeTouchOffsets = match actOpt { Some(a) -> strLen(a.commitText) > 0, None -> true };
+
+    let cfg = cellGet(eng.config);
+    let user = cellGet(eng.user);
+
+    bufPushStr(j, "\"consumed\":");
+    bufPushStr(j, boolToStr(consumed));
+    bufPushStr(j, ",\"bell\":");
+    bufPushStr(j, boolToStr(bell));
+    bufPushStr(j, ",\"asciiMode\":");
+    bufPushStr(j, boolToStr(cellGet(eng.asciiMode)));
+    bufPushStr(j, ",\"schemaId\":");
+    bufPushInt(j, schemaId(cfg.schema));
+    bufPushStr(j, ",\"page\":");
+    bufPushInt(j, engineCurrentPage(eng));
+    bufPushStr(j, ",\"totalPages\":");
+    bufPushInt(j, engineTotalPages(eng));
+    bufPushStr(j, ",\"vertical\":");
+    bufPushStr(j, boolToStr(cfg.orientation == Vertical));
+
+    bufPushStr(j, ",\"schemaName\":");
+    pushJsonStr(j, schemaDisplayName(cfg.schema));
+    bufPushStr(j, ",\"commitText\":");
+    pushJsonStr(j, commit);
+    bufPushStr(j, ",\"preedit\":");
+    pushJsonStr(j, enginePreedit(eng));
+    bufPushStr(j, ",\"segmentedCode\":");
+    pushJsonStr(j, engineSegmentedCode(eng));
+    bufPushStr(j, ",\"notice\":");
+    pushJsonStr(j, notice);
+
+    let calibratedKeys = cellNew(0);
+    let ki = cellNew(0);
+    while (cellGet(ki) < 26) {
+        if (touchProfileGetKey(user.touchProfile, cellGet(ki)).samples > 0) {
+            cellSet(calibratedKeys, cellGet(calibratedKeys) + 1)
+        } else ();
+        cellSet(ki, cellGet(ki) + 1)
+    };
+    let calCount = cellGet(calibratedKeys);
+    let (validMask, priors) = engineNextKeyMaskAndPriors(eng);
+
+    bufPushStr(j, ",\"userPhraseCount\":");
+    bufPushInt(j, strMapLen(user.phrases));
+    bufPushStr(j, ",\"calibratedKeyCount\":");
+    bufPushInt(j, calCount);
+    bufPushStr(j, ",\"validNextMask\":");
+    bufPushInt(j, validMask);
+    bufPushStr(j, ",\"nextKeyPriors\":[");
+    let pi = cellNew(0);
+    while (cellGet(pi) < 26) {
+        if (cellGet(pi) > 0) bufPushByte(j, 44) else ();
+        bufPushInt(j, vecGetOr(priors, cellGet(pi), 100));
+        cellSet(pi, cellGet(pi) + 1)
+    };
+    bufPushByte(j, 93); // ']'
+
+    if (includeTouchOffsets && calCount > 0) {
+        bufPushStr(j, ",\"touchOffsets\":[");
+        let ti = cellNew(0);
+        while (cellGet(ti) < 26) {
+            if (cellGet(ti) > 0) bufPushByte(j, 44) else ();
+            let tk = touchProfileGetKey(user.touchProfile, cellGet(ti));
+            if (tk.samples == 0 || (abs(tk.dx) < 1.0e-4 && abs(tk.dy) < 1.0e-4)) {
+                bufPushStr(j, "0,0")
+            } else {
+                bufPushStr(j, fmtFloat3(tk.dx));
+                bufPushByte(j, 44);
+                bufPushStr(j, fmtFloat3(tk.dy))
+            };
+            cellSet(ti, cellGet(ti) + 1)
+        };
+        bufPushByte(j, 93)
+    } else ();
+
+    if (engineIsT9PinyinMode(eng)) {
+        let (t9Mask, t9Priors) = engineT9NextKeyMaskAndPriors(eng);
+        bufPushStr(j, ",\"t9Mode\":true,\"t9ValidNextMask\":");
+        bufPushInt(j, t9Mask);
+        bufPushStr(j, ",\"t9NextKeyPriors\":[");
+        let tpi = cellNew(0);
+        while (cellGet(tpi) < 8) {
+            if (cellGet(tpi) > 0) bufPushByte(j, 44) else ();
+            bufPushInt(j, vecGetOr(t9Priors, cellGet(tpi), 100));
+            cellSet(tpi, cellGet(tpi) + 1)
+        };
+        bufPushByte(j, 93);
+        if (includeTouchOffsets) {
+            bufPushStr(j, ",\"t9TouchOffsets\":[");
+            let tti = cellNew(0);
+            while (cellGet(tti) < 8) {
+                if (cellGet(tti) > 0) bufPushByte(j, 44) else ();
+                let tk = touchProfileGetT9Key(user.touchProfile, cellGet(tti));
+                if (tk.samples == 0 || (abs(tk.dx) < 1.0e-4 && abs(tk.dy) < 1.0e-4)) {
+                    bufPushStr(j, "0,0")
+                } else {
+                    bufPushStr(j, fmtFloat3(tk.dx));
+                    bufPushByte(j, 44);
+                    bufPushStr(j, fmtFloat3(tk.dy))
+                };
+                cellSet(tti, cellGet(tti) + 1)
+            };
+            bufPushByte(j, 93)
+        } else ();
+        bufPushStr(j, ",\"t9LockedPrefix\":");
+        pushJsonStr(j, engineT9LockedPrefix(eng));
+        bufPushStr(j, ",\"t9Syllables\":[");
+        let syls = engineT9SyllableOptions(eng);
+        let si = cellNew(0);
+        while (cellGet(si) < vecLen(syls)) {
+            if (cellGet(si) > 0) bufPushByte(j, 44) else ();
+            pushJsonStr(j, vecGetOr(syls, cellGet(si), ""));
+            cellSet(si, cellGet(si) + 1)
+        };
+        bufPushByte(j, 93)
+    } else ();
+
+    bufPushStr(j, ",\"candidates\":");
+    pushCandidatesJson(j, enginePageCandidatesJson(eng));
+    bufPushByte(j, 125); // '}'
+    bufToString(j)
+}
+
+// ============================================================================
+// Lifecycle (1..2)
+// ============================================================================
+
+pub def engineNewHandle(): Int64 = {
+    gcSetThresholds(intToI64(524288), intToI64(2097152));
+    let eng = engineDefault();
+    gcHandleNew(eng)
+}
+
+pub def engineFreeHandle(h: Int64): Void =
+    if (h != intToI64(0)) gcHandleFree(h) else ()
+
+// ============================================================================
+// Dictionary & Aux Loading (3..9)
+// ============================================================================
+
+pub def loadDictMmap(h: Int64, sId: Int, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match dictOpenMmap(path) {
+        Ok(dict) -> {
+            engineLoadDict(getEngine(h), schemaFromId(sId), dict);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def loadPinyinDictMmap(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match pinyinDictOpenMmap(path) {
+        Ok(dict) -> {
+            engineLoadPinyinDict(getEngine(h), dict);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def loadEnglishDictMmap(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match enDictOpenMmap(path) {
+        Ok(dict) -> {
+            engineLoadEnglishDict(getEngine(h), dict);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def loadEmojiTableMmap(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match emojiTableOpenMmap(path) {
+        Ok(table) -> {
+            engineLoadEmojiTable(getEngine(h), table);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def loadAuxMmap(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match auxOpenMmap(path) {
+        Ok(aux) -> {
+            engineSetAux(getEngine(h), aux);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def retainOnlySchemaDict(h: Int64, sId: Int): Void =
+    if (h != intToI64(0)) engineRetainOnlySchemaDict(getEngine(h), schemaFromId(sId)) else ()
+
+pub def hasActiveDict(h: Int64): Int =
+    if (h == intToI64(0)) 0
+    else {
+        let eng = getEngine(h);
+        let ok = if (schemaIsPinyin(cellGet(eng.config).schema)) {
+            match cellGet(eng.pinyinDict) { Some(_) -> true, None -> false }
+        } else {
+            match engineActiveDict(eng) { Some(_) -> true, None -> false }
+        };
+        if (ok) 1 else 0
+    }
+
+// ============================================================================
+// Configuration (10..17)
+// ============================================================================
+
+pub def loadConfig(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match configLoadFile(path) {
+        Ok(cfg) -> {
+            engineSetConfig(getEngine(h), cfg);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def saveConfig(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match configSaveFile(cellGet(getEngine(h).config), path) {
+        Ok(_) -> 1,
+        Err(_) -> 0,
+    }
+
+pub def setConfigToml(h: Int64, tomlStr: String): Void =
+    if (h != intToI64(0)) engineSetConfig(getEngine(h), configFromTomlStr(tomlStr)) else ()
+
+pub def getConfigToml(h: Int64): String =
+    if (h == intToI64(0)) "" else configToTomlString(cellGet(getEngine(h).config))
+
+pub def setConfigJson(h: Int64, jsonStr: String): Void =
+    if (h != intToI64(0)) engineSetConfig(getEngine(h), configFromJsonStr(jsonStr)) else ()
+
+pub def getConfigJson(h: Int64): String =
+    if (h == intToI64(0)) "{}" else configToJsonString(cellGet(getEngine(h).config))
+
+pub def tomlToJson(tomlStr: String): String =
+    configTomlToJson(tomlStr)
+
+pub def jsonToToml(jsonStr: String): String =
+    configJsonToToml(jsonStr)
+
+// ============================================================================
+// User Data & Phrases (18..22, 29..31)
+// ============================================================================
+
+pub def loadUserData(h: Int64, path: String): Int =
+    if (h == intToI64(0) || strLen(path) == 0) 0
+    else match userStoreLoadFile(path) {
+        Ok(store) -> {
+            engineSetUserStore(getEngine(h), store);
+            1
+        },
+        Err(_) -> 0,
+    }
+
+pub def importUserDataTsv(h: Int64, tsvStr: String): Int =
+    if (h == intToI64(0)) 0
+    else {
+        let store = userStoreFromTsvStr(tsvStr);
+        engineSetUserStore(getEngine(h), store);
+        1
+    }
+
+pub def userDataSeq(h: Int64): Int64 =
+    if (h == intToI64(0)) intToI64(0) else userStoreSeq(cellGet(getEngine(h).user))
+
+pub def exportUserDataTsv(h: Int64): String =
+    if (h == intToI64(0)) ""
+    else {
+        let eng = getEngine(h);
+        engineSyncContinuationsForExport(eng);
+        let user = cellGet(eng.user);
+        let tsv = userStoreToTsvString(user);
+        userStoreSetDirty(user, false);
+        tsv
+    }
+
+pub def isUserDirty(h: Int64): Int =
+    if (h == intToI64(0)) 0
+    else if (userStoreIsDirty(cellGet(getEngine(h).user))) 1 else 0
+
+pub def addUserPhrase(h: Int64, phrase: String): String =
+    if (h == intToI64(0) || strLen(phrase) == 0) "" else engineAddUserPhrase(getEngine(h), phrase)
+
+pub def removeUserPhrase(h: Int64, phrase: String): Int =
+    if (h == intToI64(0) || strLen(phrase) == 0) 0
+    else if (userStoreRemovePhrase(cellGet(getEngine(h).user), phrase)) 1 else 0
+
+def collectUserPhrases(m: StrMap UserPhrase): Vec UserPhrase = {
+    let out: Vec UserPhrase = vecNew();
+    match m {
+        MkStrMap(bucketsCell, _) -> {
+            let buckets = cellGet(bucketsCell);
+            let n = arrayLen(buckets);
+            let i = cellNew(0);
+            while (cellGet(i) < n) {
+                let cur = cellNew(arrayGet(buckets, cellGet(i)));
+                let done = cellNew(false);
+                while (!cellGet(done)) {
+                    match cellGet(cur) {
+                        Nil -> cellSet(done, true),
+                        Cons((_, v), rest) -> {
+                            vecPush(out, v);
+                            cellSet(cur, rest)
+                        },
+                    }
+                };
+                cellSet(i, cellGet(i) + 1)
+            }
+        },
+    };
+    out
+}
+
+pub def listUserPhrasesJson(h: Int64): String =
+    if (h == intToI64(0)) "[]"
+    else {
+        let eng = getEngine(h);
+        let dictOpt = engineActiveDict(eng);
+        let items = collectUserPhrases(cellGet(eng.user).phrases);
+        let dummy = MkUserPhrase { text: "", count: 0, lastSeq: intToI64(0), autoComposed: false };
+        vecSortBy(items, dummy, (a: UserPhrase, b: UserPhrase) -> {
+            if (b.count != a.count) b.count - a.count else strCmpLex(a.text, b.text)
+        });
+        let limit = minInt(vecLen(items), 200);
+        let j = bufWithCap(limit * 48 + 2);
+        bufPushByte(j, 91); // '['
+        let i = cellNew(0);
+        while (cellGet(i) < limit) {
+            if (cellGet(i) > 0) bufPushByte(j, 44) else ();
+            let p = vecGetOr(items, cellGet(i), dummy);
+            let codeStr = match dictOpt {
+                Some(d) -> match encodePhrase(d, p.text) {
+                    Some(c) -> packedAsString(c),
+                    None -> "",
+                },
+                None -> "",
+            };
+            bufPushStr(j, "{\"text\":");
+            pushJsonStr(j, p.text);
+            bufPushStr(j, ",\"code\":");
+            pushJsonStr(j, codeStr);
+            bufPushStr(j, ",\"count\":");
+            bufPushInt(j, p.count);
+            bufPushStr(j, ",\"auto\":");
+            bufPushStr(j, boolToStr(p.autoComposed));
+            bufPushByte(j, 125); // '}'
+            cellSet(i, cellGet(i) + 1)
+        };
+        bufPushByte(j, 93); // ']'
+        bufToString(j)
+    }
+
+// ============================================================================
+// Schema, ASCII, Layout & Touch Profile (23..28)
+// ============================================================================
+
+pub def getSchema(h: Int64): Int =
+    if (h == intToI64(0)) 86 else schemaId(cellGet(getEngine(h).config).schema)
+
+pub def toggleAsciiJson(h: Int64): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let out = engineToggleAsciiMode(eng);
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def setKeyLayout(
+    h: Int64,
+    centersXy52: Ptr,
+    originX: Float,
+    originY: Float,
+    pitchX: Float,
+    pitchY: Float,
+): Void =
+    if (h == intToI64(0)) ()
+    else {
+        let eng = getEngine(h);
+        keyLayoutSetQwerty(eng.keyLayout, originX, originY, pitchX, pitchY);
+        if (!ptrIsNull(centersXy52)) {
+            let i = cellNew(0);
+            while (cellGet(i) < 26) {
+                let idx = cellGet(i);
+                let cx = ptrReadF32Le(centersXy52, idx * 8);
+                let cy = ptrReadF32Le(centersXy52, idx * 8 + 4);
+                arraySet(eng.keyLayout.qwerty.centers, idx, (cx, cy));
+                cellSet(i, idx + 1)
+            }
+        } else ()
+    }
+
+pub def setT9Layout(
+    h: Int64,
+    centersXy16: Ptr,
+    originX: Float,
+    originY: Float,
+    pitchX: Float,
+    pitchY: Float,
+): Void =
+    if (h == intToI64(0)) ()
+    else {
+        let eng = getEngine(h);
+        keyLayoutSetT9(eng.keyLayout, originX, originY, pitchX, pitchY);
+        if (!ptrIsNull(centersXy16)) {
+            let i = cellNew(0);
+            while (cellGet(i) < 8) {
+                let idx = cellGet(i);
+                let cx = ptrReadF32Le(centersXy16, idx * 8);
+                let cy = ptrReadF32Le(centersXy16, idx * 8 + 4);
+                arraySet(eng.keyLayout.t9.centers, idx, (cx, cy));
+                cellSet(i, idx + 1)
+            }
+        } else ()
+    }
+
+pub def resetTouchProfile(h: Int64): Void =
+    if (h != intToI64(0)) {
+        let user = cellGet(getEngine(h).user);
+        touchProfileReset(user.touchProfile);
+        userStoreSetDirty(user, true)
+    } else ()
+
+pub def setTouchProfile(h: Int64, offsetsXy52: Ptr, counts26: Ptr): Void =
+    if (h == intToI64(0) || ptrIsNull(offsetsXy52) || ptrIsNull(counts26)) ()
+    else {
+        let allFinite = cellNew(true);
+        let k = cellNew(0);
+        while (cellGet(k) < 52 && cellGet(allFinite)) {
+            let v = ptrReadF32Le(offsetsXy52, cellGet(k) * 4);
+            if (!isFiniteFloat(v)) cellSet(allFinite, false) else ();
+            cellSet(k, cellGet(k) + 1)
+        };
+        if (cellGet(allFinite)) {
+            let user = cellGet(getEngine(h).user);
+            let i = cellNew(0);
+            while (cellGet(i) < 26) {
+                let idx = cellGet(i);
+                let dx = ptrReadF32Le(offsetsXy52, idx * 8);
+                let dy = ptrReadF32Le(offsetsXy52, idx * 8 + 4);
+                let cnt = ptrReadU32Le(counts26, idx * 4);
+                let (cdx, cdy) = clampKeyTouchOffset(97 + idx, dx, dy);
+                touchProfileSetKey(user.touchProfile, idx, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: cnt });
+                cellSet(i, idx + 1)
+            };
+            userStoreSetDirty(user, true)
+        } else ()
+    }
+
+pub def touchProfileJson(h: Int64): String =
+    if (h == intToI64(0)) "[]"
+    else {
+        let user = cellGet(getEngine(h).user);
+        let j = bufWithCap(1024);
+        bufPushByte(j, 91); // '['
+        let i = cellNew(0);
+        while (cellGet(i) < 26) {
+            let idx = cellGet(i);
+            if (idx > 0) bufPushByte(j, 44) else ();
+            let t = touchProfileGetKey(user.touchProfile, idx);
+            bufPushStr(j, "{\"key\":\"");
+            bufPushByte(j, 97 + idx);
+            bufPushStr(j, "\",\"dx\":");
+            bufPushStr(j, fmtFloat(t.dx, 4));
+            bufPushStr(j, ",\"dy\":");
+            bufPushStr(j, fmtFloat(t.dy, 4));
+            bufPushStr(j, ",\"samples\":");
+            bufPushInt(j, t.samples);
+            bufPushByte(j, 125); // '}'
+            cellSet(i, idx + 1)
+        };
+        bufPushByte(j, 93); // ']'
+        bufToString(j)
+    }
+
+// ============================================================================
+// Composition Control & Input Events (32..51)
+// ============================================================================
+
+pub def clearComposition(h: Int64): Void =
+    if (h != intToI64(0)) engineClearComposition(getEngine(h)) else ()
+
+pub def trimMemory(h: Int64): Void = {
+    if (h != intToI64(0)) engineTrimIdleMemory(getEngine(h)) else ();
+    gcTrim()
+}
+
+pub def abandonComposition(h: Int64, timestampMs: Int64): Void =
+    if (h != intToI64(0)) engineAbandonComposition(getEngine(h), timestampMs) else ()
+
+pub def notifyPostCommitBackspace(h: Int64, timestampMs: Int64): Void =
+    if (h != intToI64(0)) engineNotifyPostCommitBackspace(getEngine(h), timestampMs) else ()
+
+pub def commitPendingJson(h: Int64, timestampMs: Int64): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let out = engineCommitPending(eng, timestampMs);
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def resetQuoteState(h: Int64): Void =
+    if (h != intToI64(0)) engineResetQuoteState(getEngine(h)) else ()
+
+pub def handleKeyJson(
+    h: Int64,
+    keycode: Int,
+    unicodeScalar: Int,
+    hasCmdOrCtrl: Int,
+    timestampMs: Int64,
+): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let out = engineHandleKeyEvent(eng, keycode, unicodeScalar, hasCmdOrCtrl != 0, timestampMs);
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def pushTouchJson(
+    h: Int64,
+    reportedAscii: Int,
+    x: Float,
+    y: Float,
+    isNormalized: Int,
+    timestampMs: Int64,
+): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let out = enginePushTouchLetter(eng, reportedAscii, x, y, isNormalized != 0, timestampMs);
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def pushT9TouchJson(
+    h: Int64,
+    reportedDigit: Int,
+    x: Float,
+    y: Float,
+    isNormalized: Int,
+    timestampMs: Int64,
+): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let out = enginePushTouchT9(eng, reportedDigit, x, y, isNormalized != 0, timestampMs);
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def lockT9SyllableJson(h: Int64, syllableUtf8: String): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let out = engineLockT9Syllable(eng, syllableUtf8);
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def selectCandidateJson(h: Int64, pageRelIndex: Int, timestampMs: Int64): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let outOpt = engineSelectPageCandidate(eng, pageRelIndex, timestampMs);
+        serializeActionAndState(eng, outOpt)
+    }
+
+pub def selectAbsCandidateJson(h: Int64, absIndex: Int, timestampMs: Int64): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let outOpt = engineSelectAbsCandidate(eng, absIndex, timestampMs);
+        serializeActionAndState(eng, outOpt)
+    }
+
+pub def allCandidatesJson(h: Int64, maxCount: Int): String =
+    if (h == intToI64(0)) "[]"
+    else {
+        let cands = engineAllCandidatesJson(getEngine(h), maxCount);
+        let j = bufWithCap(vecLen(cands) * 80 + 2);
+        pushCandidatesJson(j, cands);
+        bufToString(j)
+    }
+
+pub def pageTurnJson(h: Int64, delta: Int): String =
+    if (h == intToI64(0)) "{}"
+    else {
+        let eng = getEngine(h);
+        let changed = if (delta < 0) enginePagePrev(eng) else enginePageNext(eng);
+        let out = MkEngineOutput {
+            consumed: true,
+            commitText: "",
+            preedit: enginePreedit(eng),
+            bell: !changed,
+            notice: "",
+        };
+        serializeActionAndState(eng, Some(out))
+    }
+
+pub def stateJson(h: Int64): String =
+    if (h == intToI64(0)) "{}"
+    else serializeActionAndState(getEngine(h), None)
+
+pub def setContext(h: Int64, contextUtf8: String): Void =
+    if (h != intToI64(0)) engineSetRecentContext(getEngine(h), contextUtf8) else ()
+
+pub def acceptPrediction(h: Int64, textUtf8: String, timestampMs: Int64): Void =
+    if (h != intToI64(0) && strLen(textUtf8) > 0) engineAcceptPrediction(getEngine(h), textUtf8, timestampMs) else ()
+
+pub def predictNextJson(h: Int64, maxCount: Int): String =
+    if (h == intToI64(0)) "[]"
+    else {
+        let preds = enginePredictNextWords(getEngine(h), maxCount);
+        let j = bufWithCap(128);
+        bufPushByte(j, 91); // '['
+        let i = cellNew(0);
+        while (cellGet(i) < vecLen(preds)) {
+            if (cellGet(i) > 0) bufPushByte(j, 44) else ();
+            pushJsonStr(j, vecGetOr(preds, cellGet(i), ""));
+            cellSet(i, cellGet(i) + 1)
+        };
+        bufPushByte(j, 93); // ']'
+        bufToString(j)
+    }
+
+pub def drainEvalLogJsonl(h: Int64): String =
+    if (h == intToI64(0)) "" else engineDrainEvalLogJsonl(getEngine(h))

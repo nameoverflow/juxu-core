@@ -1,0 +1,1367 @@
+// Fixed-code (Wubi / Xiaohe / Cangjie) candidate decoding, wildcard expansion,
+// z-mode Pinyin reverse lookup, typo correction, and English-mix handling (`fixed_decode`).
+
+use std.option.{Option, Some, None}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
+use std.map.{StrMap, strMapNew, strMapContains, strMapInsert}
+use std.str.{intToStr, strStartsWith}
+use std.math.{log, floor}
+use util.{
+    utf8Next, utf8CharCount, codepointToString, strToLowerAscii,
+    clampFloat, maxFloat, minFloat, minInt, vecSortBy,
+}
+use code.{
+    PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString,
+    cangjieRadicalsStr, expandWildcards,
+}
+use config.{JuxuConfig, schemaIsCangjie, schemaMaxCodeLen, schemaAllowsZCode}
+use format.{
+    DictView, DictEntryRef, MkDictEntryRef, AuxView, MkPinyinReverseHit,
+    entryFlagSymbol, dictEntryIsSingleChar,
+    lookupExact, lookupLongerPrefix, charMeta, lookupPinyin,
+    auxHasUnigrams, unigramPrior, bigramBoost,
+}
+use english.{
+    EnDictView, EnEntry, MkEnEntry,
+    lookupExact as enLookupExact, lookupWithMorphology, prefixInfo, lookupPrefix,
+    formatEnglishDisplay, resolveEnglishDisplay,
+}
+use typo.{
+    KeyObs, KeyLayout, CorrectionKind, Exact, TouchBoundary, NeighborKey, Transposition,
+    CodeHypothesis, MkCodeHypothesis,
+    generateHypothesesWithOptions, softmaxConfidences,
+}
+use user_data.{
+    UserStore,
+    userStoreLookupExact, userStoreLookupPrefix, userStoreUnigramBoost,
+    userStoreLookupEnglishExact, userStoreHasEnglishPrefix, userStoreLookupEnglishPrefix,
+}
+use neural.{
+    NeuralView, RwkvState, NeuralContextTracker,
+    neuralScorePhraseFast, neuralTrackerIsReady, neuralTrackerActiveState,
+}
+use json_out.{
+    badgeNone, badgeShortcode, badgeTypoCorrected, badgeWildcard,
+    badgePinyinLookup, badgeUserPhrase, badgeEmoji,
+}
+use missed_space.{
+    LmWeights, MkLmWeights, defaultLmWeightsNgram, defaultLmWeightsNeural,
+    DecodeCandidate, MkDecodeCandidate, emptyDecodeCandidate,
+    decodeCandidateToJson, decodeCandidatesToJsonVec,
+    ExactMeta, MkExactMeta, FuzzyMeta, MkFuzzyMeta,
+    MissedSpaceState, MissedSpaceEnv, MkMissedSpaceEnv,
+    computeContextBoost, neuralCachePhraseLogp, evaluateMissedSpaceOnRebuild,
+}
+
+// Re-export core scoring & candidate types for engine ergonomics
+pub use missed_space.{
+    LmWeights, MkLmWeights, defaultLmWeightsNgram, defaultLmWeightsNeural,
+    DecodeCandidate, MkDecodeCandidate, emptyDecodeCandidate,
+    decodeCandidateToJson, decodeCandidatesToJsonVec,
+    computeContextBoost, neuralCachePhraseLogp,
+}
+
+// ============================================================================
+// Environment struct (avoids circular import with `engine.gsa`)
+// ============================================================================
+
+pub data FixedDecodeEnv {
+    MkFixedDecodeEnv {
+        dict: Option DictView,
+        englishDict: EnDictView,
+        aux: Option AuxView,
+        neuralView: Option NeuralView,
+        neuralTracker: NeuralContextTracker,
+        config: JuxuConfig,
+        user: UserStore,
+        keyLayout: KeyLayout,
+        lmWeights: LmWeights,
+        recentContext: Vec Int,
+        lastCommitted: String,
+    },
+}
+
+// ============================================================================
+// Internal string & score helpers
+// ============================================================================
+
+def negInf(): Float = -1.0e30
+def isFiniteScore(x: Float): Bool = x > -1.0e20
+
+def isAsciiAlphaByte(b: Int): Bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+def isAsciiUpperByte(b: Int): Bool = b >= 65 && b <= 90
+def isAsciiGraphicByte(b: Int): Bool = b >= 33 && b <= 126
+
+def isAllAsciiAlpha(s: String): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let ok = cellNew(true);
+    while (cellGet(i) < n && cellGet(ok)) {
+        if (!isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(ok)
+}
+
+def isAllAsciiGraphic(s: String): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let ok = cellNew(true);
+    while (cellGet(i) < n && cellGet(ok)) {
+        if (!isAsciiGraphicByte(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(ok)
+}
+
+def isAllAscii(s: String): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let ok = cellNew(true);
+    while (cellGet(i) < n && cellGet(ok)) {
+        if (strByteAt(s, cellGet(i)) >= 128) cellSet(ok, false) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(ok)
+}
+
+def hasAnyAsciiUpper(s: String): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let found = cellNew(false);
+    while (cellGet(i) < n && !cellGet(found)) {
+        if (isAsciiUpperByte(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+def strContainsByte(s: String, target: Int): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let found = cellNew(false);
+    while (cellGet(i) < n && !cellGet(found)) {
+        if (strByteAt(s, cellGet(i)) == target) cellSet(found, true) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+def hasSecondChar(s: String): Bool = {
+    let n = strLen(s);
+    if (n == 0) false
+    else {
+        let (_, next) = utf8Next(s, 0);
+        next < n
+    }
+}
+
+def fmtPct0(conf: Float): String = {
+    let pct = conf * 100.0;
+    let rounded = if (pct >= 0.0) floor(pct + 0.5) else 0.0 - floor(0.5 - pct);
+    intToStr(floatToInt(rounded))
+}
+
+def vecInsertCandidate(v: Vec DecodeCandidate, idx: Int, item: DecodeCandidate): Void = {
+    let n = vecLen(v);
+    let pos = if (idx < 0) 0 else if (idx > n) n else idx;
+    let dummy = emptyDecodeCandidate();
+    vecPush(v, item);
+    let i = cellNew(n);
+    while (cellGet(i) > pos) {
+        let cur = cellGet(i);
+        vecSet(v, cur, vecGetOr(v, cur - 1, dummy));
+        cellSet(i, cur - 1)
+    };
+    vecSet(v, pos, item)
+}
+
+def candidatesContainsText(cands: Vec DecodeCandidate, text: String): Bool = {
+    let n = vecLen(cands);
+    let dummy = emptyDecodeCandidate();
+    let i = cellNew(0);
+    let found = cellNew(false);
+    while (cellGet(i) < n && !cellGet(found)) {
+        if (vecGetOr(cands, cellGet(i), dummy).text == text) cellSet(found, true) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+// ============================================================================
+// Pure scoring helpers
+// ============================================================================
+
+pub def smoothNeuralScore(rawLp: Float): Float =
+    clampFloat(rawLp, -13.5, -0.02) + 11.0
+
+pub def computeCandidatePrior(
+    aux: Option AuxView,
+    dictWeight: Int64,
+    candText: String,
+    isSingleChar: Bool,
+    codeLen: Int,
+    w: LmWeights,
+): Float = {
+    let phraseBonus = if (!isSingleChar && codeLen == 4) w.phraseBonus else 0.0;
+    let dwFloat = intToFloat(i64ToInt(dictWeight));
+    match aux {
+        Some(auxV) if (auxHasUnigrams(auxV)) -> {
+            let dictPrior = w.dictPriorScale * log(dwFloat + 50.0);
+            let chars = vecWithCap(8);
+            let pos = cellNew(0);
+            let nBytes = strLen(candText);
+            while (cellGet(pos) < nBytes && vecLen(chars) < 8) {
+                let (cp, next) = utf8Next(candText, cellGet(pos));
+                vecPush(chars, cp);
+                cellSet(pos, next)
+            };
+            let n = vecLen(chars);
+            if (n == 0) {
+                dictPrior + phraseBonus
+            } else {
+                let uniSum = cellNew(0.0);
+                let i = cellNew(0);
+                while (cellGet(i) < n) {
+                    let cp = vecGetOr(chars, cellGet(i), 0);
+                    let u = match unigramPrior(auxV, cp) {
+                        Some(v) -> v,
+                        None -> 0.5,
+                    };
+                    cellSet(uniSum, cellGet(uniSum) + u);
+                    cellSet(i, cellGet(i) + 1)
+                };
+                let meanUni = cellGet(uniSum) / intToFloat(n);
+
+                let internalCohesion = if (n >= 2) {
+                    let bgSum = cellNew(0.0);
+                    let j = cellNew(0);
+                    while (cellGet(j) + 1 < n) {
+                        let c0 = vecGetOr(chars, cellGet(j), 0);
+                        let c1 = vecGetOr(chars, cellGet(j) + 1, 0);
+                        cellSet(bgSum, cellGet(bgSum) + bigramBoost(auxV, c0, c1));
+                        cellSet(j, cellGet(j) + 1)
+                    };
+                    minFloat(cellGet(bgSum) / intToFloat(n - 1), 4.5)
+                } else {
+                    0.0
+                };
+
+                dictPrior
+                    + w.corpusUnigramScale * meanUni
+                    + w.internalBigramScale * internalCohesion
+                    + phraseBonus
+            }
+        },
+        _ -> 0.52 * log(dwFloat + 50.0) + phraseBonus,
+    }
+}
+
+// ============================================================================
+// English detection & buffer candidate building
+// ============================================================================
+
+pub def looksLikeEnglishWordOrPrefix(
+    user: UserStore,
+    englishDict: EnDictView,
+    code: String,
+): Bool = {
+    if (strLen(code) < 2 || !isAllAsciiAlpha(code)) {
+        false
+    } else {
+        let lower = strToLowerAscii(code);
+        let userExact = match userStoreLookupEnglishExact(user, lower) {
+            Some(_) -> true,
+            None -> false,
+        };
+        if (userExact || userStoreHasEnglishPrefix(user, lower)) {
+            true
+        } else {
+            match lookupWithMorphology(englishDict, lower) {
+                Some(_) -> true,
+                None -> match prefixInfo(englishDict, lower) {
+                    Some((w, _)) -> w >= 22000,
+                    None -> false,
+                },
+            }
+        }
+    }
+}
+
+pub def shouldExtendFixedAsEnglish(
+    user: UserStore,
+    englishDict: EnDictView,
+    candidates: Vec DecodeCandidate,
+    combined: String,
+): Bool = {
+    let n = strLen(combined);
+    if (n < 5 || n > 32 || !isAllAsciiAlpha(combined)) {
+        false
+    } else {
+        let lower = strToLowerAscii(combined);
+        let firstIsGraphic = if (vecLen(candidates) > 0) {
+            let first = vecGetOr(candidates, 0, emptyDecodeCandidate());
+            strLen(first.text) > 0 && isAllAsciiGraphic(first.text)
+        } else {
+            false
+        };
+        if (firstIsGraphic) {
+            true
+        } else {
+            let userExact = match userStoreLookupEnglishExact(user, lower) {
+                Some(_) -> true,
+                None -> false,
+            };
+            if (userExact || userStoreHasEnglishPrefix(user, lower)) {
+                true
+            } else {
+                match lookupWithMorphology(englishDict, lower) {
+                    Some(_) -> true,
+                    None -> match prefixInfo(englishDict, lower) {
+                        Some((w, _)) -> w >= 28000,
+                        None -> false,
+                    },
+                }
+            }
+        }
+    }
+}
+
+pub def shouldSuppressFourthForEnglish(
+    rawCode: String,
+    user: UserStore,
+    englishDict: EnDictView,
+    recentContext: Vec Int,
+    candidates: Vec DecodeCandidate,
+    neuralView: Option NeuralView,
+    neuralTracker: NeuralContextTracker,
+): Bool = {
+    if (hasAnyAsciiUpper(rawCode)) {
+        true
+    } else {
+        let lower = strToLowerAscii(rawCode);
+        let isUserEn = match userStoreLookupEnglishExact(user, lower) {
+            Some(_) -> true,
+            None -> userStoreHasEnglishPrefix(user, lower),
+        };
+        let isDictEn = match enLookupExact(englishDict, lower) {
+            Some(e) -> e.weight >= 24000,
+            None -> false,
+        };
+        let isDictPrefix = match prefixInfo(englishDict, lower) {
+            Some((w, hasLonger)) -> hasLonger && w >= 34000,
+            None -> false,
+        };
+        if (!isUserEn && !isDictEn && !isDictPrefix) {
+            false
+        } else if (!vecIsEmpty(recentContext) && vecLen(candidates) > 0) {
+            let first = vecGetOr(candidates, 0, emptyDecodeCandidate());
+            if (first.isExact && !isAllAscii(first.text)) {
+                match neuralView {
+                    Some(nv) -> {
+                        let lp = neuralScorePhraseFast(nv, neuralTrackerActiveState(neuralTracker), first.text);
+                        if (lp > -3.2) false else true
+                    },
+                    None -> true,
+                }
+            } else {
+                true
+            }
+        } else {
+            true
+        }
+    }
+}
+
+pub def buildEnglishBufferCandidates(
+    rawCode: String,
+    user: UserStore,
+    englishDict: EnDictView,
+    candidates: Vec DecodeCandidate,
+): Void = {
+    vecClear(candidates);
+    if (strLen(rawCode) == 0) {
+        ()
+    } else {
+        let lower = strToLowerAscii(rawCode);
+        let hasUpper = hasAnyAsciiUpper(rawCode);
+        let seen: StrMap Bool = strMapNew();
+
+        let userHit = userStoreLookupEnglishExact(user, lower);
+        let dictHit = lookupWithMorphology(englishDict, lower);
+        let userDisp = match userHit {
+            Some((d, _)) -> Some(d),
+            None -> None,
+        };
+        let dictDisp = match dictHit {
+            Some(h) -> Some(h.display),
+            None -> None,
+        };
+        let primary = resolveEnglishDisplay(rawCode, userDisp, dictDisp);
+        if (!strMapContains(seen, primary)) {
+            strMapInsert(seen, primary, true);
+            vecPush(candidates, MkDecodeCandidate {
+                text: primary,
+                matchedCode: packedEmpty(),
+                comment: "",
+                badge: badgeNone(),
+                confidence: 0.95,
+                isExact: true,
+            })
+        } else ();
+        if (!strMapContains(seen, rawCode)) {
+            strMapInsert(seen, rawCode, true);
+            vecPush(candidates, MkDecodeCandidate {
+                text: rawCode,
+                matchedCode: packedEmpty(),
+                comment: "",
+                badge: badgeNone(),
+                confidence: 0.80,
+                isExact: true,
+            })
+        } else ();
+
+        let uPrefs = userStoreLookupEnglishPrefix(user, lower, 3);
+        let ui = cellNew(0);
+        while (cellGet(ui) < vecLen(uPrefs)) {
+            let (disp, _) = vecGetOr(uPrefs, cellGet(ui), ("", 0));
+            let text = if (hasUpper) formatEnglishDisplay(rawCode, disp) else disp;
+            if (!strMapContains(seen, text)) {
+                strMapInsert(seen, text, true);
+                vecPush(candidates, MkDecodeCandidate {
+                    text: text,
+                    matchedCode: packedEmpty(),
+                    comment: "",
+                    badge: badgeNone(),
+                    confidence: 0.60,
+                    isExact: true,
+                })
+            } else ();
+            cellSet(ui, cellGet(ui) + 1)
+        };
+
+        let dPrefs = lookupPrefix(englishDict, lower, 5);
+        let dummyEn = MkEnEntry { key: "", display: "", weight: 0, flags: 0 };
+        let di = cellNew(0);
+        while (cellGet(di) < vecLen(dPrefs) && vecLen(candidates) < 8) {
+            let e = vecGetOr(dPrefs, cellGet(di), dummyEn);
+            let text = if (e.key == lower && hasUpper) rawCode else e.display;
+            if (!strMapContains(seen, text)) {
+                strMapInsert(seen, text, true);
+                vecPush(candidates, MkDecodeCandidate {
+                    text: text,
+                    matchedCode: packedEmpty(),
+                    comment: "",
+                    badge: badgeNone(),
+                    confidence: 0.40,
+                    isExact: true,
+                })
+            } else ();
+            cellSet(di, cellGet(di) + 1)
+        }
+    }
+}
+
+pub def shouldAutoCommitFourth(
+    rawCode: String,
+    holdFourthForSplit: Bool,
+    config: JuxuConfig,
+    user: UserStore,
+    englishDict: EnDictView,
+    recentContext: Vec Int,
+    candidates: Vec DecodeCandidate,
+    neuralView: Option NeuralView,
+    neuralTracker: NeuralContextTracker,
+): Bool = {
+    if (vecIsEmpty(candidates)
+        || strContainsByte(rawCode, 122)
+        || holdFourthForSplit
+        || shouldSuppressFourthForEnglish(
+            rawCode, user, englishDict, recentContext, candidates, neuralView, neuralTracker,
+        )) {
+        false
+    } else {
+        let n = vecLen(candidates);
+        let dummy = emptyDecodeCandidate();
+        let exactCount = cellNew(0);
+        let nonEmojiCount = cellNew(0);
+        let i = cellNew(0);
+        while (cellGet(i) < n) {
+            let c = vecGetOr(candidates, cellGet(i), dummy);
+            if (c.badge != badgeEmoji()) {
+                cellSet(nonEmojiCount, cellGet(nonEmojiCount) + 1);
+                if (c.isExact) cellSet(exactCount, cellGet(exactCount) + 1) else ()
+            } else ();
+            cellSet(i, cellGet(i) + 1)
+        };
+        let first = vecGetOr(candidates, 0, dummy);
+        if (cellGet(exactCount) == 1 && first.isExact) {
+            true
+        } else if (!first.isExact && !config.typo.suppressAutoCommitOnCorrection) {
+            cellGet(nonEmojiCount) == 1 || first.confidence >= 0.94
+        } else {
+            false
+        }
+    }
+}
+
+// ============================================================================
+// Z-mode (Pinyin reverse lookup & zz symbols)
+// ============================================================================
+
+pub def buildZModeCandidates(
+    dict: DictView,
+    aux: Option AuxView,
+    config: JuxuConfig,
+    rawCode: String,
+    candidates: Vec DecodeCandidate,
+): Void = {
+    if (rawCode == "z") {
+        let prompt = if (schemaIsCangjie(config.schema)) {
+            "输拼音反查仓颉 · zz特殊符号"
+        } else {
+            "输拼音反查五笔 · zz特殊符号"
+        };
+        let zCode = match packedFromAscii("z") {
+            Some(c) -> c,
+            None -> packedEmpty(),
+        };
+        let pushSym = (sym: String, desc: String) ->
+            vecPush(candidates, MkDecodeCandidate {
+                text: sym,
+                matchedCode: zCode,
+                comment: desc,
+                badge: badgePinyinLookup(),
+                confidence: 1.0,
+                isExact: true,
+            });
+        pushSym("，", prompt);
+        pushSym("。", "句号");
+        pushSym("？", "问号");
+        pushSym("！", "叹号");
+        pushSym("……", "省略号");
+        pushSym("——", "破折号");
+        pushSym("、", "顿号")
+    } else {
+        let seen: StrMap Bool = strMapNew();
+        let dummyEntry = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
+
+        if (strStartsWith(rawCode, "zz") && strLen(rawCode) <= 4) {
+            match packedFromAscii(rawCode) {
+                Some(pc) -> {
+                    let exHits = lookupExact(dict, pc, true);
+                    let ei = cellNew(0);
+                    while (cellGet(ei) < vecLen(exHits)) {
+                        let e = vecGetOr(exHits, cellGet(ei), dummyEntry);
+                        if (!strMapContains(seen, e.text)) {
+                            strMapInsert(seen, e.text, true);
+                            let comment = if ((e.flags & entryFlagSymbol()) != 0) {
+                                "符号"
+                            } else {
+                                packedAsString(pc)
+                            };
+                            vecPush(candidates, MkDecodeCandidate {
+                                text: e.text,
+                                matchedCode: pc,
+                                comment: comment,
+                                badge: badgeNone(),
+                                confidence: 1.0,
+                                isExact: true,
+                            })
+                        } else ();
+                        cellSet(ei, cellGet(ei) + 1)
+                    };
+                    let prefHits = lookupLongerPrefix(dict, pc, 24, true);
+                    let pi = cellNew(0);
+                    while (cellGet(pi) < vecLen(prefHits)) {
+                        let e = vecGetOr(prefHits, cellGet(pi), dummyEntry);
+                        if (!strMapContains(seen, e.text)) {
+                            strMapInsert(seen, e.text, true);
+                            vecPush(candidates, MkDecodeCandidate {
+                                text: e.text,
+                                matchedCode: e.code,
+                                comment: packedAsString(e.code),
+                                badge: badgeNone(),
+                                confidence: 0.9,
+                                isExact: true,
+                            })
+                        } else ();
+                        cellSet(pi, cellGet(pi) + 1)
+                    }
+                },
+                None -> (),
+            }
+        } else ();
+
+        match aux {
+            Some(auxV) -> {
+                let rawLen = strLen(rawCode);
+                if (rawLen >= 2 && rawLen <= 7) {
+                    let pyQuery = strSlice(rawCode, 1, rawLen);
+                    let pyHits = lookupPinyin(auxV, pyQuery, 200);
+                    let dummyPy = MkPinyinReverseHit { cp: 0, weight: intToI64(0), pinyin: "", exact: false };
+                    let hi = cellNew(0);
+                    while (cellGet(hi) < vecLen(pyHits)) {
+                        let hit = vecGetOr(pyHits, cellGet(hi), dummyPy);
+                        let s = codepointToString(hit.cp);
+                        if (!strMapContains(seen, s)) {
+                            strMapInsert(seen, s, true);
+                            match charMeta(dict, hit.cp) {
+                                Some(meta) -> {
+                                    let shortS = packedAsString(meta.shortestCode);
+                                    let fullS = packedAsString(meta.fullCode);
+                                    let pyDisp = hit.pinyin;
+                                    let codeDesc = if (schemaIsCangjie(config.schema)) {
+                                        let radFull = cangjieRadicalsStr(fullS);
+                                        if (strLen(pyDisp) == 0) {
+                                            radFull + " " + fullS
+                                        } else {
+                                            radFull + " " + fullS + " (" + pyDisp + ")"
+                                        }
+                                    } else if (strLen(shortS) > 0 && shortS != fullS) {
+                                        if (strLen(pyDisp) == 0) {
+                                            shortS + " · " + fullS
+                                        } else {
+                                            shortS + " · " + fullS + " (" + pyDisp + ")"
+                                        }
+                                    } else if (strLen(pyDisp) == 0) {
+                                        fullS
+                                    } else {
+                                        fullS + " (" + pyDisp + ")"
+                                    };
+                                    vecPush(candidates, MkDecodeCandidate {
+                                        text: s,
+                                        matchedCode: meta.fullCode,
+                                        comment: codeDesc,
+                                        badge: badgePinyinLookup(),
+                                        confidence: 1.0,
+                                        isExact: true,
+                                    })
+                                },
+                                None -> (),
+                            }
+                        } else ();
+                        cellSet(hi, cellGet(hi) + 1)
+                    }
+                } else ()
+            },
+            None -> (),
+        }
+    }
+}
+
+// ============================================================================
+// Wildcard expansion (`z` in non-leading position)
+// ============================================================================
+
+pub def buildWildcardCandidates(
+    dict: DictView,
+    user: UserStore,
+    config: JuxuConfig,
+    rawCode: String,
+    candidates: Vec DecodeCandidate,
+): Void = {
+    let codes = expandWildcards(rawCode);
+    let rawHits: Vec (String, PackedCode, Int64) = vecNew();
+    let dummyEntry = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
+    let ci = cellNew(0);
+    while (cellGet(ci) < vecLen(codes)) {
+        let c = vecGetOr(codes, cellGet(ci), packedEmpty());
+        let uHits = userStoreLookupExact(user, c);
+        let ui = cellNew(0);
+        while (cellGet(ui) < vecLen(uHits)) {
+            let (utext, ucnt, _) = vecGetOr(uHits, cellGet(ui), ("", 0, intToI64(0)));
+            let w = intToI64(900000000) + intToI64(ucnt) * intToI64(10000);
+            vecPush(rawHits, (utext, c, w));
+            cellSet(ui, cellGet(ui) + 1)
+        };
+        let dHits = lookupExact(dict, c, config.enableRareCharset);
+        let di = cellNew(0);
+        while (cellGet(di) < vecLen(dHits)) {
+            let e = vecGetOr(dHits, cellGet(di), dummyEntry);
+            vecPush(rawHits, (e.text, c, e.weight));
+            cellSet(di, cellGet(di) + 1)
+        };
+        cellSet(ci, cellGet(ci) + 1)
+    };
+    vecSortBy(rawHits, ("", packedEmpty(), intToI64(0)), (a, b) -> {
+        let (_, _, wa) = a;
+        let (_, _, wb) = b;
+        if (wb > wa) 1 else if (wb < wa) -1 else 0
+    });
+    let seen: StrMap Bool = strMapNew();
+    let lim = minInt(vecLen(rawHits), 60);
+    let hi = cellNew(0);
+    while (cellGet(hi) < lim) {
+        let (text, code, _) = vecGetOr(rawHits, cellGet(hi), ("", packedEmpty(), intToI64(0)));
+        if (!strMapContains(seen, text)) {
+            strMapInsert(seen, text, true);
+            vecPush(candidates, MkDecodeCandidate {
+                text: text,
+                matchedCode: code,
+                comment: packedAsString(code),
+                badge: badgeWildcard(),
+                confidence: 1.0,
+                isExact: true,
+            })
+        } else ();
+        cellSet(hi, cellGet(hi) + 1)
+    }
+}
+
+// ============================================================================
+// Standard + Typo + Missed-Space + English-mix candidate builder
+// ============================================================================
+
+data ExactItem {
+    MkExactItem {
+        text: String,
+        code: PackedCode,
+        comment: String,
+        badge: Int,
+        sortBucket: Int,
+        orderScore: Float,
+        baseScore: Float,
+        posteriorScore: Cell Float,
+        dictWeight: Int64,
+        isSingle: Bool,
+        isUser: Bool,
+    },
+}
+
+def dummyExactItem(): ExactItem =
+    MkExactItem {
+        text: "",
+        code: packedEmpty(),
+        comment: "",
+        badge: 0,
+        sortBucket: 0,
+        orderScore: 0.0,
+        baseScore: 0.0,
+        posteriorScore: cellNew(0.0),
+        dictWeight: intToI64(0),
+        isSingle: false,
+        isUser: false,
+    }
+
+data FuzzyItem {
+    MkFuzzyItem {
+        text: String,
+        code: PackedCode,
+        baseScore: Float,
+        posteriorScore: Cell Float,
+        boundarySlip: Bool,
+        kind: CorrectionKind,
+        dictWeight: Int64,
+        isSingle: Bool,
+        spatialLogp: Float,
+    },
+}
+
+def dummyFuzzyItem(): FuzzyItem =
+    MkFuzzyItem {
+        text: "",
+        code: packedEmpty(),
+        baseScore: 0.0,
+        posteriorScore: cellNew(0.0),
+        boundarySlip: false,
+        kind: Exact,
+        dictWeight: intToI64(0),
+        isSingle: false,
+        spatialLogp: 0.0,
+    }
+
+def isExactCorrection(k: CorrectionKind): Bool =
+    match k {
+        Exact -> true,
+        _ -> false,
+    }
+
+def correctionTagPrefix(k: CorrectionKind): String =
+    match k {
+        Transposition -> "⇄",
+        TouchBoundary -> "⌖",
+        _ -> "⟲",
+    }
+
+pub def buildStandardAndTypoCandidates(
+    env: FixedDecodeEnv,
+    rawCode: String,
+    observations: Vec KeyObs,
+    candidates: Vec DecodeCandidate,
+    msState: MissedSpaceState,
+): Void = {
+    match (env.dict, packedFromAscii(rawCode)) {
+        (Some(dict), Some(exactCode)) -> {
+            let lmW = env.lmWeights;
+            let neuralView = if (lmW.neuralScale > 0.0 && neuralTrackerIsReady(env.neuralTracker)) {
+                env.neuralView
+            } else {
+                None
+            };
+            let activeState = neuralTrackerActiveState(env.neuralTracker);
+
+            let exactItems: Vec ExactItem = vecNew();
+            let exactSeen: StrMap Bool = strMapNew();
+            let exactLen = packedLen(exactCode);
+
+            // 1a. User phrases at exactCode
+            let userHits = userStoreLookupExact(env.user, exactCode);
+            let ui = cellNew(0);
+            while (cellGet(ui) < vecLen(userHits)) {
+                let idx = cellGet(ui);
+                let (utext, ucnt, _) = vecGetOr(userHits, idx, ("", 0, intToI64(0)));
+                if (!strMapContains(exactSeen, utext)) {
+                    strMapInsert(exactSeen, utext, true);
+                    let ctx = computeContextBoost(
+                        env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW,
+                    );
+                    let nFast = match neuralView {
+                        Some(nv) -> lmW.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(
+                            nv, activeState, env.recentContext, utext, false, env.config, env.user,
+                        )),
+                        None -> 0.0,
+                    };
+                    let base = 8.8 + (log(intToFloat(ucnt) + 1.0) * 0.8) + ctx;
+                    let post = base + nFast;
+                    let ord = if (env.config.dynamicWordFreq) {
+                        1000000.0 + intToFloat(ucnt) * 100.0 + (ctx + nFast) * 500.0 - intToFloat(idx)
+                    } else {
+                        500000.0 - intToFloat(idx)
+                    };
+                    vecPush(exactItems, MkExactItem {
+                        text: utext,
+                        code: exactCode,
+                        comment: "",
+                        badge: badgeUserPhrase(),
+                        sortBucket: 1,
+                        orderScore: ord,
+                        baseScore: base,
+                        posteriorScore: cellNew(post),
+                        dictWeight: intToI64(50000000),
+                        isSingle: utf8CharCount(utext) == 1,
+                        isUser: true,
+                    })
+                } else ();
+                cellSet(ui, idx + 1)
+            };
+
+            // 1b. Built-in dictionary exact matches
+            let dictExact = lookupExact(dict, exactCode, env.config.enableRareCharset);
+            let dummyEntry = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
+            let schemaMaxLen = schemaMaxCodeLen(env.config.schema);
+            let ri = cellNew(0);
+            while (cellGet(ri) < vecLen(dictExact)) {
+                let rank = cellGet(ri);
+                let entry = vecGetOr(dictExact, rank, dummyEntry);
+                if (!strMapContains(exactSeen, entry.text)) {
+                    strMapInsert(exactSeen, entry.text, true);
+                    let badge = cellNew(badgeNone());
+                    let comment = cellNew("");
+                    let demoted = cellNew(false);
+                    let isSingle = dictEntryIsSingleChar(entry);
+
+                    if (isSingle && strLen(entry.text) > 0) {
+                        let (ch, _) = utf8Next(entry.text, 0);
+                        match charMeta(dict, ch) {
+                            Some(meta) -> {
+                                if (env.config.showShortcodeHint
+                                    && !packedIsEmpty(meta.shortestCode)
+                                    && packedLen(meta.shortestCode) < exactLen) {
+                                    cellSet(badge, badgeShortcode());
+                                    cellSet(comment, "⚡" + packedAsString(meta.shortestCode))
+                                } else ();
+                                if (env.config.strictShortcode
+                                    && exactLen == schemaMaxLen
+                                    && !packedIsEmpty(meta.primaryShortCode)
+                                    && packedLen(meta.primaryShortCode) < schemaMaxLen) {
+                                    cellSet(demoted, true)
+                                } else ()
+                            },
+                            None -> (),
+                        }
+                    } else ();
+
+                    let ctx = computeContextBoost(
+                        env.user, env.aux, env.lastCommitted, env.recentContext, entry.text, lmW,
+                    );
+                    let prior = computeCandidatePrior(
+                        env.aux, entry.weight, entry.text, isSingle, exactLen, lmW,
+                    );
+                    let nFast = match neuralView {
+                        Some(nv) -> lmW.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(
+                            nv, activeState, env.recentContext, entry.text, false, env.config, env.user,
+                        )),
+                        None -> 0.0,
+                    };
+                    let base = prior + ctx;
+                    let post = base + nFast;
+
+                    let allowDyn = if (isSingle) env.config.dynamicCharFreq else env.config.dynamicWordFreq;
+                    let (bucket, ord) = if (cellGet(demoted)) {
+                        (2, 10000.0 - intToFloat(rank))
+                    } else if (rank == 0 && !allowDyn) {
+                        (0, 10000000.0)
+                    } else if (allowDyn) {
+                        let dynBonus = (ctx + nFast * 0.5) * 1800.0
+                            + userStoreUnigramBoost(env.user, entry.text) * 1200.0;
+                        let freqScore = log(intToFloat(i64ToInt(entry.weight)) + 50.0) * 900.0;
+                        let baseRankScore = 900000.0 + freqScore - intToFloat(rank) * 1200.0;
+                        (1, baseRankScore + dynBonus)
+                    } else {
+                        (1, 900000.0 - intToFloat(rank) * 1500.0)
+                    };
+
+                    vecPush(exactItems, MkExactItem {
+                        text: entry.text,
+                        code: exactCode,
+                        comment: cellGet(comment),
+                        badge: cellGet(badge),
+                        sortBucket: bucket,
+                        orderScore: ord,
+                        baseScore: base,
+                        posteriorScore: cellNew(post),
+                        dictWeight: entry.weight,
+                        isSingle: isSingle,
+                        isUser: false,
+                    })
+                } else ();
+                cellSet(ri, rank + 1)
+            };
+
+            // 1c. Prefix completions when `exactLen < schemaMaxLen`
+            if (exactLen < schemaMaxLen && vecLen(exactItems) < 15) {
+                let need = 15 - vecLen(exactItems);
+                let uPrefs = userStoreLookupPrefix(env.user, exactCode, 4);
+                let upi = cellNew(0);
+                while (cellGet(upi) < vecLen(uPrefs)) {
+                    let (pcode, utext, ucnt) = vecGetOr(uPrefs, cellGet(upi), (packedEmpty(), "", 0));
+                    if (!strMapContains(exactSeen, utext)) {
+                        strMapInsert(exactSeen, utext, true);
+                        let pstr = packedAsString(pcode);
+                        let tail = if (strLen(pstr) > exactLen) strSlice(pstr, exactLen, strLen(pstr)) else "";
+                        vecPush(exactItems, MkExactItem {
+                            text: utext,
+                            code: pcode,
+                            comment: "…" + tail,
+                            badge: badgeUserPhrase(),
+                            sortBucket: if (env.config.shortestCodeFirst) 3 else 1,
+                            orderScore: 50000.0 + intToFloat(ucnt),
+                            baseScore: 7.5,
+                            posteriorScore: cellNew(7.5),
+                            dictWeight: intToI64(50000000),
+                            isSingle: utf8CharCount(utext) == 1,
+                            isUser: true,
+                        })
+                    } else ();
+                    cellSet(upi, cellGet(upi) + 1)
+                };
+
+                let dPrefs = lookupLongerPrefix(dict, exactCode, need, false);
+                let dpi = cellNew(0);
+                while (cellGet(dpi) < vecLen(dPrefs)) {
+                    let e = vecGetOr(dPrefs, cellGet(dpi), dummyEntry);
+                    if (!strMapContains(exactSeen, e.text)) {
+                        strMapInsert(exactSeen, e.text, true);
+                        let fullStr = packedAsString(e.code);
+                        let tail = if (strLen(fullStr) > exactLen) strSlice(fullStr, exactLen, strLen(fullStr)) else "";
+                        let bucket = if (env.config.shortestCodeFirst) 3 else 1;
+                        let dwF = intToFloat(i64ToInt(e.weight));
+                        let bs = 0.45 * log(dwF + 50.0);
+                        vecPush(exactItems, MkExactItem {
+                            text: e.text,
+                            code: e.code,
+                            comment: if (strLen(tail) == 0) "" else "…" + tail,
+                            badge: badgeNone(),
+                            sortBucket: bucket,
+                            orderScore: dwF * 0.0001,
+                            baseScore: bs,
+                            posteriorScore: cellNew(bs),
+                            dictWeight: e.weight,
+                            isSingle: dictEntryIsSingleChar(e),
+                            isUser: false,
+                        })
+                    } else ();
+                    cellSet(dpi, cellGet(dpi) + 1)
+                }
+            } else ();
+
+            vecSortBy(exactItems, dummyExactItem(), (a: ExactItem, b: ExactItem) -> {
+                if (a.sortBucket != b.sortBucket) a.sortBucket - b.sortBucket
+                else if (b.orderScore > a.orderScore) 1
+                else if (b.orderScore < a.orderScore) -1
+                else 0
+            });
+
+            // 2. Statistical + Touch-Region + Neural RWKV-7 Typo-Correction Decoder
+            let fuzzyItems: Vec FuzzyItem = vecNew();
+            if (env.config.typo.enabled && vecLen(observations) >= 2) {
+                let hyps = generateHypothesesWithOptions(
+                    observations,
+                    env.keyLayout,
+                    env.user.touchProfile,
+                    env.config.typo.enabled,
+                    env.config.typo.touchHitboxAdapt,
+                    schemaAllowsZCode(env.config.schema),
+                );
+
+                let fuzzySeen: StrMap Bool = strMapNew();
+                let esi = cellNew(0);
+                while (cellGet(esi) < vecLen(exactItems)) {
+                    let it = vecGetOr(exactItems, cellGet(esi), dummyExactItem());
+                    if (it.sortBucket <= 2) strMapInsert(fuzzySeen, it.text, true) else ();
+                    cellSet(esi, cellGet(esi) + 1)
+                };
+
+                let spatialScale = match env.aux {
+                    Some(a) if (auxHasUnigrams(a)) -> lmW.spatialScale,
+                    _ -> 2.05,
+                };
+
+                let dummyHyp = MkCodeHypothesis {
+                    code: packedEmpty(),
+                    spatialLogp: 0.0,
+                    kind: Exact,
+                    boundarySlip: false,
+                };
+                let hi = cellNew(0);
+                while (cellGet(hi) < vecLen(hyps)) {
+                    let h = vecGetOr(hyps, cellGet(hi), dummyHyp);
+                    if (!isExactCorrection(h.kind) && h.code.raw != exactCode.raw) {
+                        let uHits = userStoreLookupExact(env.user, h.code);
+                        let uLim = minInt(vecLen(uHits), 2);
+                        let uhi = cellNew(0);
+                        while (cellGet(uhi) < uLim) {
+                            let (utext, ucnt, _) = vecGetOr(uHits, cellGet(uhi), ("", 0, intToI64(0)));
+                            if (!strMapContains(fuzzySeen, utext)) {
+                                strMapInsert(fuzzySeen, utext, true);
+                                let ctx = computeContextBoost(
+                                    env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW,
+                                );
+                                let nFast = match neuralView {
+                                    Some(nv) -> lmW.neuralScale * smoothNeuralScore(
+                                        neuralScorePhraseFast(nv, activeState, utext),
+                                    ),
+                                    None -> 0.0,
+                                };
+                                let prior = 9.0 + (log(intToFloat(ucnt) + 1.0) * 0.75);
+                                let base = spatialScale * h.spatialLogp + prior + ctx;
+                                vecPush(fuzzyItems, MkFuzzyItem {
+                                    text: utext,
+                                    code: h.code,
+                                    baseScore: base,
+                                    posteriorScore: cellNew(base + nFast),
+                                    boundarySlip: h.boundarySlip,
+                                    kind: h.kind,
+                                    dictWeight: intToI64(50000000),
+                                    isSingle: utf8CharCount(utext) == 1,
+                                    spatialLogp: h.spatialLogp,
+                                })
+                            } else ();
+                            cellSet(uhi, cellGet(uhi) + 1)
+                        };
+
+                        let dHits = lookupExact(dict, h.code, false);
+                        let dLim = minInt(vecLen(dHits), 4);
+                        let dhi = cellNew(0);
+                        while (cellGet(dhi) < dLim) {
+                            let e = vecGetOr(dHits, cellGet(dhi), dummyEntry);
+                            if (!strMapContains(fuzzySeen, e.text)) {
+                                strMapInsert(fuzzySeen, e.text, true);
+                                let skipRare = if (e.weight < intToI64(5000)) {
+                                    let knownModern = match env.aux {
+                                        Some(a) if (strLen(e.text) > 0) -> {
+                                            let (ch, _) = utf8Next(e.text, 0);
+                                            match unigramPrior(a, ch) {
+                                                Some(u) -> u >= 3.5,
+                                                None -> false,
+                                            }
+                                        },
+                                        _ -> false,
+                                    };
+                                    !knownModern
+                                } else {
+                                    false
+                                };
+                                if (!skipRare) {
+                                    let ctx = computeContextBoost(
+                                        env.user, env.aux, env.lastCommitted, env.recentContext, e.text, lmW,
+                                    );
+                                    let isSingle = dictEntryIsSingleChar(e);
+                                    let prior = computeCandidatePrior(
+                                        env.aux, e.weight, e.text, isSingle, packedLen(h.code), lmW,
+                                    );
+                                    let nFast = match neuralView {
+                                        Some(nv) -> lmW.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(
+                                            nv, activeState, env.recentContext, e.text, false, env.config, env.user,
+                                        )),
+                                        None -> 0.0,
+                                    };
+                                    let base = spatialScale * h.spatialLogp + prior + ctx;
+                                    vecPush(fuzzyItems, MkFuzzyItem {
+                                        text: e.text,
+                                        code: h.code,
+                                        baseScore: base,
+                                        posteriorScore: cellNew(base + nFast),
+                                        boundarySlip: h.boundarySlip,
+                                        kind: h.kind,
+                                        dictWeight: e.weight,
+                                        isSingle: isSingle,
+                                        spatialLogp: h.spatialLogp,
+                                    })
+                                } else ()
+                            } else ();
+                            cellSet(dhi, cellGet(dhi) + 1)
+                        }
+                    } else ();
+                    cellSet(hi, cellGet(hi) + 1)
+                };
+
+                vecSortBy(fuzzyItems, dummyFuzzyItem(), (a: FuzzyItem, b: FuzzyItem) -> {
+                    let pa = cellGet(a.posteriorScore);
+                    let pb = cellGet(b.posteriorScore);
+                    if (pb > pa) 1 else if (pb < pa) -1 else 0
+                });
+
+                match neuralView {
+                    Some(nv) if (!vecIsEmpty(fuzzyItems)) -> {
+                        let bestExactFast = cellNew(negInf());
+                        let ei = cellNew(0);
+                        while (cellGet(ei) < vecLen(exactItems)) {
+                            let it = vecGetOr(exactItems, cellGet(ei), dummyExactItem());
+                            if (it.sortBucket <= 2) {
+                                cellSet(bestExactFast, maxFloat(cellGet(bestExactFast), cellGet(it.posteriorScore)))
+                            } else ();
+                            cellSet(ei, cellGet(ei) + 1)
+                        };
+                        let bestFuzzyFast = cellGet(vecGetOr(fuzzyItems, 0, dummyFuzzyItem()).posteriorScore);
+                        let needsExactUnroll = !isFiniteScore(cellGet(bestExactFast))
+                            || bestFuzzyFast >= cellGet(bestExactFast) - 5.0;
+                        if (needsExactUnroll) {
+                            let refinedExact = cellNew(0);
+                            let exi = cellNew(0);
+                            while (cellGet(exi) < vecLen(exactItems) && cellGet(refinedExact) < 2) {
+                                let it = vecGetOr(exactItems, cellGet(exi), dummyExactItem());
+                                if (it.sortBucket <= 2) {
+                                    cellSet(refinedExact, cellGet(refinedExact) + 1);
+                                    if (hasSecondChar(it.text)) {
+                                        let nEx = lmW.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(
+                                            nv, activeState, env.recentContext, it.text, true, env.config, env.user,
+                                        ));
+                                        cellSet(it.posteriorScore, it.baseScore + nEx)
+                                    } else ()
+                                } else ();
+                                cellSet(exi, cellGet(exi) + 1)
+                            };
+
+                            let refineK = minInt(vecLen(fuzzyItems), 4);
+                            let fi = cellNew(0);
+                            while (cellGet(fi) < refineK) {
+                                let f = vecGetOr(fuzzyItems, cellGet(fi), dummyFuzzyItem());
+                                if (hasSecondChar(f.text)) {
+                                    let nEx = lmW.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(
+                                        nv, activeState, env.recentContext, f.text, true, env.config, env.user,
+                                    ));
+                                    cellSet(f.posteriorScore, f.baseScore + nEx)
+                                } else ();
+                                cellSet(fi, cellGet(fi) + 1)
+                            };
+                            // Truncate to 4 before sorting top refineK (since we immediately truncate(4) below)
+                            while (vecLen(fuzzyItems) > 4) {
+                                let _ = vecPop(fuzzyItems);
+                                ()
+                            };
+                            vecSortBy(fuzzyItems, dummyFuzzyItem(), (a: FuzzyItem, b: FuzzyItem) -> {
+                                let pa = cellGet(a.posteriorScore);
+                                let pb = cellGet(b.posteriorScore);
+                                if (pb > pa) 1 else if (pb < pa) -1 else 0
+                            })
+                        } else {
+                            while (vecLen(fuzzyItems) > 4) {
+                                let _ = vecPop(fuzzyItems);
+                                ()
+                            }
+                        }
+                    },
+                    _ -> {
+                        while (vecLen(fuzzyItems) > 4) {
+                            let _ = vecPop(fuzzyItems);
+                            ()
+                        }
+                    },
+                }
+            } else ();
+
+            // 3. Compute calibrated Softmax confidences over top exact (bucket <= 2) + top fuzzy hypotheses
+            let hasDirectExact = cellNew(false);
+            let bestExactMeta: Cell (Option ExactMeta) = cellNew(None);
+            let bestExactPost = cellNew(negInf());
+            let ei = cellNew(0);
+            while (cellGet(ei) < vecLen(exactItems)) {
+                let it = vecGetOr(exactItems, cellGet(ei), dummyExactItem());
+                if (it.sortBucket <= 2) {
+                    if (!cellGet(hasDirectExact)) {
+                        cellSet(hasDirectExact, true);
+                        cellSet(bestExactMeta, Some(MkExactMeta {
+                            text: it.text,
+                            dictWeight: it.dictWeight,
+                            isSingle: it.isSingle,
+                            isUser: it.isUser,
+                        }))
+                    } else ();
+                    cellSet(bestExactPost, maxFloat(cellGet(bestExactPost), cellGet(it.posteriorScore)))
+                } else ();
+                cellSet(ei, cellGet(ei) + 1)
+            };
+
+            let topFuzzyMeta = if (vecLen(fuzzyItems) > 0) {
+                let f = vecGetOr(fuzzyItems, 0, dummyFuzzyItem());
+                Some(MkFuzzyMeta {
+                    text: f.text,
+                    dictWeight: f.dictWeight,
+                    isSingle: f.isSingle,
+                    codeLen: packedLen(f.code),
+                    spatialLogp: f.spatialLogp,
+                    boundarySlip: f.boundarySlip,
+                })
+            } else {
+                None
+            };
+
+            let hasDirect = cellGet(hasDirectExact);
+            let poolScores: Vec Float = vecWithCap(1 + vecLen(fuzzyItems));
+            if (hasDirect) vecPush(poolScores, cellGet(bestExactPost)) else ();
+            let fi = cellNew(0);
+            while (cellGet(fi) < vecLen(fuzzyItems)) {
+                let f = vecGetOr(fuzzyItems, cellGet(fi), dummyFuzzyItem());
+                vecPush(poolScores, cellGet(f.posteriorScore));
+                cellSet(fi, cellGet(fi) + 1)
+            };
+            let probs = softmaxConfidences(poolScores);
+            let exactConf = if (hasDirect) vecGetOr(probs, 0, 1.0) else 0.0;
+            let fuzzyOffset = if (hasDirect) 1 else 0;
+
+            let finalExact: Vec DecodeCandidate = vecWithCap(vecLen(exactItems));
+            let fei = cellNew(0);
+            while (cellGet(fei) < vecLen(exactItems)) {
+                let it = vecGetOr(exactItems, cellGet(fei), dummyExactItem());
+                vecPush(finalExact, MkDecodeCandidate {
+                    text: it.text,
+                    matchedCode: it.code,
+                    comment: it.comment,
+                    badge: it.badge,
+                    confidence: if (it.sortBucket <= 2) exactConf else exactConf * 0.5,
+                    isExact: true,
+                });
+                cellSet(fei, cellGet(fei) + 1)
+            };
+
+            let promotedFuzzy: Vec DecodeCandidate = vecNew();
+            let secondaryFuzzy: Vec DecodeCandidate = vecNew();
+            let ffi = cellNew(0);
+            while (cellGet(ffi) < vecLen(fuzzyItems)) {
+                let idx = cellGet(ffi);
+                let f = vecGetOr(fuzzyItems, idx, dummyFuzzyItem());
+                let conf = vecGetOr(probs, fuzzyOffset + idx, 0.0);
+                let tagPrefix = correctionTagPrefix(f.kind);
+                let cand = MkDecodeCandidate {
+                    text: f.text,
+                    matchedCode: f.code,
+                    comment: tagPrefix + packedAsString(f.code) + " " + fmtPct0(conf) + "%",
+                    badge: badgeTypoCorrected(),
+                    confidence: conf,
+                    isExact: false,
+                };
+                let rescueEmpty = !hasDirect && conf >= (env.config.typo.promoteThreshold * 0.78);
+                let snapBoundary = f.boundarySlip && conf >= env.config.typo.promoteThreshold;
+                if (vecIsEmpty(promotedFuzzy) && (rescueEmpty || snapBoundary)) {
+                    vecPush(promotedFuzzy, cand)
+                } else if (conf >= env.config.typo.suggestThreshold
+                    || (!hasDirect && vecLen(secondaryFuzzy) < 2 && conf >= 0.20)) {
+                    vecPush(secondaryFuzzy, cand)
+                } else ();
+                cellSet(ffi, idx + 1)
+            };
+
+            let dummyCand = emptyDecodeCandidate();
+            let pfi = cellNew(0);
+            while (cellGet(pfi) < vecLen(promotedFuzzy)) {
+                vecPush(candidates, vecGetOr(promotedFuzzy, cellGet(pfi), dummyCand));
+                cellSet(pfi, cellGet(pfi) + 1)
+            };
+            if (!vecIsEmpty(finalExact)) {
+                vecPush(candidates, vecGetOr(finalExact, 0, dummyCand));
+                let sfi = cellNew(0);
+                while (cellGet(sfi) < vecLen(secondaryFuzzy)) {
+                    vecPush(candidates, vecGetOr(secondaryFuzzy, cellGet(sfi), dummyCand));
+                    cellSet(sfi, cellGet(sfi) + 1)
+                };
+                let restI = cellNew(1);
+                while (cellGet(restI) < vecLen(finalExact)) {
+                    vecPush(candidates, vecGetOr(finalExact, cellGet(restI), dummyCand));
+                    cellSet(restI, cellGet(restI) + 1)
+                }
+            } else {
+                let sfi = cellNew(0);
+                while (cellGet(sfi) < vecLen(secondaryFuzzy)) {
+                    vecPush(candidates, vecGetOr(secondaryFuzzy, cellGet(sfi), dummyCand));
+                    cellSet(sfi, cellGet(sfi) + 1)
+                }
+            };
+
+            // 4. Language-Model Missed-Space Split Decoder
+            if (env.config.typo.enabled && env.config.typo.missedSpaceCorrection) {
+                let msEnv = MkMissedSpaceEnv {
+                    dict: dict,
+                    aux: env.aux,
+                    neuralView: env.neuralView,
+                    neuralTracker: env.neuralTracker,
+                    config: env.config,
+                    user: env.user,
+                    lmWeights: env.lmWeights,
+                    recentContext: env.recentContext,
+                    lastCommitted: env.lastCommitted,
+                };
+                evaluateMissedSpaceOnRebuild(
+                    msEnv,
+                    rawCode,
+                    exactCode,
+                    hasDirect,
+                    cellGet(bestExactMeta),
+                    topFuzzyMeta,
+                    candidates,
+                    msState,
+                )
+            } else ();
+
+            // 5. Append matching English word candidate when a 3..=5 letter code matches an English word
+            if (strLen(rawCode) >= 3 && isAllAsciiAlpha(rawCode)) {
+                let lower = strToLowerAscii(rawCode);
+                let enDisp = match userStoreLookupEnglishExact(env.user, lower) {
+                    Some((d, _)) -> Some(d),
+                    None -> match enLookupExact(env.englishDict, lower) {
+                        Some(e) if (e.weight >= 24000) -> Some(e.display),
+                        _ -> None,
+                    },
+                };
+                match enDisp {
+                    Some(disp) -> {
+                        if (!candidatesContainsText(candidates, disp)) {
+                            let insertPos = minInt(vecLen(candidates), 2);
+                            vecInsertCandidate(candidates, insertPos, MkDecodeCandidate {
+                                text: disp,
+                                matchedCode: packedEmpty(),
+                                comment: "",
+                                badge: badgeNone(),
+                                confidence: 0.35,
+                                isExact: true,
+                            })
+                        } else ()
+                    },
+                    None -> (),
+                }
+            } else ()
+        },
+        _ -> (),
+    }
+}

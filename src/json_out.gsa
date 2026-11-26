@@ -1,0 +1,110 @@
+// JSON string escaping and Candidate array serialization (`json_out`)
+
+use std.buf.{StringBuf, bufNew, bufWithCap, bufPushByte, bufPushStr, bufToString}
+use std.vec.{Vec, vecLen, vecGetOr}
+use std.str.{intToStr}
+use util.{fmtFloat3}
+
+// Candidate badge constants matching Rust `CandidateBadge` repr(u8)
+pub def badgeNone(): Int = 0
+pub def badgeShortcode(): Int = 1
+pub def badgeTypoCorrected(): Int = 2
+pub def badgeWildcard(): Int = 3
+pub def badgePinyinLookup(): Int = 4
+pub def badgeUserPhrase(): Int = 5
+pub def badgeEmoji(): Int = 6
+
+pub data Candidate {
+    MkCandidate {
+        text: String,
+        comment: String,
+        badge: Int,
+        confidence: Float,
+        isExact: Bool,
+    },
+}
+
+pub def emptyCandidate(): Candidate =
+    MkCandidate {
+        text: "",
+        comment: "",
+        badge: 0,
+        confidence: 0.0,
+        isExact: false,
+    }
+
+def hexDigitLower(n: Int): Int =
+    if (n < 10) 48 + n else 87 + n
+
+/// Append JSON-escaped inner characters of `s` (without surrounding quotes) to `out`.
+pub def pushJsonEscaped(out: StringBuf, s: String): Void = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let b = strByteAt(s, cellGet(i));
+        if (b == 34) {
+            bufPushStr(out, "\\\"")
+        } else if (b == 92) {
+            bufPushStr(out, "\\\\")
+        } else if (b == 10) {
+            bufPushStr(out, "\\n")
+        } else if (b == 13) {
+            bufPushStr(out, "\\r")
+        } else if (b == 9) {
+            bufPushStr(out, "\\t")
+        } else if (b == 8) {
+            bufPushStr(out, "\\b")
+        } else if (b == 12) {
+            bufPushStr(out, "\\f")
+        } else if (b < 32) {
+            bufPushStr(out, "\\u00");
+            bufPushByte(out, hexDigitLower((b >> 4) & 15));
+            bufPushByte(out, hexDigitLower(b & 15))
+        } else {
+            bufPushByte(out, b)
+        };
+        cellSet(i, cellGet(i) + 1)
+    }
+}
+
+/// Append a JSON string literal `"..."` with proper escaping to `out`.
+pub def pushJsonStr(out: StringBuf, s: String): Void = {
+    bufPushByte(out, 34);
+    pushJsonEscaped(out, s);
+    bufPushByte(out, 34)
+}
+
+/// Append a JSON array `[...]` of serialized `Candidate` objects (`index` is 1-based).
+pub def pushCandidatesJson(out: StringBuf, candidates: Vec Candidate): Void = {
+    bufPushByte(out, 91); // '['
+    let n = vecLen(candidates);
+    let dummy = emptyCandidate();
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let idx = cellGet(i);
+        if (idx > 0) bufPushByte(out, 44) else (); // ','
+        let c = vecGetOr(candidates, idx, dummy);
+        bufPushStr(out, "{\"index\":");
+        bufPushStr(out, intToStr(idx + 1));
+        bufPushStr(out, ",\"text\":");
+        pushJsonStr(out, c.text);
+        bufPushStr(out, ",\"comment\":");
+        pushJsonStr(out, c.comment);
+        bufPushStr(out, ",\"badge\":");
+        bufPushStr(out, intToStr(c.badge));
+        bufPushStr(out, ",\"confidence\":");
+        bufPushStr(out, fmtFloat3(c.confidence));
+        bufPushStr(out, ",\"isExact\":");
+        bufPushStr(out, if (c.isExact) "true" else "false");
+        bufPushByte(out, 125); // '}'
+        cellSet(i, idx + 1)
+    };
+    bufPushByte(out, 93) // ']'
+}
+
+/// Convenience helper: serialize `Vec Candidate` to a JSON array string.
+pub def candidatesToJson(candidates: Vec Candidate): String = {
+    let out = bufWithCap(256);
+    pushCandidatesJson(out, candidates);
+    bufToString(out)
+}

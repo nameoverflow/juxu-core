@@ -1,0 +1,1147 @@
+// Zero-copy mmap dictionary views for `.wbdict` (`WBDICT02`/`WBDICT03`)
+// and `.wbaux` (`WBAUX003`) binary images.
+
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGetOr, vecSet}
+use std.map.{IntMap, intMapNew, intMapGet, intMapInsert}
+use sys.fs.{Mmap, mmapOpen, mmapClose}
+use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy}
+use code.{
+    PackedCode, MkPackedCode, packedEmpty, packedFromAscii, packedLen, packedPrefixRange,
+    Stem2, MkStem2, stem2IsValid, composePhraseCode
+}
+
+pub def entryFlagSingleChar(): Int = 1
+pub def entryFlagExtRare(): Int = 2
+pub def entryFlagSymbol(): Int = 4
+
+def headerLen(): Int = 64
+def bucketStrideV2(): Int = 12
+def entryStrideV2(): Int = 12
+def charStrideV2(): Int = 20
+def bucketStrideV3(): Int = 8
+def entryStrideV3(): Int = 8
+def charStrideV3(): Int = 16
+
+def auxHeaderLen(): Int = 64
+def pyBucketStride(): Int = 12
+def pyItemStride(): Int = 12
+def bigramStride(): Int = 10
+def unigramStride(): Int = 6
+def trigramStride(): Int = 8
+
+def u32Mask64(): Int64 = (intToI64(1) << 32) - intToI64(1)
+
+def u32ToI64(v: Int): Int64 = intToI64(v) & u32Mask64()
+
+def readU32AsI64(ptr: Ptr, off: Int): Int64 = u32ToI64(ptrReadU32Le(ptr, off))
+
+def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
+    if (byteLen < 8 || strLen(magic) < 8) false
+    else {
+        ptrByteAt(ptr, 0) == strByteAt(magic, 0)
+        && ptrByteAt(ptr, 1) == strByteAt(magic, 1)
+        && ptrByteAt(ptr, 2) == strByteAt(magic, 2)
+        && ptrByteAt(ptr, 3) == strByteAt(magic, 3)
+        && ptrByteAt(ptr, 4) == strByteAt(magic, 4)
+        && ptrByteAt(ptr, 5) == strByteAt(magic, 5)
+        && ptrByteAt(ptr, 6) == strByteAt(magic, 6)
+        && ptrByteAt(ptr, 7) == strByteAt(magic, 7)
+    }
+
+def schemaIsWubi(schemaId: Int): Bool =
+    schemaId == 86 || schemaId == 98 || schemaId == 6 || schemaId == 2006
+
+def schemaIsCangjie(schemaId: Int): Bool =
+    schemaId == 33 || schemaId == 35 || schemaId == 36
+
+def schemaMaxCodeLen(schemaId: Int): Int =
+    if (schemaIsCangjie(schemaId)) 5 else 4
+
+def schemaAllowsZCode(schemaId: Int): Bool =
+    !schemaIsWubi(schemaId)
+
+// ============================================================================
+// DictView (.wbdict: WBDICT02 / WBDICT03)
+// ============================================================================
+
+pub data DictEntryRef {
+    MkDictEntryRef {
+        text: String,
+        weight: Int64,
+        flags: Int,
+        code: PackedCode,
+    },
+}
+
+pub def dictEntryIsSingleChar(e: DictEntryRef): Bool =
+    (e.flags & entryFlagSingleChar()) != 0
+
+pub def dictEntryIsExtRare(e: DictEntryRef): Bool =
+    (e.flags & entryFlagExtRare()) != 0
+
+pub data CharMeta {
+    MkCharMeta {
+        codepoint: Int,
+        stem2: Stem2,
+        flags: Int,
+        shortestCode: PackedCode,
+        primaryShortCode: PackedCode,
+        fullCode: PackedCode,
+    },
+}
+
+pub data DictView {
+    MkDictView {
+        mmap: Mmap,
+        hasMmap: Bool,
+        ptr: Ptr,
+        byteLen: Int,
+        isV3: Bool,
+        schemaId: Int,
+        bucketCount: Int,
+        entryCount: Int,
+        charCount: Int,
+        bucketsOff: Int,
+        entriesOff: Int,
+        charsOff: Int,
+        stringsOff: Int,
+        stringsLen: Int,
+    },
+}
+
+pub def dictOpenMmap(path: String): Result DictView String =
+    match mmapOpen(path) {
+        Err(e) -> Err(e),
+        Ok(m) -> {
+            let blen = i64ToInt(m.len);
+            match parseDictView(m, true, m.ptr, blen) {
+                Ok(v) -> Ok(v),
+                Err(e) -> {
+                    mmapClose(m);
+                    Err(e)
+                },
+            }
+        },
+    }
+
+pub def dictFromPtr(ptr: Ptr, byteLen: Int): Result DictView String =
+    parseDictView(Mmap { ptr: ptrNull(), len: intToI64(0) }, false, ptr, byteLen)
+
+pub def dictClose(d: DictView): Void =
+    if (d.hasMmap) mmapClose(d.mmap) else ()
+
+def parseDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result DictView String =
+    if (ptrIsNull(ptr) || byteLen < headerLen()) {
+        Err("invalid WBDICT header")
+    } else {
+        let isV3 = matchMagic8(ptr, byteLen, "WBDICT03");
+        let isV2 = if (isV3) false else matchMagic8(ptr, byteLen, "WBDICT02");
+        if (!isV3 && !isV2) {
+            Err("invalid WBDICT header")
+        } else {
+            let schemaId = ptrReadU32Le(ptr, 8);
+            let bucketCount = ptrReadU32Le(ptr, 12);
+            let entryCount = ptrReadU32Le(ptr, 16);
+            let charCount = ptrReadU32Le(ptr, 20);
+            let bucketsOff = ptrReadU32Le(ptr, 24);
+            let entriesOff = ptrReadU32Le(ptr, 28);
+            let charsOff = ptrReadU32Le(ptr, 32);
+            let stringsOff = ptrReadU32Le(ptr, 36);
+            let stringsLen = ptrReadU32Le(ptr, 40);
+
+            let bStride = if (isV3) bucketStrideV3() else bucketStrideV2();
+            let eStride = if (isV3) entryStrideV3() else entryStrideV2();
+            let cStride = if (isV3) charStrideV3() else charStrideV2();
+
+            let blen64 = intToI64(byteLen);
+            let bEnd = u32ToI64(bucketsOff) + u32ToI64(bucketCount) * intToI64(bStride);
+            let eEnd = u32ToI64(entriesOff) + u32ToI64(entryCount) * intToI64(eStride);
+            let cEnd = u32ToI64(charsOff) + u32ToI64(charCount) * intToI64(cStride);
+            let sEnd = u32ToI64(stringsOff) + u32ToI64(stringsLen);
+
+            if (bEnd > blen64 || eEnd > blen64 || cEnd > blen64 || sEnd > blen64) {
+                Err("truncated WBDICT section")
+            } else {
+                Ok(MkDictView {
+                    mmap: m,
+                    hasMmap: hasMmap,
+                    ptr: ptr,
+                    byteLen: byteLen,
+                    isV3: isV3,
+                    schemaId: schemaId,
+                    bucketCount: bucketCount,
+                    entryCount: entryCount,
+                    charCount: charCount,
+                    bucketsOff: bucketsOff,
+                    entriesOff: entriesOff,
+                    charsOff: charsOff,
+                    stringsOff: stringsOff,
+                    stringsLen: stringsLen,
+                })
+            }
+        }
+    }
+
+pub def dictSchemaId(d: DictView): Int = d.schemaId
+
+pub def dictStats(d: DictView): (Int, Int, Int) =
+    (d.bucketCount, d.entryCount, d.charCount)
+
+def bucketAt(d: DictView, i: Int): (PackedCode, Int, Int) =
+    if (d.isV3) {
+        let off = d.bucketsOff + i * bucketStrideV3();
+        let code = MkPackedCode { raw: ptrReadU32Le(d.ptr, off) };
+        let packed = ptrReadU32Le(d.ptr, off + 4);
+        (code, packed >>> 12, packed & 4095)
+    } else {
+        let off = d.bucketsOff + i * bucketStrideV2();
+        let code = MkPackedCode { raw: ptrReadU32Le(d.ptr, off) };
+        let start = ptrReadU32Le(d.ptr, off + 4);
+        let count = ptrReadU16Le(d.ptr, off + 8);
+        (code, start, count)
+    }
+
+def entryAt(d: DictView, idx: Int, code: PackedCode): Option DictEntryRef =
+    if (idx < 0 || idx >= d.entryCount) None
+    else {
+        let (strOff, strLen, weight, flags) =
+            if (d.isV3) {
+                let off = d.entriesOff + idx * entryStrideV3();
+                let p = ptrReadU32Le(d.ptr, off);
+                (
+                    p & 2097151,
+                    (p >>> 21) & 127,
+                    readU32AsI64(d.ptr, off + 4),
+                    (p >>> 28) & 15
+                )
+            } else {
+                let off = d.entriesOff + idx * entryStrideV2();
+                (
+                    ptrReadU32Le(d.ptr, off),
+                    ptrReadU16Le(d.ptr, off + 8),
+                    readU32AsI64(d.ptr, off + 4),
+                    ptrReadU16Le(d.ptr, off + 10)
+                )
+            };
+        if (strOff < 0 || strOff + strLen > d.stringsLen) None
+        else {
+            let text = ptrSliceToString(ptrOffset(d.ptr, d.stringsOff + strOff), strLen);
+            Some(MkDictEntryRef {
+                text: text,
+                weight: weight,
+                flags: flags,
+                code: code,
+            })
+        }
+    }
+
+def lowerBoundBucket(d: DictView, target: PackedCode): Int = {
+    let lo = cellNew(0);
+    let hi = cellNew(d.bucketCount);
+    while (cellGet(lo) < cellGet(hi)) {
+        let l = cellGet(lo);
+        let h = cellGet(hi);
+        let mid = l + (h - l) / 2;
+        let (c, _, _) = bucketAt(d, mid);
+        if (c.raw < target.raw) {
+            cellSet(lo, mid + 1)
+        } else {
+            cellSet(hi, mid)
+        }
+    };
+    cellGet(lo)
+}
+
+pub def lookupExact(d: DictView, code: PackedCode, includeRare: Bool): Vec DictEntryRef = {
+    let idx = lowerBoundBucket(d, code);
+    if (idx >= d.bucketCount) {
+        vecNew()
+    } else {
+        let (c, start, count) = bucketAt(d, idx);
+        if (c.raw != code.raw) {
+            vecNew()
+        } else {
+            let out: Vec DictEntryRef = vecWithCap(count);
+            let i = cellNew(start);
+            let end = start + count;
+            while (cellGet(i) < end) {
+                match entryAt(d, cellGet(i), code) {
+                    Some(e) ->
+                        if (includeRare || !dictEntryIsExtRare(e)) {
+                            vecPush(out, e)
+                        } else (),
+                    None -> (),
+                };
+                cellSet(i, cellGet(i) + 1)
+            };
+            out
+        }
+    }
+}
+
+pub def hasExact(d: DictView, code: PackedCode, includeRare: Bool): Bool = {
+    let idx = lowerBoundBucket(d, code);
+    if (idx >= d.bucketCount) false
+    else {
+        let (c, start, count) = bucketAt(d, idx);
+        if (c.raw != code.raw) false
+        else if (includeRare) count > 0
+        else {
+            let found = cellNew(false);
+            let i = cellNew(start);
+            let end = start + count;
+            while (cellGet(i) < end && !cellGet(found)) {
+                match entryAt(d, cellGet(i), code) {
+                    Some(e) ->
+                        if (!dictEntryIsExtRare(e)) cellSet(found, true) else (),
+                    None -> (),
+                };
+                cellSet(i, cellGet(i) + 1)
+            };
+            cellGet(found)
+        }
+    }
+}
+
+/// Return a 26-bit mask (`bit i` = `'a' + i`) of letters that yield at least one valid code
+/// starting with `prefix + letter` (`1 <= len(prefix) < maxCodeLen`).
+pub def validNextLettersMask(d: DictView, prefix: String, includeRare: Bool): Int = {
+    let maxLen = schemaMaxCodeLen(d.schemaId);
+    let n = strLen(prefix);
+    if (n <= 0 || n >= maxLen) {
+        67108863 // 0x03FF_FFFF
+    } else {
+        let buf = ptrAllocBytes(5);
+        let k = cellNew(0);
+        while (cellGet(k) < n) {
+            ptrSetByte(buf, cellGet(k), strByteAt(prefix, cellGet(k)));
+            cellSet(k, cellGet(k) + 1)
+        };
+        let letterLimit = if (!schemaAllowsZCode(d.schemaId)) 25 else 26;
+        let mask = cellNew(0);
+        let idx = cellNew(0);
+        while (cellGet(idx) < letterLimit) {
+            let li = cellGet(idx);
+            ptrSetByte(buf, n, 97 + li);
+            let extStr = ptrSliceToString(buf, n + 1);
+            match packedFromAscii(extStr) {
+                None -> (),
+                Some(ext) -> {
+                    let (loCode, hiCode) = packedPrefixRange(ext);
+                    let bIdx = cellNew(lowerBoundBucket(d, loCode));
+                    let done = cellNew(false);
+                    while (cellGet(bIdx) < d.bucketCount && !cellGet(done)) {
+                        let (c, start, count) = bucketAt(d, cellGet(bIdx));
+                        if (c.raw > hiCode.raw) {
+                            cellSet(done, true)
+                        } else if (includeRare) {
+                            if (count > 0) {
+                                cellSet(mask, cellGet(mask) | (1 << li));
+                                cellSet(done, true)
+                            } else ()
+                        } else {
+                            let found = cellNew(false);
+                            let i = cellNew(start);
+                            let end = start + count;
+                            while (cellGet(i) < end && !cellGet(found)) {
+                                match entryAt(d, cellGet(i), c) {
+                                    Some(e) ->
+                                        if (!dictEntryIsExtRare(e)) cellSet(found, true) else (),
+                                    None -> (),
+                                };
+                                cellSet(i, cellGet(i) + 1)
+                            };
+                            if (cellGet(found)) {
+                                cellSet(mask, cellGet(mask) | (1 << li));
+                                cellSet(done, true)
+                            } else ()
+                        };
+                        cellSet(bIdx, cellGet(bIdx) + 1)
+                    }
+                },
+            };
+            cellSet(idx, li + 1)
+        };
+        cellGet(mask)
+    }
+}
+
+/// Return the highest-weight non-rare entry for each next letter `'a'..='z'` (`0..26`)
+/// continuing `prefix` (`1 <= len < maxCodeLen`).
+pub def bestContinuationPerLetter(d: DictView, prefix: String, includeRare: Bool): Vec (Option DictEntryRef) = {
+    let out: Vec (Option DictEntryRef) = vecWithCap(26);
+    let initI = cellNew(0);
+    while (cellGet(initI) < 26) {
+        vecPush(out, None);
+        cellSet(initI, cellGet(initI) + 1)
+    };
+    let maxLen = schemaMaxCodeLen(d.schemaId);
+    let n = strLen(prefix);
+    if (n <= 0 || n >= maxLen) {
+        out
+    } else {
+        let buf = ptrAllocBytes(5);
+        let k = cellNew(0);
+        while (cellGet(k) < n) {
+            ptrSetByte(buf, cellGet(k), strByteAt(prefix, cellGet(k)));
+            cellSet(k, cellGet(k) + 1)
+        };
+        let idx = cellNew(0);
+        while (cellGet(idx) < 26) {
+            let li = cellGet(idx);
+            ptrSetByte(buf, n, 97 + li);
+            let extStr = ptrSliceToString(buf, n + 1);
+            match packedFromAscii(extStr) {
+                None -> (),
+                Some(ext) -> {
+                    let (loCode, hiCode) = packedPrefixRange(ext);
+                    let bIdx = cellNew(lowerBoundBucket(d, loCode));
+                    let bestE: Cell (Option DictEntryRef) = cellNew(None);
+                    let scanned = cellNew(0);
+                    let stop = cellNew(false);
+                    while (cellGet(bIdx) < d.bucketCount && cellGet(scanned) < 24 && !cellGet(stop)) {
+                        let (c, start, count) = bucketAt(d, cellGet(bIdx));
+                        if (c.raw > hiCode.raw) {
+                            cellSet(stop, true)
+                        } else {
+                            cellSet(scanned, cellGet(scanned) + 1);
+                            let scanEnd = minInt(start + count, start + 2);
+                            let i = cellNew(start);
+                            let picked = cellNew(false);
+                            while (cellGet(i) < scanEnd && !cellGet(picked)) {
+                                match entryAt(d, cellGet(i), c) {
+                                    None -> (),
+                                    Some(e) ->
+                                        if (!includeRare && dictEntryIsExtRare(e)) {
+                                            ()
+                                        } else {
+                                            let replace =
+                                                match cellGet(bestE) {
+                                                    None -> true,
+                                                    Some(prev) ->
+                                                        if (c.raw == ext.raw && prev.code.raw != ext.raw) true
+                                                        else if (c.raw != ext.raw && prev.code.raw == ext.raw) false
+                                                        else e.weight > prev.weight,
+                                                };
+                                            if (replace) cellSet(bestE, Some(e)) else ();
+                                            cellSet(picked, true)
+                                        },
+                                };
+                                cellSet(i, cellGet(i) + 1)
+                            };
+                            let exactDone =
+                                match cellGet(bestE) {
+                                    Some(x) -> x.code.raw == ext.raw && n == 3,
+                                    None -> false,
+                                };
+                            if (exactDone) cellSet(stop, true) else ();
+                            cellSet(bIdx, cellGet(bIdx) + 1)
+                        }
+                    };
+                    vecSet(out, li, cellGet(bestE))
+                },
+            };
+            cellSet(idx, li + 1)
+        };
+        out
+    }
+}
+
+def dummyDictEntry(): DictEntryRef =
+    MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() }
+
+/// Prefix completion lookup for codes strictly longer than `prefix`.
+pub def lookupLongerPrefix(d: DictView, prefix: PackedCode, limit: Int, includeRare: Bool): Vec DictEntryRef =
+    if (limit <= 0) vecNew()
+    else {
+        let (loCode, hiCode) = packedPrefixRange(prefix);
+        let bIdx = cellNew(lowerBoundBucket(d, loCode));
+        let collected: Vec DictEntryRef = vecNew();
+        let capLimit = limit * 8;
+        let stop = cellNew(false);
+        while (cellGet(bIdx) < d.bucketCount && !cellGet(stop)) {
+            let (c, start, count) = bucketAt(d, cellGet(bIdx));
+            if (c.raw > hiCode.raw) {
+                cellSet(stop, true)
+            } else {
+                if (c.raw != prefix.raw) {
+                    let i = cellNew(start);
+                    let end = start + count;
+                    while (cellGet(i) < end && vecLen(collected) < capLimit) {
+                        match entryAt(d, cellGet(i), c) {
+                            Some(e) ->
+                                if (includeRare || !dictEntryIsExtRare(e)) {
+                                    vecPush(collected, e)
+                                } else (),
+                            None -> (),
+                        };
+                        cellSet(i, cellGet(i) + 1)
+                    }
+                } else ();
+                if (vecLen(collected) >= capLimit) cellSet(stop, true) else ();
+                cellSet(bIdx, cellGet(bIdx) + 1)
+            }
+        };
+        vecSortBy(collected, dummyDictEntry(), (a: DictEntryRef, b: DictEntryRef) -> {
+            let la = packedLen(a.code);
+            let lb = packedLen(b.code);
+            if (la != lb) la - lb
+            else if (b.weight > a.weight) 1
+            else if (b.weight < a.weight) -1
+            else 0
+        });
+        while (vecLen(collected) > limit) {
+            let _ = vecPop(collected);
+            ()
+        };
+        collected
+    }
+
+/// Fast O(log B) check for whether `prefix` has at least one exact or longer-prefix match.
+pub def hasPrefixOrExact(d: DictView, prefix: PackedCode, includeRare: Bool): Bool = {
+    let (loCode, hiCode) = packedPrefixRange(prefix);
+    let bIdx = cellNew(lowerBoundBucket(d, loCode));
+    let found = cellNew(false);
+    let stop = cellNew(false);
+    while (cellGet(bIdx) < d.bucketCount && !cellGet(stop)) {
+        let (c, start, count) = bucketAt(d, cellGet(bIdx));
+        if (c.raw > hiCode.raw) {
+            cellSet(stop, true)
+        } else if (includeRare) {
+            if (count > 0) {
+                cellSet(found, true);
+                cellSet(stop, true)
+            } else ()
+        } else {
+            let i = cellNew(start);
+            let end = start + count;
+            while (cellGet(i) < end && !cellGet(found)) {
+                match entryAt(d, cellGet(i), c) {
+                    Some(e) ->
+                        if (!dictEntryIsExtRare(e)) {
+                            cellSet(found, true);
+                            cellSet(stop, true)
+                        } else (),
+                    None -> (),
+                };
+                cellSet(i, cellGet(i) + 1)
+            }
+        };
+        cellSet(bIdx, cellGet(bIdx) + 1)
+    };
+    cellGet(found)
+}
+
+/// Scan all buckets under `prefix` (including exact matches) and return the top `limit`
+/// highest-weight entries across the entire prefix range.
+pub def topPrefixEntries(d: DictView, prefix: PackedCode, limit: Int, includeRare: Bool): Vec DictEntryRef =
+    if (limit <= 0) vecNew()
+    else {
+        let (loCode, hiCode) = packedPrefixRange(prefix);
+        let bIdx = cellNew(lowerBoundBucket(d, loCode));
+        let best: Vec DictEntryRef = vecWithCap(limit + 1);
+        let floorWt = cellNew(intToI64(0));
+        let stop = cellNew(false);
+        let dummy = dummyDictEntry();
+
+        while (cellGet(bIdx) < d.bucketCount && !cellGet(stop)) {
+            let (c, start, count) = bucketAt(d, cellGet(bIdx));
+            if (c.raw > hiCode.raw) {
+                cellSet(stop, true)
+            } else {
+                let scanEnd = minInt(start + count, start + 2);
+                let i = cellNew(start);
+                while (cellGet(i) < scanEnd) {
+                    match entryAt(d, cellGet(i), c) {
+                        None -> (),
+                        Some(e) ->
+                            if (!includeRare && dictEntryIsExtRare(e)) {
+                                ()
+                            } else if (vecLen(best) == limit && e.weight <= cellGet(floorWt)) {
+                                ()
+                            } else {
+                                // Find insertion position (descending by weight)
+                                let curLen = vecLen(best);
+                                let pos = cellNew(0);
+                                while (cellGet(pos) < curLen && vecGetOr(best, cellGet(pos), dummy).weight > e.weight) {
+                                    cellSet(pos, cellGet(pos) + 1)
+                                };
+                                let p = cellGet(pos);
+                                if (p < limit) {
+                                    vecPush(best, dummy);
+                                    let j = cellNew(vecLen(best) - 1);
+                                    while (cellGet(j) > p) {
+                                        vecSet(best, cellGet(j), vecGetOr(best, cellGet(j) - 1, dummy));
+                                        cellSet(j, cellGet(j) - 1)
+                                    };
+                                    vecSet(best, p, e);
+                                    if (vecLen(best) > limit) {
+                                        let _ = vecPop(best);
+                                        ()
+                                    } else ();
+                                    if (vecLen(best) == limit) {
+                                        cellSet(floorWt, vecGetOr(best, limit - 1, dummy).weight)
+                                    } else ()
+                                } else ()
+                            },
+                    };
+                    cellSet(i, cellGet(i) + 1)
+                };
+                cellSet(bIdx, cellGet(bIdx) + 1)
+            }
+        };
+        best
+    }
+
+pub def charMeta(d: DictView, cp: Int): Option CharMeta = {
+    let lo = cellNew(0);
+    let hi = cellNew(d.charCount);
+    let found: Cell (Option CharMeta) = cellNew(None);
+    if (d.isV3) {
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = d.charsOff + mid * charStrideV3();
+            let packed = ptrReadU32Le(d.ptr, off);
+            let curCp = packed & 2097151;
+            if (curCp < cp) {
+                cellSet(lo, mid + 1)
+            } else if (curCp > cp) {
+                cellSet(hi, mid)
+            } else {
+                let s10 = (packed >>> 21) & 1023;
+                let stem2 = MkStem2 { raw: (((s10 >>> 5) & 31) << 8) | (s10 & 31) };
+                let flags = if ((packed >>> 31) != 0) entryFlagExtRare() else 0;
+                cellSet(found, Some(MkCharMeta {
+                    codepoint: curCp,
+                    stem2: stem2,
+                    flags: flags,
+                    shortestCode: MkPackedCode { raw: ptrReadU32Le(d.ptr, off + 4) },
+                    primaryShortCode: MkPackedCode { raw: ptrReadU32Le(d.ptr, off + 8) },
+                    fullCode: MkPackedCode { raw: ptrReadU32Le(d.ptr, off + 12) },
+                }));
+                cellSet(lo, h)
+            }
+        }
+    } else {
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = d.charsOff + mid * charStrideV2();
+            let curCp = ptrReadU32Le(d.ptr, off);
+            if (curCp < cp) {
+                cellSet(lo, mid + 1)
+            } else if (curCp > cp) {
+                cellSet(hi, mid)
+            } else {
+                cellSet(found, Some(MkCharMeta {
+                    codepoint: curCp,
+                    stem2: MkStem2 { raw: ptrReadU16Le(d.ptr, off + 4) },
+                    flags: ptrReadU16Le(d.ptr, off + 6),
+                    shortestCode: MkPackedCode { raw: ptrReadU32Le(d.ptr, off + 8) },
+                    primaryShortCode: MkPackedCode { raw: ptrReadU32Le(d.ptr, off + 12) },
+                    fullCode: MkPackedCode { raw: ptrReadU32Le(d.ptr, off + 16) },
+                }));
+                cellSet(lo, h)
+            }
+        }
+    };
+    cellGet(found)
+}
+
+/// Dynamically compute the 4-letter Wubi code for any Chinese phrase (2+ chars) under this schema.
+pub def composePhraseForText(d: DictView, text: String): Option PackedCode = {
+    let stems: Vec Stem2 = vecWithCap(4);
+    let n = strLen(text);
+    let pos = cellNew(0);
+    let ok = cellNew(true);
+    while (cellGet(pos) < n && cellGet(ok)) {
+        let (cp, next) = utf8Next(text, cellGet(pos));
+        match charMeta(d, cp) {
+            None -> cellSet(ok, false),
+            Some(meta) ->
+                if (!stem2IsValid(meta.stem2)) cellSet(ok, false)
+                else vecPush(stems, meta.stem2),
+        };
+        cellSet(pos, next)
+    };
+    if (!cellGet(ok)) None
+    else composePhraseCode(stems)
+}
+
+pub def encodePhrase(d: DictView, text: String): Option PackedCode =
+    composePhraseForText(d, text)
+
+/// Check whether `text` (2+ chars) exists as a multi-char entry in this dictionary, returning its weight.
+pub def containsExactWord(d: DictView, text: String): Option Int64 =
+    match composePhraseForText(d, text) {
+        None -> None,
+        Some(code) -> {
+            let entries = lookupExact(d, code, false);
+            let n = vecLen(entries);
+            let dummy = dummyDictEntry();
+            let i = cellNew(0);
+            let found: Cell (Option Int64) = cellNew(None);
+            while (cellGet(i) < n && match cellGet(found) { None -> true, Some(_) -> false }) {
+                let e = vecGetOr(entries, cellGet(i), dummy);
+                if (e.text == text) cellSet(found, Some(e.weight)) else ();
+                cellSet(i, cellGet(i) + 1)
+            };
+            cellGet(found)
+        },
+    }
+
+// ============================================================================
+// PackedPinyin (base-27 1..=6 letters, used by AuxView reverse Pinyin lookup)
+// ============================================================================
+
+def pyP0(): Int = 14348907 // 27^5
+def pyP1(): Int = 531441   // 27^4
+def pyP2(): Int = 19683    // 27^3
+def pyP3(): Int = 729      // 27^2
+def pyP4(): Int = 27
+
+def packedPinyinFromAscii(s: String): Option Int = {
+    let n = strLen(s);
+    if (n <= 0 || n > 6) None
+    else {
+        let acc = cellNew(0);
+        let ok = cellNew(true);
+        let i = cellNew(0);
+        while (cellGet(i) < n && cellGet(ok)) {
+            let idx = cellGet(i);
+            let b = strByteAt(s, idx);
+            let d =
+                if (b >= 97 && b <= 122) b - 96
+                else if (b >= 65 && b <= 90) b - 64
+                else 0;
+            if (d == 0) {
+                cellSet(ok, false)
+            } else {
+                let w =
+                    if (idx == 0) pyP0()
+                    else if (idx == 1) pyP1()
+                    else if (idx == 2) pyP2()
+                    else if (idx == 3) pyP3()
+                    else if (idx == 4) pyP4()
+                    else 1;
+                cellSet(acc, cellGet(acc) + d * w)
+            };
+            cellSet(i, idx + 1)
+        };
+        if (cellGet(ok)) Some(cellGet(acc)) else None
+    }
+}
+
+def packedPinyinPrefixRange(s: String): Option (Int, Int) =
+    match packedPinyinFromAscii(s) {
+        None -> None,
+        Some(base) -> {
+            let n = strLen(s);
+            let hiTail =
+                if (n == 1) 26 * pyP1() + 26 * pyP2() + 26 * pyP3() + 26 * pyP4() + 26
+                else if (n == 2) 26 * pyP2() + 26 * pyP3() + 26 * pyP4() + 26
+                else if (n == 3) 26 * pyP3() + 26 * pyP4() + 26
+                else if (n == 4) 26 * pyP4() + 26
+                else if (n == 5) 26
+                else 0;
+            Some((base, base + hiTail))
+        },
+    }
+
+// ============================================================================
+// AuxView (.wbaux: WBAUX003) — Reverse Pinyin + Unigram/Bigram/Trigram + WBLM
+// ============================================================================
+
+pub data PinyinReverseHit {
+    MkPinyinReverseHit {
+        cp: Int,
+        weight: Int64,
+        pinyin: String,
+        exact: Bool,
+    },
+}
+
+pub data NextCharBoost {
+    MkNextCharBoost {
+        cp: Int,
+        boost: Float,
+    },
+}
+
+pub data AuxView {
+    MkAuxView {
+        mmap: Mmap,
+        hasMmap: Bool,
+        ptr: Ptr,
+        byteLen: Int,
+        pyBucketCount: Int,
+        pyItemCount: Int,
+        bigramCount: Int,
+        unigramCount: Int,
+        trigramCount: Int,
+        pyBucketsOff: Int,
+        pyItemsOff: Int,
+        bgOff: Int,
+        poolOff: Int,
+        poolLen: Int,
+        unigramOff: Int,
+        trigramOff: Int,
+        neuralOff: Int,
+        neuralLen: Int,
+    },
+}
+
+pub def auxOpenMmap(path: String): Result AuxView String =
+    match mmapOpen(path) {
+        Err(e) -> Err(e),
+        Ok(m) -> {
+            let blen = i64ToInt(m.len);
+            match parseAuxView(m, true, m.ptr, blen) {
+                Ok(v) -> Ok(v),
+                Err(e) -> {
+                    mmapClose(m);
+                    Err(e)
+                },
+            }
+        },
+    }
+
+pub def auxFromPtr(ptr: Ptr, byteLen: Int): Result AuxView String =
+    parseAuxView(Mmap { ptr: ptrNull(), len: intToI64(0) }, false, ptr, byteLen)
+
+pub def auxClose(a: AuxView): Void =
+    if (a.hasMmap) mmapClose(a.mmap) else ()
+
+def parseAuxView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result AuxView String =
+    if (ptrIsNull(ptr) || byteLen < auxHeaderLen() || !matchMagic8(ptr, byteLen, "WBAUX003")) {
+        Err("invalid WBAUX003 header")
+    } else {
+        let pyBucketCount = ptrReadU32Le(ptr, 8);
+        let pyItemCount = ptrReadU32Le(ptr, 12);
+        let bigramCount = ptrReadU32Le(ptr, 16);
+        let pyBucketsOff = ptrReadU32Le(ptr, 20);
+        let pyItemsOff = ptrReadU32Le(ptr, 24);
+        let bgOff = ptrReadU32Le(ptr, 28);
+        let poolOff = ptrReadU32Le(ptr, 32);
+        let poolLen = ptrReadU32Le(ptr, 36);
+        let unigramCount = ptrReadU32Le(ptr, 40);
+        let unigramOff = ptrReadU32Le(ptr, 44);
+        let trigramCount = ptrReadU32Le(ptr, 48);
+        let trigramOff = ptrReadU32Le(ptr, 52);
+        let neuralOff = ptrReadU32Le(ptr, 56);
+        let neuralLen = ptrReadU32Le(ptr, 60);
+
+        let blen64 = intToI64(byteLen);
+        let ok =
+            u32ToI64(pyBucketsOff) + u32ToI64(pyBucketCount) * intToI64(pyBucketStride()) <= blen64
+            && u32ToI64(pyItemsOff) + u32ToI64(pyItemCount) * intToI64(pyItemStride()) <= blen64
+            && u32ToI64(bgOff) + u32ToI64(bigramCount) * intToI64(bigramStride()) <= blen64
+            && u32ToI64(poolOff) + u32ToI64(poolLen) <= blen64
+            && u32ToI64(unigramOff) + u32ToI64(unigramCount) * intToI64(unigramStride()) <= blen64
+            && u32ToI64(trigramOff) + u32ToI64(trigramCount) * intToI64(trigramStride()) <= blen64
+            && u32ToI64(neuralOff) + u32ToI64(neuralLen) <= blen64;
+
+        if (!ok) {
+            Err("truncated WBAUX003 section")
+        } else {
+            Ok(MkAuxView {
+                mmap: m,
+                hasMmap: hasMmap,
+                ptr: ptr,
+                byteLen: byteLen,
+                pyBucketCount: pyBucketCount,
+                pyItemCount: pyItemCount,
+                bigramCount: bigramCount,
+                unigramCount: unigramCount,
+                trigramCount: trigramCount,
+                pyBucketsOff: pyBucketsOff,
+                pyItemsOff: pyItemsOff,
+                bgOff: bgOff,
+                poolOff: poolOff,
+                poolLen: poolLen,
+                unigramOff: unigramOff,
+                trigramOff: trigramOff,
+                neuralOff: neuralOff,
+                neuralLen: neuralLen,
+            })
+        }
+    }
+
+pub def auxHasNeural(a: AuxView): Bool = a.neuralLen > 0
+
+/// Raw zero-copy slice of the embedded `WBLM0002` / `WBLM0003` neural LM section inside `.wbaux`.
+pub def rawLmSlice(a: AuxView): Option BytesView =
+    if (a.neuralLen > 0) {
+        Some(MkBytesView { ptr: a.ptr, off: a.neuralOff, len: a.neuralLen })
+    } else {
+        None
+    }
+
+pub def auxHasUnigrams(a: AuxView): Bool = a.unigramCount > 0
+
+pub def auxStats(a: AuxView): (Int, Int, Int, Int) =
+    (a.pyItemCount, a.unigramCount, a.bigramCount, a.trigramCount)
+
+def dummyPyHit(): PinyinReverseHit =
+    MkPinyinReverseHit { cp: 0, weight: intToI64(0), pinyin: "", exact: false }
+
+/// Look up characters by Pinyin prefix (1..=6 ASCII letters).
+pub def lookupPinyin(a: AuxView, query: String, limit: Int): Vec PinyinReverseHit =
+    if (limit <= 0) vecNew()
+    else match packedPinyinPrefixRange(query) {
+        None -> vecNew(),
+        Some((loPy, hiPy)) -> {
+            let lo = cellNew(0);
+            let hi = cellNew(a.pyBucketCount);
+            while (cellGet(lo) < cellGet(hi)) {
+                let l = cellGet(lo);
+                let h = cellGet(hi);
+                let mid = l + (h - l) / 2;
+                let py = ptrReadU32Le(a.ptr, a.pyBucketsOff + mid * pyBucketStride());
+                if (py < loPy) cellSet(lo, mid + 1) else cellSet(hi, mid)
+            };
+            let results: Vec PinyinReverseHit = vecNew();
+            let seen: IntMap Bool = intMapNew();
+            let idx = cellNew(cellGet(lo));
+            let capLimit = limit * 6;
+            let stop = cellNew(false);
+            while (cellGet(idx) < a.pyBucketCount && !cellGet(stop)) {
+                let boff = a.pyBucketsOff + cellGet(idx) * pyBucketStride();
+                let py = ptrReadU32Le(a.ptr, boff);
+                if (py > hiPy) {
+                    cellSet(stop, true)
+                } else {
+                    let exact = py == loPy;
+                    let start = ptrReadU32Le(a.ptr, boff + 4);
+                    let count = ptrReadU16Le(a.ptr, boff + 8);
+                    let end = minInt(start + count, a.pyItemCount);
+                    let i = cellNew(start);
+                    while (cellGet(i) < end && vecLen(results) < capLimit) {
+                        let ioff = a.pyItemsOff + cellGet(i) * pyItemStride();
+                        let cp = ptrReadU32Le(a.ptr, ioff);
+                        match intMapGet(seen, cp) {
+                            Some(_) -> (),
+                            None -> {
+                                intMapInsert(seen, cp, true);
+                                let wt = readU32AsI64(a.ptr, ioff + 4);
+                                let so = ptrReadU16Le(a.ptr, ioff + 8);
+                                let sl = ptrReadU16Le(a.ptr, ioff + 10);
+                                let pyStr =
+                                    if (so + sl <= a.poolLen) {
+                                        ptrSliceToString(ptrOffset(a.ptr, a.poolOff + so), sl)
+                                    } else {
+                                        ""
+                                    };
+                                vecPush(results, MkPinyinReverseHit {
+                                    cp: cp,
+                                    weight: wt,
+                                    pinyin: pyStr,
+                                    exact: exact,
+                                })
+                            },
+                        };
+                        cellSet(i, cellGet(i) + 1)
+                    };
+                    if (vecLen(results) >= capLimit) cellSet(stop, true) else ();
+                    cellSet(idx, cellGet(idx) + 1)
+                }
+            };
+            sortPyHits(results);
+            while (vecLen(results) > limit) {
+                let _ = vecPop(results);
+                ()
+            };
+            results
+        },
+    }
+
+def sortPyHits(v: Vec PinyinReverseHit): Void = {
+    let n = vecLen(v);
+    let dummy = dummyPyHit();
+    let i = cellNew(1);
+    while (cellGet(i) < n) {
+        let key = vecGetOr(v, cellGet(i), dummy);
+        let j = cellNew(cellGet(i) - 1);
+        let moving = cellNew(true);
+        while (cellGet(j) >= 0 && cellGet(moving)) {
+            let cur = vecGetOr(v, cellGet(j), dummy);
+            let ex = if (cur.exact) 1 else 0;
+            let ey = if (key.exact) 1 else 0;
+            let gt =
+                if (ey != ex) ey > ex
+                else key.weight > cur.weight;
+            if (gt) {
+                vecSet(v, cellGet(j) + 1, cur);
+                cellSet(j, cellGet(j) - 1)
+            } else {
+                cellSet(moving, false)
+            }
+        };
+        vecSet(v, cellGet(j) + 1, key);
+        cellSet(i, cellGet(i) + 1)
+    }
+}
+
+/// Returns modern corpus character unigram log-prior (`0.0 .. ~14.0`), or `None` if absent.
+pub def lookupUnigram(a: AuxView, cp: Int): Option Float =
+    if (a.unigramCount <= 0) None
+    else {
+        let lo = cellNew(0);
+        let hi = cellNew(a.unigramCount);
+        let found: Cell (Option Float) = cellNew(None);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = a.unigramOff + mid * unigramStride();
+            let curCp = ptrReadU32Le(a.ptr, off);
+            if (curCp < cp) {
+                cellSet(lo, mid + 1)
+            } else if (curCp > cp) {
+                cellSet(hi, mid)
+            } else {
+                let q8 = ptrReadU16Le(a.ptr, off + 4);
+                cellSet(found, Some(intToFloat(q8) / 256.0));
+                cellSet(lo, h)
+            }
+        };
+        cellGet(found)
+    }
+
+pub def unigramPrior(a: AuxView, cp: Int): Option Float = lookupUnigram(a, cp)
+
+/// Returns corpus transition log-boost (in nats, `0.0 .. ~5.5`) from `prevCp` to `nextCp`.
+pub def lookupBigram(a: AuxView, prevCp: Int, nextCp: Int): Float =
+    if (a.bigramCount <= 0) 0.0
+    else {
+        let key = (u32ToI64(prevCp) << 32) | u32ToI64(nextCp);
+        let lo = cellNew(0);
+        let hi = cellNew(a.bigramCount);
+        let ans = cellNew(0.0);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = a.bgOff + mid * bigramStride();
+            let k = ptrReadI64Le(a.ptr, off);
+            if (k < key) {
+                cellSet(lo, mid + 1)
+            } else if (k > key) {
+                cellSet(hi, mid)
+            } else {
+                let q8 = ptrReadU16Le(a.ptr, off + 8);
+                cellSet(ans, intToFloat(q8) / 256.0);
+                cellSet(lo, h)
+            }
+        };
+        cellGet(ans)
+    }
+
+pub def bigramBoost(a: AuxView, prevCp: Int, nextCp: Int): Float =
+    lookupBigram(a, prevCp, nextCp)
+
+/// Returns residual corpus trigram log-boost (in nats, over the bigram) for `(prev2Cp, prev1Cp) -> nextCp`.
+pub def lookupTrigram(a: AuxView, prev2Cp: Int, prev1Cp: Int, nextCp: Int): Float =
+    if (a.trigramCount <= 0 || prev2Cp < 0 || prev2Cp > 65535 || prev1Cp < 0 || prev1Cp > 65535 || nextCp < 0 || nextCp > 65535) {
+        0.0
+    } else {
+        let targetKey48 = (intToI64(prev2Cp) << 32) | (intToI64(prev1Cp) << 16) | intToI64(nextCp);
+        let lo = cellNew(0);
+        let hi = cellNew(a.trigramCount);
+        let ans = cellNew(0.0);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = a.trigramOff + mid * trigramStride();
+            let packed = ptrReadI64Le(a.ptr, off);
+            let k48 = bitUshr64(packed, 16);
+            if (k48 < targetKey48) {
+                cellSet(lo, mid + 1)
+            } else if (k48 > targetKey48) {
+                cellSet(hi, mid)
+            } else {
+                let q8 = i64ToInt(packed & intToI64(65535));
+                cellSet(ans, intToFloat(q8) / 256.0);
+                cellSet(lo, h)
+            }
+        };
+        cellGet(ans)
+    }
+
+pub def trigramBoost(a: AuxView, prev2Cp: Int, prev1Cp: Int, nextCp: Int): Float =
+    lookupTrigram(a, prev2Cp, prev1Cp, nextCp)
+
+/// Returns all bigrams `(nextCp, boost)` starting with `prevCp` via O(log N) binary search.
+pub def bigramsAfter(a: AuxView, prevCp: Int): Vec NextCharBoost =
+    if (a.bigramCount <= 0) vecNew()
+    else {
+        let targetHi = u32ToI64(prevCp);
+        let loKey = targetHi << 32;
+        let lo = cellNew(0);
+        let hi = cellNew(a.bigramCount);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let k = ptrReadI64Le(a.ptr, a.bgOff + mid * bigramStride());
+            if (k < loKey) cellSet(lo, mid + 1) else cellSet(hi, mid)
+        };
+        let out: Vec NextCharBoost = vecNew();
+        let idx = cellNew(cellGet(lo));
+        let stop = cellNew(false);
+        while (cellGet(idx) < a.bigramCount && !cellGet(stop)) {
+            let off = a.bgOff + cellGet(idx) * bigramStride();
+            let k = ptrReadI64Le(a.ptr, off);
+            if (bitUshr64(k, 32) != targetHi) {
+                cellSet(stop, true)
+            } else {
+                let nextCp = i64ToInt(k & u32Mask64());
+                let q8 = ptrReadU16Le(a.ptr, off + 8);
+                vecPush(out, MkNextCharBoost { cp: nextCp, boost: intToFloat(q8) / 256.0 });
+                cellSet(idx, cellGet(idx) + 1)
+            }
+        };
+        out
+    }
+
+/// Returns all trigrams `(nextCp, boost)` following `(prev2Cp, prev1Cp)` via O(log N) binary search.
+pub def trigramsAfter(a: AuxView, prev2Cp: Int, prev1Cp: Int): Vec NextCharBoost =
+    if (a.trigramCount <= 0 || prev2Cp < 0 || prev2Cp > 65535 || prev1Cp < 0 || prev1Cp > 65535) {
+        vecNew()
+    } else {
+        let prefix32 = (intToI64(prev2Cp) << 16) | intToI64(prev1Cp);
+        let loKey48 = prefix32 << 16;
+        let lo = cellNew(0);
+        let hi = cellNew(a.trigramCount);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let packed = ptrReadI64Le(a.ptr, a.trigramOff + mid * trigramStride());
+            let k48 = bitUshr64(packed, 16);
+            if (k48 < loKey48) cellSet(lo, mid + 1) else cellSet(hi, mid)
+        };
+        let out: Vec NextCharBoost = vecNew();
+        let idx = cellNew(cellGet(lo));
+        let stop = cellNew(false);
+        while (cellGet(idx) < a.trigramCount && !cellGet(stop)) {
+            let off = a.trigramOff + cellGet(idx) * trigramStride();
+            let packed = ptrReadI64Le(a.ptr, off);
+            let k48 = bitUshr64(packed, 16);
+            if (bitUshr64(k48, 16) != prefix32) {
+                cellSet(stop, true)
+            } else {
+                let nextCp = i64ToInt(k48 & intToI64(65535));
+                let q8 = i64ToInt(packed & intToI64(65535));
+                vecPush(out, MkNextCharBoost { cp: nextCp, boost: intToFloat(q8) / 256.0 });
+                cellSet(idx, cellGet(idx) + 1)
+            }
+        };
+        out
+    }

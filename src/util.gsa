@@ -1,0 +1,194 @@
+// Shared UTF-8, sorting, formatting, and zero-copy slice helpers (`util`)
+
+use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet}
+use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
+use std.str.{intToStr, i64ToStr}
+
+extern noalloc "juxu_fmt_f64" def c_juxu_fmt_f64(v: Float, decimals: Int, buf: Ptr, cap: Int): Int
+
+/// Zero-copy byte slice view (transparently unboxed to `{ ptr, i32, i32 }` by Geisha codegen).
+pub data BytesView {
+    MkBytesView { ptr: Ptr, off: Int, len: Int },
+}
+
+pub def viewToString(v: BytesView): String =
+    if (v.len <= 0 || ptrIsNull(v.ptr)) ""
+    else ptrSliceToString(ptrOffset(v.ptr, v.off), v.len)
+
+pub def fmtFloat(v: Float, decimals: Int): String = {
+    let buf = ptrAllocBytes(48);
+    let n = c_juxu_fmt_f64(v, decimals, buf, 48);
+    if (n <= 0) "0" else ptrSliceToString(buf, n)
+}
+
+pub def fmtFloat3(v: Float): String = fmtFloat(v, 3)
+pub def fmtFloat2(v: Float): String = fmtFloat(v, 2)
+pub def fmtFloatG(v: Float): String = fmtFloat(v, 0)
+
+pub def clampFloat(v: Float, lo: Float, hi: Float): Float =
+    if (v < lo) lo else if (v > hi) hi else v
+
+pub def clampInt(v: Int, lo: Int, hi: Int): Int =
+    if (v < lo) lo else if (v > hi) hi else v
+
+pub def maxInt(a: Int, b: Int): Int = if (a > b) a else b
+pub def minInt(a: Int, b: Int): Int = if (a < b) a else b
+pub def maxFloat(a: Float, b: Float): Float = if (a > b) a else b
+pub def minFloat(a: Float, b: Float): Float = if (a < b) a else b
+
+/// Decode one UTF-8 scalar from `s` starting at byte offset `pos`.
+/// Returns `(codepoint, nextPos)`.
+pub def utf8Next(s: String, pos: Int): (Int, Int) = {
+    let n = strLen(s);
+    if (pos >= n) (0, n)
+    else {
+        let b0 = strByteAt(s, pos);
+        if (b0 < 128) {
+            (b0, pos + 1)
+        } else if ((b0 & 224) == 192 && pos + 1 < n) {
+            let b1 = strByteAt(s, pos + 1);
+            (((b0 & 31) << 6) | (b1 & 63), pos + 2)
+        } else if ((b0 & 240) == 224 && pos + 2 < n) {
+            let b1 = strByteAt(s, pos + 1);
+            let b2 = strByteAt(s, pos + 2);
+            (((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63), pos + 3)
+        } else if ((b0 & 248) == 240 && pos + 3 < n) {
+            let b1 = strByteAt(s, pos + 1);
+            let b2 = strByteAt(s, pos + 2);
+            let b3 = strByteAt(s, pos + 3);
+            (((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63), pos + 4)
+        } else {
+            (65533, pos + 1)
+        }
+    }
+}
+
+/// Push a Unicode scalar codepoint encoded as UTF-8 into `StringBuf`.
+pub def bufPushCodepoint(b: StringBuf, cp: Int): Void =
+    if (cp < 128) {
+        bufPushByte(b, cp)
+    } else if (cp < 2048) {
+        bufPushByte(b, 192 | (cp >> 6));
+        bufPushByte(b, 128 | (cp & 63))
+    } else if (cp < 65536) {
+        bufPushByte(b, 224 | (cp >> 12));
+        bufPushByte(b, 128 | ((cp >> 6) & 63));
+        bufPushByte(b, 128 | (cp & 63))
+    } else {
+        bufPushByte(b, 240 | (cp >> 18));
+        bufPushByte(b, 128 | ((cp >> 12) & 63));
+        bufPushByte(b, 128 | ((cp >> 6) & 63));
+        bufPushByte(b, 128 | (cp & 63))
+    }
+
+pub def codepointToString(cp: Int): String = {
+    let b = bufNew();
+    bufPushCodepoint(b, cp);
+    bufToString(b)
+}
+
+pub def utf8CharCount(s: String): Int = {
+    let n = strLen(s);
+    let pos = cellNew(0);
+    let cnt = cellNew(0);
+    while (cellGet(pos) < n) {
+        let (_, next) = utf8Next(s, cellGet(pos));
+        cellSet(pos, next);
+        cellSet(cnt, cellGet(cnt) + 1)
+    };
+    cellGet(cnt)
+}
+
+pub def utf8ToCodepoints(s: String): Vec Int = {
+    let out: Vec Int = vecNew();
+    let n = strLen(s);
+    let pos = cellNew(0);
+    while (cellGet(pos) < n) {
+        let (cp, next) = utf8Next(s, cellGet(pos));
+        vecPush(out, cp);
+        cellSet(pos, next)
+    };
+    out
+}
+
+pub def strToLowerAscii(s: String): String = {
+    let n = strLen(s);
+    let b = bufNew();
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let ch = strByteAt(s, cellGet(i));
+        let lo = if (ch >= 65 && ch <= 90) ch + 32 else ch;
+        bufPushByte(b, lo);
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufToString(b)
+}
+
+pub def strTrim(s: String): String = {
+    let n = strLen(s);
+    let lo = cellNew(0);
+    while (cellGet(lo) < n && isWsByte(strByteAt(s, cellGet(lo)))) {
+        cellSet(lo, cellGet(lo) + 1)
+    };
+    let hi = cellNew(n);
+    while (cellGet(hi) > cellGet(lo) && isWsByte(strByteAt(s, cellGet(hi) - 1))) {
+        cellSet(hi, cellGet(hi) - 1)
+    };
+    strSlice(s, cellGet(lo), cellGet(hi))
+}
+
+def isWsByte(b: Int): Bool = b == 32 || b == 9 || b == 10 || b == 13
+
+def sortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
+    if (hi - lo <= 16) {
+        // Insertion sort (stable & fast on small partitions)
+        let i = cellNew(lo + 1);
+        while (cellGet(i) <= hi) {
+            let key = vecGetOr(v, cellGet(i), dummy);
+            let j = cellNew(cellGet(i) - 1);
+            let moving = cellNew(true);
+            while (cellGet(j) >= lo && cellGet(moving)) {
+                let cur = vecGetOr(v, cellGet(j), dummy);
+                if (cmp(cur, key) > 0) {
+                    vecSet(v, cellGet(j) + 1, cur);
+                    cellSet(j, cellGet(j) - 1)
+                } else {
+                    cellSet(moving, false)
+                }
+            };
+            vecSet(v, cellGet(j) + 1, key);
+            cellSet(i, cellGet(i) + 1)
+        }
+    } else {
+        let mid = lo + (hi - lo) / 2;
+        let pivot = vecGetOr(v, mid, dummy);
+        let l = cellNew(lo);
+        let r = cellNew(hi);
+        while (cellGet(l) <= cellGet(r)) {
+            while (cmp(vecGetOr(v, cellGet(l), dummy), pivot) < 0) {
+                cellSet(l, cellGet(l) + 1)
+            };
+            while (cmp(vecGetOr(v, cellGet(r), dummy), pivot) > 0) {
+                cellSet(r, cellGet(r) - 1)
+            };
+            let lv = cellGet(l);
+            let rv = cellGet(r);
+            if (lv <= rv) {
+                let tmp = vecGetOr(v, lv, dummy);
+                vecSet(v, lv, vecGetOr(v, rv, dummy));
+                vecSet(v, rv, tmp);
+                cellSet(l, lv + 1);
+                cellSet(r, rv - 1)
+            } else ()
+        };
+        if (lo < cellGet(r)) sortRange(v, dummy, cmp, lo, cellGet(r)) else ();
+        if (cellGet(l) < hi) sortRange(v, dummy, cmp, cellGet(l), hi) else ()
+    }
+
+/// In-place stable insertion sort for small slices and quicksort for larger `Vec t`.
+/// `cmp(a, b)` returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
+pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
+    let n = vecLen(v);
+    if (n <= 1) ()
+    else sortRange(v, dummy, cmp, 0, n - 1)
+}

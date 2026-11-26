@@ -1,0 +1,1160 @@
+// Zero-copy mmap dictionary view for Full Pinyin (`PYDICT02`/`PYDICT03`).
+// Supports exact syllables, prefix expansion, single-char emission priors,
+// compact 2..=4 syllable core phrases, heteronym disambiguation, and T9 lookup.
+
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr, vecSet}
+use std.map.{StrMap, strMapNew, strMapGet, strMapInsert}
+use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
+use std.str.{strStartsWith}
+use std.math.{log}
+use sys.fs.{Mmap, mmapOpen, mmapClose}
+use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt}
+
+def sortCharSylPairs(v: Vec CharSylPair, lo: Int, hi: Int): Void =
+    if (lo >= hi) ()
+    else {
+        let dummy = MkCharSylPair { cp: 0, sid: 0 };
+        if (hi - lo <= 16) {
+            let i = cellNew(lo + 1);
+            while (cellGet(i) <= hi) {
+                let key = vecGetOr(v, cellGet(i), dummy);
+                let j = cellNew(cellGet(i) - 1);
+                let moving = cellNew(true);
+                while (cellGet(j) >= lo && cellGet(moving)) {
+                    let cur = vecGetOr(v, cellGet(j), dummy);
+                    let gt = if (cur.cp != key.cp) cur.cp > key.cp else cur.sid > key.sid;
+                    if (gt) {
+                        vecSet(v, cellGet(j) + 1, cur);
+                        cellSet(j, cellGet(j) - 1)
+                    } else {
+                        cellSet(moving, false)
+                    }
+                };
+                vecSet(v, cellGet(j) + 1, key);
+                cellSet(i, cellGet(i) + 1)
+            }
+        } else {
+            let mid = lo + (hi - lo) / 2;
+            let pivot = vecGetOr(v, mid, dummy);
+            let l = cellNew(lo);
+            let r = cellNew(hi);
+            while (cellGet(l) <= cellGet(r)) {
+                let lp = cellNew(true);
+                while (cellGet(lp)) {
+                    let cur = vecGetOr(v, cellGet(l), dummy);
+                    let lt = if (cur.cp != pivot.cp) cur.cp < pivot.cp else cur.sid < pivot.sid;
+                    if (lt) cellSet(l, cellGet(l) + 1) else cellSet(lp, false)
+                };
+                let rp = cellNew(true);
+                while (cellGet(rp)) {
+                    let cur = vecGetOr(v, cellGet(r), dummy);
+                    let gt = if (cur.cp != pivot.cp) cur.cp > pivot.cp else cur.sid > pivot.sid;
+                    if (gt) cellSet(r, cellGet(r) - 1) else cellSet(rp, false)
+                };
+                let lv = cellGet(l);
+                let rv = cellGet(r);
+                if (lv <= rv) {
+                    let tmp = vecGetOr(v, lv, dummy);
+                    vecSet(v, lv, vecGetOr(v, rv, dummy));
+                    vecSet(v, rv, tmp);
+                    cellSet(l, lv + 1);
+                    cellSet(r, rv - 1)
+                } else ()
+            };
+            if (lo < cellGet(r)) sortCharSylPairs(v, lo, cellGet(r)) else ();
+            if (cellGet(l) < hi) sortCharSylPairs(v, cellGet(l), hi) else ()
+        }
+    }
+
+def sortCharMaxWts(v: Vec CharMaxWt, lo: Int, hi: Int): Void =
+    if (lo >= hi) ()
+    else {
+        let dummy = MkCharMaxWt { cp: 0, maxW: 0.0 };
+        if (hi - lo <= 16) {
+            let i = cellNew(lo + 1);
+            while (cellGet(i) <= hi) {
+                let key = vecGetOr(v, cellGet(i), dummy);
+                let j = cellNew(cellGet(i) - 1);
+                let moving = cellNew(true);
+                while (cellGet(j) >= lo && cellGet(moving)) {
+                    let cur = vecGetOr(v, cellGet(j), dummy);
+                    if (cur.cp > key.cp) {
+                        vecSet(v, cellGet(j) + 1, cur);
+                        cellSet(j, cellGet(j) - 1)
+                    } else {
+                        cellSet(moving, false)
+                    }
+                };
+                vecSet(v, cellGet(j) + 1, key);
+                cellSet(i, cellGet(i) + 1)
+            }
+        } else {
+            let mid = lo + (hi - lo) / 2;
+            let pivot = vecGetOr(v, mid, dummy);
+            let l = cellNew(lo);
+            let r = cellNew(hi);
+            while (cellGet(l) <= cellGet(r)) {
+                while (vecGetOr(v, cellGet(l), dummy).cp < pivot.cp) {
+                    cellSet(l, cellGet(l) + 1)
+                };
+                while (vecGetOr(v, cellGet(r), dummy).cp > pivot.cp) {
+                    cellSet(r, cellGet(r) - 1)
+                };
+                let lv = cellGet(l);
+                let rv = cellGet(r);
+                if (lv <= rv) {
+                    let tmp = vecGetOr(v, lv, dummy);
+                    vecSet(v, lv, vecGetOr(v, rv, dummy));
+                    vecSet(v, rv, tmp);
+                    cellSet(l, lv + 1);
+                    cellSet(r, rv - 1)
+                } else ()
+            };
+            if (lo < cellGet(r)) sortCharMaxWts(v, lo, cellGet(r)) else ();
+            if (cellGet(l) < hi) sortCharMaxWts(v, cellGet(l), hi) else ()
+        }
+    }
+
+def sortSidWeights(v: Vec SidWeight): Void = {
+    let n = vecLen(v);
+    let dummy = MkSidWeight { sid: 0, wt: intToI64(0) };
+    let i = cellNew(1);
+    while (cellGet(i) < n) {
+        let key = vecGetOr(v, cellGet(i), dummy);
+        let j = cellNew(cellGet(i) - 1);
+        let moving = cellNew(true);
+        while (cellGet(j) >= 0 && cellGet(moving)) {
+            let cur = vecGetOr(v, cellGet(j), dummy);
+            let gt =
+                if (key.wt != cur.wt) key.wt > cur.wt
+                else cur.sid > key.sid;
+            if (gt) {
+                vecSet(v, cellGet(j) + 1, cur);
+                cellSet(j, cellGet(j) - 1)
+            } else {
+                cellSet(moving, false)
+            }
+        };
+        vecSet(v, cellGet(j) + 1, key);
+        cellSet(i, cellGet(i) + 1)
+    }
+}
+
+def headerLenV2(): Int = 32
+def headerLenV3(): Int = 56
+def sylStride(): Int = 12
+def charBucketStride(): Int = 8
+def charEntryStrideV2(): Int = 12
+def charEntryStrideV3(): Int = 8
+def phraseBucketStride(): Int = 10
+def phraseEntryStride(): Int = 10
+def heteroEntryStride(): Int = 10
+
+pub def pyFlagExtRare(): Int = 2
+def phraseCharNone(): Int = 65535
+def heteroNone(): Int = 65535
+def heteroRescueBit(): Int = 32768
+def hetero10None(): Int = 1023
+def hetero10Rescue(): Int = 512
+
+def u32Mask64(): Int64 = (intToI64(1) << 32) - intToI64(1)
+def u32ToI64(v: Int): Int64 = intToI64(v) & u32Mask64()
+def readU32AsI64(ptr: Ptr, off: Int): Int64 = u32ToI64(ptrReadU32Le(ptr, off))
+
+def u32I64ToFloat(v: Int64): Float = {
+    let raw = i64ToInt(v);
+    if (raw >= 0) intToFloat(raw)
+    else intToFloat(raw) + 4294967296.0
+}
+
+def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
+    if (byteLen < 8 || strLen(magic) < 8) false
+    else {
+        ptrByteAt(ptr, 0) == strByteAt(magic, 0)
+        && ptrByteAt(ptr, 1) == strByteAt(magic, 1)
+        && ptrByteAt(ptr, 2) == strByteAt(magic, 2)
+        && ptrByteAt(ptr, 3) == strByteAt(magic, 3)
+        && ptrByteAt(ptr, 4) == strByteAt(magic, 4)
+        && ptrByteAt(ptr, 5) == strByteAt(magic, 5)
+        && ptrByteAt(ptr, 6) == strByteAt(magic, 6)
+        && ptrByteAt(ptr, 7) == strByteAt(magic, 7)
+    }
+
+def decodeHetero10(bits: Int64): Int = {
+    let v = i64ToInt(bits & intToI64(1023));
+    if (v == hetero10None()) heteroNone()
+    else if ((v & hetero10Rescue()) != 0) (v & 511) | heteroRescueBit()
+    else v
+}
+
+/// Map a toneless syllable (or initial string) to its base initial ID (`0..=20`).
+/// `zh/ch/sh` map to the same base ID as `z/c/s`.
+pub def baseInitialId(syl: String): Int =
+    if (strLen(syl) <= 0) 0
+    else {
+        let b = strByteAt(syl, 0);
+        if (b == 98) 1       // b
+        else if (b == 112) 2 // p
+        else if (b == 109) 3 // m
+        else if (b == 102) 4 // f
+        else if (b == 100) 5 // d
+        else if (b == 116) 6 // t
+        else if (b == 110) 7 // n
+        else if (b == 108) 8 // l
+        else if (b == 103) 9 // g
+        else if (b == 107) 10 // k
+        else if (b == 104) 11 // h
+        else if (b == 106) 12 // j
+        else if (b == 113) 13 // q
+        else if (b == 120) 14 // x
+        else if (b == 122) 15 // z
+        else if (b == 99) 16  // c
+        else if (b == 115) 17 // s
+        else if (b == 114) 18 // r
+        else if (b == 121) 19 // y
+        else if (b == 119) 20 // w
+        else 0
+    }
+
+pub def packInitKey(inits: Vec Int): Option Int = {
+    let n = vecLen(inits);
+    if (n <= 0 || n > 6) None
+    else {
+        let key = cellNew(0);
+        let i = cellNew(0);
+        while (cellGet(i) < n) {
+            let idx = cellGet(i);
+            let init = vecGetOr(inits, idx, 0);
+            cellSet(key, cellGet(key) | ((init & 31) << (idx * 5)));
+            cellSet(i, idx + 1)
+        };
+        Some(cellGet(key))
+    }
+}
+
+/// Map an ASCII letter byte (`'a'..='z'` or `'A'..='Z'`) to its T9 digit byte (`'2'..='9'`).
+pub def letterToT9Digit(b: Int): Option Int = {
+    let lo = if (b >= 65 && b <= 90) b + 32 else b;
+    if (lo >= 97 && lo <= 99) Some(50)       // abc -> 2
+    else if (lo >= 100 && lo <= 102) Some(51) // def -> 3
+    else if (lo >= 103 && lo <= 105) Some(52) // ghi -> 4
+    else if (lo >= 106 && lo <= 108) Some(53) // jkl -> 5
+    else if (lo >= 109 && lo <= 111) Some(54) // mno -> 6
+    else if (lo >= 112 && lo <= 115) Some(55) // pqrs -> 7
+    else if (lo >= 116 && lo <= 118) Some(56) // tuv -> 8
+    else if (lo >= 119 && lo <= 122) Some(57) // wxyz -> 9
+    else None
+}
+
+/// Encode an ASCII Pinyin syllable (e.g. `"zhong"`) into its T9 digit string (`"94664"`).
+pub def syllableToT9Digits(syl: String): String = {
+    let n = strLen(syl);
+    let out = bufNew();
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        match letterToT9Digit(strByteAt(syl, cellGet(i))) {
+            Some(d) -> bufPushByte(out, d),
+            None -> (),
+        };
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufToString(out)
+}
+
+pub data PinyinEntryRef {
+    MkPinyinEntryRef {
+        text: String,
+        weight: Int64,
+        flags: Int,
+    },
+}
+
+pub data PinyinPhrase {
+    MkPinyinPhrase {
+        text: String,
+        logWt: Float,
+        syl0: Int,
+        syl1: Int,
+        syl2: Int,
+        syl3: Int,
+        sylLen: Int,
+    },
+}
+
+pub def phraseSylIdAt(p: PinyinPhrase, idx: Int): Int =
+    if (idx == 0) p.syl0
+    else if (idx == 1) p.syl1
+    else if (idx == 2) p.syl2
+    else if (idx == 3) p.syl3
+    else 0
+
+pub data SylConstraint {
+    SylFull(Int),
+    SylInitial(Int, Bool),
+    SylPrefix(String),
+}
+
+data CharSylPair {
+    MkCharSylPair { cp: Int, sid: Int },
+}
+
+data CharMaxWt {
+    MkCharMaxWt { cp: Int, maxW: Float },
+}
+
+pub data PinyinDictView {
+    MkPinyinDictView {
+        mmap: Mmap,
+        hasMmap: Bool,
+        ptr: Ptr,
+        byteLen: Int,
+        isV3: Bool,
+        sylCount: Int,
+        charEntryCount: Int,
+        sylTableOff: Int,
+        charBucketsOff: Int,
+        charEntriesOff: Int,
+        stringPoolOff: Int,
+        phraseBucketCount: Int,
+        phraseEntryCount: Int,
+        phraseBucketsOff: Int,
+        phraseEntriesOff: Int,
+        heteroCount: Int,
+        heteroEntriesOff: Int,
+        charEntrySyl: Vec Int,
+        charSylIndex: Vec CharSylPair,
+        charMaxWeights: Vec CharMaxWt,
+        t9Index: StrMap (Vec Int),
+    },
+}
+
+pub def pinyinDictOpenMmap(path: String): Result PinyinDictView String =
+    match mmapOpen(path) {
+        Err(e) -> Err(e),
+        Ok(m) -> {
+            let blen = i64ToInt(m.len);
+            match parsePinyinDictView(m, true, m.ptr, blen) {
+                Ok(v) -> Ok(v),
+                Err(e) -> {
+                    mmapClose(m);
+                    Err(e)
+                },
+            }
+        },
+    }
+
+pub def pinyinDictFromPtr(ptr: Ptr, byteLen: Int): Result PinyinDictView String =
+    parsePinyinDictView(Mmap { ptr: ptrNull(), len: intToI64(0) }, false, ptr, byteLen)
+
+pub def pinyinDictClose(d: PinyinDictView): Void =
+    if (d.hasMmap) mmapClose(d.mmap) else ()
+
+def readSylNameAt(ptr: Ptr, sylTableOff: Int, sid: Int): String = {
+    let off = sylTableOff + sid * sylStride();
+    let len = cellNew(0);
+    while (cellGet(len) < 8 && ptrByteAt(ptr, off + cellGet(len)) != 0) {
+        cellSet(len, cellGet(len) + 1)
+    };
+    ptrSliceToString(ptrOffset(ptr, off), cellGet(len))
+}
+
+def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result PinyinDictView String =
+    if (ptrIsNull(ptr) || byteLen < headerLenV2()) {
+        Err("invalid PYDICT02/PYDICT03 magic")
+    } else {
+        let isV3 = byteLen >= headerLenV3() && matchMagic8(ptr, byteLen, "PYDICT03");
+        let isV2 = if (isV3) false else matchMagic8(ptr, byteLen, "PYDICT02");
+        if (!isV3 && !isV2) {
+            Err("invalid PYDICT02/PYDICT03 magic")
+        } else {
+            let sylCount = ptrReadU32Le(ptr, 8);
+            let charEntryCount = ptrReadU32Le(ptr, 12);
+            let sylTableOff = ptrReadU32Le(ptr, 16);
+            let charBucketsOff = ptrReadU32Le(ptr, 20);
+            let charEntriesOff = ptrReadU32Le(ptr, 24);
+            let stringPoolOff = ptrReadU32Le(ptr, 28);
+
+            let (phraseBucketCount, phraseEntryCount, phraseBucketsOff, phraseEntriesOff, heteroCount, heteroEntriesOff) =
+                if (isV3) {
+                    (
+                        ptrReadU32Le(ptr, 32),
+                        ptrReadU32Le(ptr, 36),
+                        ptrReadU32Le(ptr, 40),
+                        ptrReadU32Le(ptr, 44),
+                        ptrReadU32Le(ptr, 48),
+                        ptrReadU32Le(ptr, 52)
+                    )
+                } else {
+                    (0, 0, 0, 0, 0, 0)
+                };
+
+            let ceStride = if (isV3) charEntryStrideV3() else charEntryStrideV2();
+            let blen64 = intToI64(byteLen);
+            let ok =
+                u32ToI64(sylTableOff) + u32ToI64(sylCount) * intToI64(sylStride()) <= blen64
+                && u32ToI64(charBucketsOff) + u32ToI64(sylCount) * intToI64(charBucketStride()) <= blen64
+                && u32ToI64(charEntriesOff) + u32ToI64(charEntryCount) * intToI64(ceStride) <= blen64
+                && u32ToI64(phraseBucketsOff) + u32ToI64(phraseBucketCount) * intToI64(phraseBucketStride()) <= blen64
+                && u32ToI64(phraseEntriesOff) + u32ToI64(phraseEntryCount) * intToI64(phraseEntryStride()) <= blen64
+                && u32ToI64(heteroEntriesOff) + u32ToI64(heteroCount) * intToI64(heteroEntryStride()) <= blen64
+                && u32ToI64(stringPoolOff) <= blen64;
+
+            if (!ok) {
+                Err("truncated PYDICT02/PYDICT03")
+            } else {
+                let needCharEntrySyl = isV3 && phraseEntryCount > 0;
+                let charEntrySyl: Vec Int =
+                    if (needCharEntrySyl) vecWithCap(charEntryCount) else vecNew();
+                if (needCharEntrySyl) {
+                    let k = cellNew(0);
+                    while (cellGet(k) < charEntryCount) {
+                        vecPush(charEntrySyl, 0);
+                        cellSet(k, cellGet(k) + 1)
+                    }
+                } else ();
+
+                let rawCharSyl: Vec CharSylPair = vecWithCap(charEntryCount);
+                let rawMaxWt: Vec CharMaxWt = vecWithCap(charEntryCount);
+
+                let sid = cellNew(0);
+                while (cellGet(sid) < sylCount) {
+                    let s = cellGet(sid);
+                    let boff = charBucketsOff + s * charBucketStride();
+                    let start = ptrReadU32Le(ptr, boff);
+                    let count = ptrReadU16Le(ptr, boff + 4);
+                    let i = cellNew(0);
+                    while (cellGet(i) < count && start + cellGet(i) < charEntryCount) {
+                        let cidx = start + cellGet(i);
+                        if (needCharEntrySyl) vecSet(charEntrySyl, cidx, s) else ();
+                        let eoff = charEntriesOff + cidx * ceStride;
+                        let (strOff, strLen, wt64) =
+                            if (isV3) {
+                                let p = ptrReadU32Le(ptr, eoff);
+                                (p & 2097151, (p >>> 21) & 7, readU32AsI64(ptr, eoff + 4))
+                            } else {
+                                (
+                                    ptrReadU32Le(ptr, eoff),
+                                    ptrReadU16Le(ptr, eoff + 8),
+                                    readU32AsI64(ptr, eoff + 4)
+                                )
+                            };
+                        let textStart = stringPoolOff + strOff;
+                        if (textStart >= 0 && textStart + strLen <= byteLen && strLen > 0) {
+                            let text = ptrSliceToString(ptrOffset(ptr, textStart), strLen);
+                            let (cp, nextPos) = utf8Next(text, 0);
+                            if (nextPos == strLen) {
+                                let w = maxFloat(u32I64ToFloat(wt64), 1.0);
+                                vecPush(rawCharSyl, MkCharSylPair { cp: cp, sid: s });
+                                vecPush(rawMaxWt, MkCharMaxWt { cp: cp, maxW: w })
+                            } else ()
+                        } else ();
+                        cellSet(i, cellGet(i) + 1)
+                    };
+                    cellSet(sid, s + 1)
+                };
+
+                // Sort & deduplicate charSylIndex
+                let dummyPair = MkCharSylPair { cp: 0, sid: 0 };
+                sortCharSylPairs(rawCharSyl, 0, vecLen(rawCharSyl) - 1);
+                let charSylIndex: Vec CharSylPair = vecWithCap(vecLen(rawCharSyl));
+                let ri = cellNew(0);
+                let rn = vecLen(rawCharSyl);
+                while (cellGet(ri) < rn) {
+                    let cur = vecGetOr(rawCharSyl, cellGet(ri), dummyPair);
+                    let clen = vecLen(charSylIndex);
+                    let isDup =
+                        if (clen == 0) false
+                        else {
+                            let prev = vecGetOr(charSylIndex, clen - 1, dummyPair);
+                            prev.cp == cur.cp && prev.sid == cur.sid
+                        };
+                    if (!isDup) vecPush(charSylIndex, cur) else ();
+                    cellSet(ri, cellGet(ri) + 1)
+                };
+
+                // Sort & deduplicate charMaxWeights (keeping max weight per cp)
+                let dummyWt = MkCharMaxWt { cp: 0, maxW: 0.0 };
+                sortCharMaxWts(rawMaxWt, 0, vecLen(rawMaxWt) - 1);
+                let charMaxWeights: Vec CharMaxWt = vecWithCap(vecLen(rawMaxWt));
+                let wi = cellNew(0);
+                let wn = vecLen(rawMaxWt);
+                while (cellGet(wi) < wn) {
+                    let cur = vecGetOr(rawMaxWt, cellGet(wi), dummyWt);
+                    let wlen = vecLen(charMaxWeights);
+                    if (wlen > 0) {
+                        let prev = vecGetOr(charMaxWeights, wlen - 1, dummyWt);
+                        if (prev.cp == cur.cp) {
+                            if (cur.maxW > prev.maxW) {
+                                vecSet(charMaxWeights, wlen - 1, cur)
+                            } else ()
+                        } else {
+                            vecPush(charMaxWeights, cur)
+                        }
+                    } else {
+                        vecPush(charMaxWeights, cur)
+                    };
+                    cellSet(wi, cellGet(wi) + 1)
+                };
+
+                // Prebuild T9 digit sequence -> Vec sylId
+                let t9Index: StrMap (Vec Int) = strMapNew();
+                let ti = cellNew(0);
+                while (cellGet(ti) < sylCount) {
+                    let s = cellGet(ti);
+                    let name = readSylNameAt(ptr, sylTableOff, s);
+                    let digits = syllableToT9Digits(name);
+                    if (strLen(digits) > 0) {
+                        match strMapGet(t9Index, digits) {
+                            Some(v) -> vecPush(v, s),
+                            None -> {
+                                let v: Vec Int = vecNew();
+                                vecPush(v, s);
+                                strMapInsert(t9Index, digits, v)
+                            },
+                        }
+                    } else ();
+                    cellSet(ti, s + 1)
+                };
+
+                Ok(MkPinyinDictView {
+                    mmap: m,
+                    hasMmap: hasMmap,
+                    ptr: ptr,
+                    byteLen: byteLen,
+                    isV3: isV3,
+                    sylCount: sylCount,
+                    charEntryCount: charEntryCount,
+                    sylTableOff: sylTableOff,
+                    charBucketsOff: charBucketsOff,
+                    charEntriesOff: charEntriesOff,
+                    stringPoolOff: stringPoolOff,
+                    phraseBucketCount: phraseBucketCount,
+                    phraseEntryCount: phraseEntryCount,
+                    phraseBucketsOff: phraseBucketsOff,
+                    phraseEntriesOff: phraseEntriesOff,
+                    heteroCount: heteroCount,
+                    heteroEntriesOff: heteroEntriesOff,
+                    charEntrySyl: charEntrySyl,
+                    charSylIndex: charSylIndex,
+                    charMaxWeights: charMaxWeights,
+                    t9Index: t9Index,
+                })
+            }
+        }
+    }
+
+def readCharEntry(d: PinyinDictView, cidx: Int): Option PinyinEntryRef =
+    if (cidx < 0 || cidx >= d.charEntryCount) None
+    else {
+        let (strOff, strLen, weight, flags) =
+            if (d.isV3) {
+                let eoff = d.charEntriesOff + cidx * charEntryStrideV3();
+                let p = ptrReadU32Le(d.ptr, eoff);
+                (
+                    p & 2097151,
+                    (p >>> 21) & 7,
+                    readU32AsI64(d.ptr, eoff + 4),
+                    (p >>> 24) & 255
+                )
+            } else {
+                let eoff = d.charEntriesOff + cidx * charEntryStrideV2();
+                (
+                    ptrReadU32Le(d.ptr, eoff),
+                    ptrReadU16Le(d.ptr, eoff + 8),
+                    readU32AsI64(d.ptr, eoff + 4),
+                    ptrReadU16Le(d.ptr, eoff + 10)
+                )
+            };
+        let textStart = d.stringPoolOff + strOff;
+        if (textStart < 0 || textStart + strLen > d.byteLen) None
+        else {
+            let text = ptrSliceToString(ptrOffset(d.ptr, textStart), strLen);
+            Some(MkPinyinEntryRef { text: text, weight: weight, flags: flags })
+        }
+    }
+
+pub def t9Map(d: PinyinDictView): StrMap (Vec Int) = d.t9Index
+
+def maxWeightFor(d: PinyinDictView, cp: Int, fallback: Float): Float = {
+    let dummy = MkCharMaxWt { cp: 0, maxW: 0.0 };
+    let lo = cellNew(0);
+    let hi = cellNew(vecLen(d.charMaxWeights));
+    let ans = cellNew(fallback);
+    while (cellGet(lo) < cellGet(hi)) {
+        let l = cellGet(lo);
+        let h = cellGet(hi);
+        let mid = l + (h - l) / 2;
+        let item = vecGetOr(d.charMaxWeights, mid, dummy);
+        if (item.cp < cp) {
+            cellSet(lo, mid + 1)
+        } else if (item.cp > cp) {
+            cellSet(hi, mid)
+        } else {
+            cellSet(ans, maxFloat(item.maxW, fallback));
+            cellSet(lo, h)
+        }
+    };
+    cellGet(ans)
+}
+
+pub def charEmissionLogp(d: PinyinDictView, cp: Int, sylWeight: Int64): Float = {
+    let w = maxFloat(u32I64ToFloat(sylWeight), 1.0);
+    let maxW = maxWeightFor(d, cp, w);
+    let base = 0.38 * log(clampFloat(w / maxW, 0.002, 1.0));
+    if (maxW >= 100.0) {
+        if (sylWeight == intToI64(0)) base - 3.5
+        else if (sylWeight == intToI64(1)) base - 1.2
+        else base
+    } else {
+        base
+    }
+}
+
+/// Look up the dictionary weight of a single character `cp` under `sylId`.
+pub def lookupCharWeight(d: PinyinDictView, sylId: Int, cp: Int): Option Int64 =
+    if (sylId < 0 || sylId >= d.sylCount) None
+    else {
+        let target = codepointToString(cp);
+        let boff = d.charBucketsOff + sylId * charBucketStride();
+        let start = ptrReadU32Le(d.ptr, boff);
+        let count = ptrReadU16Le(d.ptr, boff + 4);
+        let i = cellNew(0);
+        let found: Cell (Option Int64) = cellNew(None);
+        let stop = cellNew(false);
+        while (cellGet(i) < count && !cellGet(stop)) {
+            match readCharEntry(d, start + cellGet(i)) {
+                None -> cellSet(stop, true),
+                Some(e) ->
+                    if (e.text == target) {
+                        cellSet(found, Some(e.weight));
+                        cellSet(stop, true)
+                    } else (),
+            };
+            cellSet(i, cellGet(i) + 1)
+        };
+        cellGet(found)
+    }
+
+data SidWeight {
+    MkSidWeight { sid: Int, wt: Int64 },
+}
+
+/// Return syllable IDs for `cp` suitable for user-phrase Pinyin indexing, sorted by descending
+/// weight and excluding zero-weight suppressed glosses when `maxW >= 100.0`.
+pub def charSyllablesForPhraseIndex(d: PinyinDictView, cp: Int): Vec Int = {
+    let sids = charSyllables(d, cp);
+    let n = vecLen(sids);
+    if (n <= 1) {
+        sids
+    } else {
+        let maxW = maxWeightFor(d, cp, 1.0);
+        let weighted: Vec SidWeight = vecWithCap(n);
+        let i = cellNew(0);
+        while (cellGet(i) < n) {
+            let sid = vecGetOr(sids, cellGet(i), 0);
+            let wt = match lookupCharWeight(d, sid, cp) {
+                Some(w) -> w,
+                None -> intToI64(0),
+            };
+            vecPush(weighted, MkSidWeight { sid: sid, wt: wt });
+            cellSet(i, cellGet(i) + 1)
+        };
+        let dummy = MkSidWeight { sid: 0, wt: intToI64(0) };
+        sortSidWeights(weighted);
+        if (maxW >= 100.0) {
+            let filtered: Vec Int = vecNew();
+            let j = cellNew(0);
+            while (cellGet(j) < n) {
+                let item = vecGetOr(weighted, cellGet(j), dummy);
+                if (item.wt > intToI64(0)) vecPush(filtered, item.sid) else ();
+                cellSet(j, cellGet(j) + 1)
+            };
+            if (vecLen(filtered) > 0) filtered
+            else {
+                let all: Vec Int = vecWithCap(n);
+                let k = cellNew(0);
+                while (cellGet(k) < n) {
+                    vecPush(all, vecGetOr(weighted, cellGet(k), dummy).sid);
+                    cellSet(k, cellGet(k) + 1)
+                };
+                all
+            }
+        } else {
+            let all: Vec Int = vecWithCap(n);
+            let k = cellNew(0);
+            while (cellGet(k) < n) {
+                vecPush(all, vecGetOr(weighted, cellGet(k), dummy).sid);
+                cellSet(k, cellGet(k) + 1)
+            };
+            all
+        }
+    }
+}
+
+pub def isViableInitialReading(d: PinyinDictView, cp: Int, sylWeight: Int64): Bool = {
+    let w = maxFloat(u32I64ToFloat(sylWeight), 1.0);
+    let maxW = maxWeightFor(d, cp, w);
+    w >= 0.015 * maxW
+}
+
+pub def syllableCount(d: PinyinDictView): Int = d.sylCount
+
+pub def syllableStr(d: PinyinDictView, sylId: Int): String =
+    if (sylId < 0 || sylId >= d.sylCount) ""
+    else readSylNameAt(d.ptr, d.sylTableOff, sylId)
+
+pub def syllableInit(d: PinyinDictView, sylId: Int): (Int, Bool) =
+    if (sylId < 0 || sylId >= d.sylCount) (0, false)
+    else {
+        let off = d.sylTableOff + sylId * sylStride();
+        (ptrByteAt(d.ptr, off + 8), ptrByteAt(d.ptr, off + 9) != 0)
+    }
+
+pub def lookupSyllableId(d: PinyinDictView, syl: String): Option Int = {
+    let lo = cellNew(0);
+    let hi = cellNew(d.sylCount);
+    let found: Cell (Option Int) = cellNew(None);
+    while (cellGet(lo) < cellGet(hi)) {
+        let l = cellGet(lo);
+        let h = cellGet(hi);
+        let mid = l + (h - l) / 2;
+        let s = syllableStr(d, mid);
+        if (s < syl) {
+            cellSet(lo, mid + 1)
+        } else if (s > syl) {
+            cellSet(hi, mid)
+        } else {
+            cellSet(found, Some(mid));
+            cellSet(lo, h)
+        }
+    };
+    cellGet(found)
+}
+
+/// Return all syllable IDs starting with `prefix` (e.g. `"zho"` -> `"zhong"`, `"zhou"`).
+pub def syllablesWithPrefix(d: PinyinDictView, prefix: String): Vec Int =
+    if (strLen(prefix) <= 0) vecNew()
+    else {
+        let lo = cellNew(0);
+        let hi = cellNew(d.sylCount);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            if (syllableStr(d, mid) < prefix) cellSet(lo, mid + 1) else cellSet(hi, mid)
+        };
+        let out: Vec Int = vecNew();
+        let idx = cellNew(cellGet(lo));
+        let stop = cellNew(false);
+        while (cellGet(idx) < d.sylCount && !cellGet(stop)) {
+            let cur = cellGet(idx);
+            let s = syllableStr(d, cur);
+            if (strStartsWith(s, prefix)) {
+                vecPush(out, cur);
+                cellSet(idx, cur + 1)
+            } else {
+                cellSet(stop, true)
+            }
+        };
+        out
+    }
+
+pub def lookupChars(d: PinyinDictView, sylId: Int, includeRare: Bool): Vec PinyinEntryRef =
+    if (sylId < 0 || sylId >= d.sylCount) vecNew()
+    else {
+        let boff = d.charBucketsOff + sylId * charBucketStride();
+        let start = ptrReadU32Le(d.ptr, boff);
+        let count = ptrReadU16Le(d.ptr, boff + 4);
+        let out: Vec PinyinEntryRef = vecWithCap(minInt(count, 32));
+        let i = cellNew(0);
+        let stop = cellNew(false);
+        while (cellGet(i) < count && !cellGet(stop)) {
+            match readCharEntry(d, start + cellGet(i)) {
+                None -> cellSet(stop, true),
+                Some(e) ->
+                    if (includeRare || (e.flags & pyFlagExtRare()) == 0) {
+                        vecPush(out, e)
+                    } else (),
+            };
+            cellSet(i, cellGet(i) + 1)
+        };
+        out
+    }
+
+pub def pinyinDictStats(d: PinyinDictView): (Int, Int) =
+    (d.sylCount, d.charEntryCount)
+
+def lowerBoundCharSyl(d: PinyinDictView, targetCp: Int): Int = {
+    let dummy = MkCharSylPair { cp: 0, sid: 0 };
+    let lo = cellNew(0);
+    let hi = cellNew(vecLen(d.charSylIndex));
+    while (cellGet(lo) < cellGet(hi)) {
+        let l = cellGet(lo);
+        let h = cellGet(hi);
+        let mid = l + (h - l) / 2;
+        if (vecGetOr(d.charSylIndex, mid, dummy).cp < targetCp) {
+            cellSet(lo, mid + 1)
+        } else {
+            cellSet(hi, mid)
+        }
+    };
+    cellGet(lo)
+}
+
+/// Return all syllable IDs for a single character via O(log N) binary search.
+pub def charSyllables(d: PinyinDictView, cp: Int): Vec Int = {
+    let dummy = MkCharSylPair { cp: 0, sid: 0 };
+    let n = vecLen(d.charSylIndex);
+    let idx = cellNew(lowerBoundCharSyl(d, cp));
+    let out: Vec Int = vecNew();
+    let stop = cellNew(false);
+    while (cellGet(idx) < n && !cellGet(stop)) {
+        let item = vecGetOr(d.charSylIndex, cellGet(idx), dummy);
+        if (item.cp != cp) cellSet(stop, true)
+        else {
+            vecPush(out, item.sid);
+            cellSet(idx, cellGet(idx) + 1)
+        }
+    };
+    out
+}
+
+/// Return a 26-bit mask of valid syllable-starting letters (`'a'..='z'`) for `cp`.
+pub def charFirstLettersMask(d: PinyinDictView, cp: Int): Int = {
+    let dummy = MkCharSylPair { cp: 0, sid: 0 };
+    let n = vecLen(d.charSylIndex);
+    let idx = cellNew(lowerBoundCharSyl(d, cp));
+    let mask = cellNew(0);
+    let stop = cellNew(false);
+    while (cellGet(idx) < n && !cellGet(stop)) {
+        let item = vecGetOr(d.charSylIndex, cellGet(idx), dummy);
+        if (item.cp != cp) cellSet(stop, true)
+        else {
+            let s = syllableStr(d, item.sid);
+            if (strLen(s) > 0) {
+                let b = strByteAt(s, 0);
+                if (b >= 97 && b <= 122) {
+                    cellSet(mask, cellGet(mask) | (1 << (b - 97)))
+                } else ()
+            } else ();
+            cellSet(idx, cellGet(idx) + 1)
+        }
+    };
+    cellGet(mask)
+}
+
+pub def hasPhrases(d: PinyinDictView): Bool = d.phraseBucketCount > 0
+
+def findPhraseBucket(d: PinyinDictView, bucketKey: Int64): Option (Int, Int) =
+    if (d.phraseBucketCount <= 0) None
+    else {
+        let lo = cellNew(0);
+        let hi = cellNew(d.phraseBucketCount);
+        let found: Cell (Option (Int, Int)) = cellNew(None);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = d.phraseBucketsOff + mid * phraseBucketStride();
+            let k = readU32AsI64(d.ptr, off);
+            if (k < bucketKey) {
+                cellSet(lo, mid + 1)
+            } else if (k > bucketKey) {
+                cellSet(hi, mid)
+            } else {
+                let start = ptrReadU32Le(d.ptr, off + 4);
+                let count = ptrReadU16Le(d.ptr, off + 8);
+                cellSet(found, Some((start, count)));
+                cellSet(lo, h)
+            }
+        };
+        cellGet(found)
+    }
+
+def constraintMatchesSid(d: PinyinDictView, cons: SylConstraint, sid: Int): Bool =
+    match cons {
+        SylFull(reqSid) -> sid == reqSid,
+        SylInitial(reqId, reqDg) -> {
+            let (si, dg) = syllableInit(d, sid);
+            si == reqId && (!reqDg || dg)
+        },
+        SylPrefix(pref) -> strStartsWith(syllableStr(d, sid), pref),
+    }
+
+def constraintsToBucketKey(d: PinyinDictView, constraints: Vec SylConstraint): Option Int64 = {
+    let slen = vecLen(constraints);
+    if (slen < 2 || slen > 4) None
+    else {
+        let inits: Vec Int = vecWithCap(slen);
+        let i = cellNew(0);
+        while (cellGet(i) < slen) {
+            let c = vecGetOr(constraints, cellGet(i), SylFull(0));
+            let init =
+                match c {
+                    SylFull(sid) -> {
+                        let (id, _) = syllableInit(d, sid);
+                        id
+                    },
+                    SylInitial(id, _) -> id,
+                    SylPrefix(pref) -> baseInitialId(pref),
+                };
+            vecPush(inits, init);
+            cellSet(i, cellGet(i) + 1)
+        };
+        match packInitKey(inits) {
+            None -> None,
+            Some(initKey) -> Some((intToI64(slen) << 24) | u32ToI64(initKey)),
+        }
+    }
+}
+
+/// Look up compact core phrases (`2..=4` syllables) matching `constraints` in descending weight order.
+pub def lookupPhrases(d: PinyinDictView, constraints: Vec SylConstraint, limit: Int): Vec PinyinPhrase = {
+    let slen = vecLen(constraints);
+    if (slen < 2 || slen > 4 || limit <= 0 || d.phraseBucketCount <= 0) {
+        vecNew()
+    } else {
+        match constraintsToBucketKey(d, constraints) {
+            None -> vecNew(),
+            Some(bucketKey) ->
+                match findPhraseBucket(d, bucketKey) {
+                    None -> vecNew(),
+                    Some((start, count)) -> {
+                        let out: Vec PinyinPhrase = vecWithCap(minInt(limit, 8));
+                        let cesLen = vecLen(d.charEntrySyl);
+                        let i = cellNew(0);
+                        while (cellGet(i) < count && start + cellGet(i) < d.phraseEntryCount && vecLen(out) < limit) {
+                            let eoff = d.phraseEntriesOff + (start + cellGet(i)) * phraseEntryStride();
+                            let c0 = cellNew(0);
+                            let c1 = cellNew(0);
+                            let c2 = cellNew(0);
+                            let c3 = cellNew(0);
+                            let s0 = cellNew(0);
+                            let s1 = cellNew(0);
+                            let s2 = cellNew(0);
+                            let s3 = cellNew(0);
+                            let matched = cellNew(true);
+                            let ci = cellNew(0);
+                            while (cellGet(ci) < slen && cellGet(matched)) {
+                                let k = cellGet(ci);
+                                let cidx = ptrReadU16Le(d.ptr, eoff + k * 2);
+                                if (cidx == phraseCharNone() || cidx >= cesLen) {
+                                    cellSet(matched, false)
+                                } else {
+                                    let sid = vecGetOr(d.charEntrySyl, cidx, 0);
+                                    let cons = vecGetOr(constraints, k, SylFull(0));
+                                    if (!constraintMatchesSid(d, cons, sid)) {
+                                        cellSet(matched, false)
+                                    } else {
+                                        if (k == 0) { cellSet(c0, cidx); cellSet(s0, sid) }
+                                        else if (k == 1) { cellSet(c1, cidx); cellSet(s1, sid) }
+                                        else if (k == 2) { cellSet(c2, cidx); cellSet(s2, sid) }
+                                        else { cellSet(c3, cidx); cellSet(s3, sid) }
+                                    }
+                                };
+                                cellSet(ci, k + 1)
+                            };
+                            if (cellGet(matched)) {
+                                let tb = bufNew();
+                                let textOk = cellNew(true);
+                                let ti = cellNew(0);
+                                while (cellGet(ti) < slen && cellGet(textOk)) {
+                                    let k = cellGet(ti);
+                                    let cidx =
+                                        if (k == 0) cellGet(c0)
+                                        else if (k == 1) cellGet(c1)
+                                        else if (k == 2) cellGet(c2)
+                                        else cellGet(c3);
+                                    match readCharEntry(d, cidx) {
+                                        Some(ce) -> bufPushStr(tb, ce.text),
+                                        None -> cellSet(textOk, false),
+                                    };
+                                    cellSet(ti, k + 1)
+                                };
+                                if (cellGet(textOk)) {
+                                    let logWtQ8 = ptrReadU16Le(d.ptr, eoff + 8);
+                                    vecPush(out, MkPinyinPhrase {
+                                        text: bufToString(tb),
+                                        logWt: intToFloat(logWtQ8) / 256.0,
+                                        syl0: cellGet(s0),
+                                        syl1: cellGet(s1),
+                                        syl2: cellGet(s2),
+                                        syl3: cellGet(s3),
+                                        sylLen: slen,
+                                    })
+                                } else ()
+                            } else ();
+                            cellSet(i, cellGet(i) + 1)
+                        };
+                        out
+                    },
+                },
+        }
+    }
+}
+
+/// Check if `(text, constraints)` matches a syllable-verified entry in the compact core phrase table,
+/// returning its `ln(weight + 1)` if attested.
+pub def lookupMatchingPhraseLogWt(d: PinyinDictView, text: String, constraints: Vec SylConstraint): Option Float = {
+    let slen = vecLen(constraints);
+    if (slen < 2 || slen > 4 || d.phraseBucketCount <= 0) {
+        None
+    } else {
+        let targetChars: Vec String = vecWithCap(4);
+        let tlen = strLen(text);
+        let pos = cellNew(0);
+        let tooLong = cellNew(false);
+        while (cellGet(pos) < tlen && !cellGet(tooLong)) {
+            if (vecLen(targetChars) >= 4) {
+                cellSet(tooLong, true)
+            } else {
+                let p = cellGet(pos);
+                let (_, next) = utf8Next(text, p);
+                vecPush(targetChars, strSlice(text, p, next));
+                cellSet(pos, next)
+            }
+        };
+        if (cellGet(tooLong) || vecLen(targetChars) != slen) {
+            None
+        } else {
+            match constraintsToBucketKey(d, constraints) {
+                None -> None,
+                Some(bucketKey) ->
+                    match findPhraseBucket(d, bucketKey) {
+                        None -> None,
+                        Some((start, count)) -> {
+                            let cesLen = vecLen(d.charEntrySyl);
+                            let found: Cell (Option Float) = cellNew(None);
+                            let i = cellNew(0);
+                            while (
+                                cellGet(i) < count
+                                && start + cellGet(i) < d.phraseEntryCount
+                                && match cellGet(found) { None -> true, Some(_) -> false }
+                            ) {
+                                let eoff = d.phraseEntriesOff + (start + cellGet(i)) * phraseEntryStride();
+                                let matched = cellNew(true);
+                                let ci = cellNew(0);
+                                while (cellGet(ci) < slen && cellGet(matched)) {
+                                    let k = cellGet(ci);
+                                    let cidx = ptrReadU16Le(d.ptr, eoff + k * 2);
+                                    if (cidx == phraseCharNone() || cidx >= cesLen) {
+                                        cellSet(matched, false)
+                                    } else {
+                                        let sid = vecGetOr(d.charEntrySyl, cidx, 0);
+                                        let cons = vecGetOr(constraints, k, SylFull(0));
+                                        if (!constraintMatchesSid(d, cons, sid)) {
+                                            cellSet(matched, false)
+                                        } else {
+                                            match readCharEntry(d, cidx) {
+                                                None -> cellSet(matched, false),
+                                                Some(ce) ->
+                                                    if (ce.text != vecGetOr(targetChars, k, "")) {
+                                                        cellSet(matched, false)
+                                                    } else (),
+                                            }
+                                        }
+                                    };
+                                    cellSet(ci, k + 1)
+                                };
+                                if (cellGet(matched)) {
+                                    let logWtQ8 = ptrReadU16Le(d.ptr, eoff + 8);
+                                    cellSet(found, Some(intToFloat(logWtQ8) / 256.0))
+                                } else ();
+                                cellSet(i, cellGet(i) + 1)
+                            };
+                            cellGet(found)
+                        },
+                    },
+            }
+        }
+    }
+}
+
+def findHeteroEntry(d: PinyinDictView, c1: Int, c2: Int): Option (Int, Int, Int, Int) =
+    if (d.heteroCount <= 0 || c1 < 0 || c1 > 65535 || c2 < 0 || c2 > 65535) None
+    else {
+        let target = (intToI64(c1) << 16) | intToI64(c2);
+        let lo = cellNew(0);
+        let hi = cellNew(d.heteroCount);
+        let found: Cell (Option (Int, Int, Int, Int)) = cellNew(None);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let off = d.heteroEntriesOff + mid * heteroEntryStride();
+            let k = readU32AsI64(d.ptr, off);
+            if (k < target) {
+                cellSet(lo, mid + 1)
+            } else if (k > target) {
+                cellSet(hi, mid)
+            } else {
+                let lo32 = readU32AsI64(d.ptr, off + 4);
+                let hi16 = intToI64(ptrReadU16Le(d.ptr, off + 8));
+                let packed40 = lo32 | (hi16 << 32);
+                cellSet(found, Some((
+                    decodeHetero10(packed40),
+                    decodeHetero10(bitUshr64(packed40, 10)),
+                    decodeHetero10(bitUshr64(packed40, 20)),
+                    decodeHetero10(bitUshr64(packed40, 30))
+                )));
+                cellSet(lo, h)
+            }
+        };
+        cellGet(found)
+    }
+
+/// True if `(c1, c2)` specifically validates `sid2` for `c2`.
+pub def heteronymC2Licensed(d: PinyinDictView, c1: Int, c2: Int, sid2: Int): Bool =
+    match findHeteroEntry(d, c1, c2) {
+        None -> false,
+        Some((_, _, s2a, s2b)) ->
+            if (s2a == heteroNone()) false
+            else {
+                let a2 = s2a & (~heteroRescueBit());
+                sid2 == a2 || (s2b != heteroNone() && sid2 == s2b)
+            },
+    }
+
+/// Contextual pronunciation log-probability adjustment for transitioning `(c1, sid1Opt) -> (c2, sid2)`.
+pub def heteronymPairDelta(
+    d: PinyinDictView,
+    c1: Int,
+    sid1Opt: Option Int,
+    c1AlreadyLicensed: Bool,
+    c2: Int,
+    sid2: Int,
+    c2CharWt: Int64
+): Float =
+    match findHeteroEntry(d, c1, c2) {
+        None -> 0.0,
+        Some((s1a, s1b, s2a, s2b)) -> {
+            let delta = cellNew(0.0);
+            if (s1a != heteroNone()) {
+                match sid1Opt {
+                    None -> (),
+                    Some(sid1) -> {
+                        let a1 = s1a & (~heteroRescueBit());
+                        let ok1 = sid1 == a1 || (s1b != heteroNone() && sid1 == s1b);
+                        if (!ok1) {
+                            if (!c1AlreadyLicensed) cellSet(delta, cellGet(delta) - 8.5) else ()
+                        } else if ((s1a & heteroRescueBit()) != 0 && sid1 == a1) {
+                            cellSet(delta, cellGet(delta) + 2.2)
+                        } else ()
+                    },
+                }
+            } else ();
+            if (s2a != heteroNone()) {
+                let a2 = s2a & (~heteroRescueBit());
+                let ok2 = sid2 == a2 || (s2b != heteroNone() && sid2 == s2b);
+                if (!ok2) {
+                    cellSet(delta, cellGet(delta) - 8.5)
+                } else if ((s2a & heteroRescueBit()) != 0 && sid2 == a2) {
+                    let refund = clampFloat(0.0 - charEmissionLogp(d, c2, c2CharWt), 0.0, 2.5);
+                    cellSet(delta, cellGet(delta) + refund)
+                } else ()
+            } else ();
+            cellGet(delta)
+        },
+    }

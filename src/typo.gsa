@@ -1,0 +1,933 @@
+// Spatial touch calibration, 26-key QWERTY & 9-key T9 layouts, Gaussian touch scoring,
+// neighbor/transposition code hypothesis generation, and Softmax confidence calibration (`typo`).
+
+use std.option.{Option, Some, None}
+use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet}
+use std.buf.{bufNew, bufPushByte, bufToString}
+use std.math.{exp, abs}
+use util.{clampFloat}
+use code.{PackedCode, MkPackedCode, b0, b1, b2, b3, packedFromAscii}
+
+// ============================================================================
+// Keystroke observation
+// ============================================================================
+
+/// Observation of a single keystroke (physical key press or touchscreen `(x, y)` tap).
+pub data KeyObs {
+    MkKeyObs {
+        ch: Int,
+        isUpper: Bool,
+        hasTouch: Bool,
+        normX: Float,
+        normY: Float,
+        timestampMs: Int64,
+    },
+}
+
+def toAsciiLowerByte(b: Int): Int =
+    if (b >= 65 && b <= 90) b + 32 else b
+
+def isAsciiUpperByte(b: Int): Bool = b >= 65 && b <= 90
+def isAsciiLowerByte(b: Int): Bool = b >= 97 && b <= 122
+
+pub def keyObsPhysical(ch: Int, timestampMs: Int64): KeyObs =
+    MkKeyObs {
+        ch: toAsciiLowerByte(ch),
+        isUpper: isAsciiUpperByte(ch),
+        hasTouch: false,
+        normX: 0.0,
+        normY: 0.0,
+        timestampMs: timestampMs,
+    }
+
+pub def keyObsTouch(ch: Int, normX: Float, normY: Float, timestampMs: Int64): KeyObs =
+    MkKeyObs {
+        ch: toAsciiLowerByte(ch),
+        isUpper: isAsciiUpperByte(ch),
+        hasTouch: true,
+        normX: normX,
+        normY: normY,
+        timestampMs: timestampMs,
+    }
+
+// ============================================================================
+// Adaptive touch hitbox profile
+// ============================================================================
+
+pub def maxTouchOffset(): Float = 0.20
+pub def maxOuterEdgeTouchOffset(): Float = 0.32
+
+/// Asymmetric 26-key hitbox offset clamp: outer horizontal edge keys (`a`/`q` left, `l`/`p` right)
+/// allow up to `0.32` pitch shift into the margin without encroaching on neighbors.
+pub def clampKeyTouchOffset(keyByte: Int, dx: Float, dy: Float): (Float, Float) = {
+    let lo = toAsciiLowerByte(keyByte);
+    let minX =
+        if (lo == 97 || lo == 113) 0.0 - maxOuterEdgeTouchOffset()
+        else 0.0 - maxTouchOffset();
+    let maxX =
+        if (lo == 108 || lo == 112) maxOuterEdgeTouchOffset()
+        else maxTouchOffset();
+    (
+        clampFloat(dx, minX, maxX),
+        clampFloat(dy, 0.0 - maxTouchOffset(), maxTouchOffset()),
+    )
+}
+
+pub data TouchKeyOffset {
+    MkTouchKeyOffset {
+        dx: Float,
+        dy: Float,
+        samples: Int,
+    },
+}
+
+pub def touchKeyOffsetZero(): TouchKeyOffset =
+    MkTouchKeyOffset { dx: 0.0, dy: 0.0, samples: 0 }
+
+pub data TouchProfile {
+    MkTouchProfile {
+        keys: MutArray TouchKeyOffset,
+        t9Keys: MutArray TouchKeyOffset,
+    },
+}
+
+pub def touchProfileNew(): TouchProfile =
+    MkTouchProfile {
+        keys: arrayNew(26, touchKeyOffsetZero()),
+        t9Keys: arrayNew(8, touchKeyOffsetZero()),
+    }
+
+pub def touchProfileReset(p: TouchProfile): Void = {
+    let i = cellNew(0);
+    while (cellGet(i) < 26) {
+        arraySet(p.keys, cellGet(i), touchKeyOffsetZero());
+        cellSet(i, cellGet(i) + 1)
+    };
+    let j = cellNew(0);
+    while (cellGet(j) < 8) {
+        arraySet(p.t9Keys, cellGet(j), touchKeyOffsetZero());
+        cellSet(j, cellGet(j) + 1)
+    }
+}
+
+pub def touchProfileObserve(p: TouchProfile, keyByte: Int, residualX: Float, residualY: Float): Void =
+    if (!isAsciiLowerByte(keyByte)) ()
+    else if (abs(residualX) > 0.85 || abs(residualY) > 0.85) ()
+    else {
+        let idx = keyByte - 97;
+        let entry = arrayGet(p.keys, idx);
+        let alpha = if (entry.samples < 10) 0.14 else 0.06;
+        let rawDx = (1.0 - alpha) * entry.dx + alpha * residualX;
+        let rawDy = (1.0 - alpha) * entry.dy + alpha * residualY;
+        let (cdx, cdy) = clampKeyTouchOffset(keyByte, rawDx, rawDy);
+        let nextSamples = if (entry.samples < 2147483647) entry.samples + 1 else entry.samples;
+        arraySet(p.keys, idx, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: nextSamples })
+    }
+
+pub def touchProfileObserveT9(p: TouchProfile, digitByte: Int, residualX: Float, residualY: Float): Void =
+    if (digitByte < 50 || digitByte > 57) ()
+    else if (abs(residualX) > 0.70 || abs(residualY) > 0.70) ()
+    else {
+        let idx = digitByte - 50;
+        let entry = arrayGet(p.t9Keys, idx);
+        let alpha = if (entry.samples < 10) 0.14 else 0.06;
+        let cdx = clampFloat((1.0 - alpha) * entry.dx + alpha * residualX, 0.0 - maxTouchOffset(), maxTouchOffset());
+        let cdy = clampFloat((1.0 - alpha) * entry.dy + alpha * residualY, 0.0 - maxTouchOffset(), maxTouchOffset());
+        let nextSamples = if (entry.samples < 2147483647) entry.samples + 1 else entry.samples;
+        arraySet(p.t9Keys, idx, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: nextSamples })
+    }
+
+pub def touchProfileOffsetFor(p: TouchProfile, keyByte: Int): (Float, Float) =
+    if (isAsciiLowerByte(keyByte)) {
+        let e = arrayGet(p.keys, keyByte - 97);
+        (e.dx, e.dy)
+    } else (0.0, 0.0)
+
+pub def touchProfileOffsetForT9(p: TouchProfile, digitByte: Int): (Float, Float) =
+    if (digitByte >= 50 && digitByte <= 57) {
+        let e = arrayGet(p.t9Keys, digitByte - 50);
+        (e.dx, e.dy)
+    } else (0.0, 0.0)
+
+pub def touchProfileGetKey(p: TouchProfile, idx: Int): TouchKeyOffset =
+    if (idx >= 0 && idx < 26) arrayGet(p.keys, idx) else touchKeyOffsetZero()
+
+pub def touchProfileSetKey(p: TouchProfile, idx: Int, off: TouchKeyOffset): Void =
+    if (idx >= 0 && idx < 26) arraySet(p.keys, idx, off) else ()
+
+pub def touchProfileGetT9Key(p: TouchProfile, idx: Int): TouchKeyOffset =
+    if (idx >= 0 && idx < 8) arrayGet(p.t9Keys, idx) else touchKeyOffsetZero()
+
+pub def touchProfileSetT9Key(p: TouchProfile, idx: Int, off: TouchKeyOffset): Void =
+    if (idx >= 0 && idx < 8) arraySet(p.t9Keys, idx, off) else ()
+
+// ============================================================================
+// QWERTY & T9 keyboard geometry
+// ============================================================================
+
+pub data KeyboardLayout {
+    MkKeyboardLayout {
+        centers: MutArray (Float, Float),
+        originX: Cell Float,
+        originY: Cell Float,
+        pitchX: Cell Float,
+        pitchY: Cell Float,
+    },
+}
+
+pub data T9Layout {
+    MkT9Layout {
+        centers: MutArray (Float, Float),
+        originX: Cell Float,
+        originY: Cell Float,
+        pitchX: Cell Float,
+        pitchY: Cell Float,
+    },
+}
+
+pub data KeyLayout {
+    MkKeyLayout {
+        qwerty: KeyboardLayout,
+        t9: T9Layout,
+    },
+}
+
+pub def keyboardLayoutDefault(): KeyboardLayout = {
+    let centers = arrayNew(26, (0.0, 0.0));
+    let row0 = "qwertyuiop";
+    let i0 = cellNew(0);
+    while (cellGet(i0) < strLen(row0)) {
+        let idx = cellGet(i0);
+        let b = strByteAt(row0, idx);
+        arraySet(centers, b - 97, (intToFloat(idx), 0.0));
+        cellSet(i0, idx + 1)
+    };
+    let row1 = "asdfghjkl";
+    let i1 = cellNew(0);
+    while (cellGet(i1) < strLen(row1)) {
+        let idx = cellGet(i1);
+        let b = strByteAt(row1, idx);
+        arraySet(centers, b - 97, (intToFloat(idx) + 0.5, 1.0));
+        cellSet(i1, idx + 1)
+    };
+    let row2 = "zxcvbnm";
+    let i2 = cellNew(0);
+    while (cellGet(i2) < strLen(row2)) {
+        let idx = cellGet(i2);
+        let b = strByteAt(row2, idx);
+        arraySet(centers, b - 97, (intToFloat(idx) + 1.5, 2.0));
+        cellSet(i2, idx + 1)
+    };
+    MkKeyboardLayout {
+        centers: centers,
+        originX: cellNew(0.0),
+        originY: cellNew(0.0),
+        pitchX: cellNew(1.0),
+        pitchY: cellNew(1.0),
+    }
+}
+
+pub def t9LayoutDefault(): T9Layout = {
+    let centers = arrayNew(8, (0.0, 0.0));
+    arraySet(centers, 0, (1.0, 0.0)); // '2': abc
+    arraySet(centers, 1, (2.0, 0.0)); // '3': def
+    arraySet(centers, 2, (0.0, 1.0)); // '4': ghi
+    arraySet(centers, 3, (1.0, 1.0)); // '5': jkl
+    arraySet(centers, 4, (2.0, 1.0)); // '6': mno
+    arraySet(centers, 5, (0.0, 2.0)); // '7': pqrs
+    arraySet(centers, 6, (1.0, 2.0)); // '8': tuv
+    arraySet(centers, 7, (2.0, 2.0)); // '9': wxyz
+    MkT9Layout {
+        centers: centers,
+        originX: cellNew(0.0),
+        originY: cellNew(0.0),
+        pitchX: cellNew(1.0),
+        pitchY: cellNew(1.0),
+    }
+}
+
+pub def keyLayoutDefault(): KeyLayout =
+    MkKeyLayout {
+        qwerty: keyboardLayoutDefault(),
+        t9: t9LayoutDefault(),
+    }
+
+pub def keyLayoutSetQwerty(layout: KeyLayout, ox: Float, oy: Float, px: Float, py: Float): Void = {
+    cellSet(layout.qwerty.originX, ox);
+    cellSet(layout.qwerty.originY, oy);
+    cellSet(layout.qwerty.pitchX, px);
+    cellSet(layout.qwerty.pitchY, py)
+}
+
+pub def keyLayoutSetT9(layout: KeyLayout, ox: Float, oy: Float, px: Float, py: Float): Void = {
+    cellSet(layout.t9.originX, ox);
+    cellSet(layout.t9.originY, oy);
+    cellSet(layout.t9.pitchX, px);
+    cellSet(layout.t9.pitchY, py)
+}
+
+pub def keyLayoutCenterOf(layout: KeyLayout, keyByte: Int): (Float, Float) =
+    if (isAsciiLowerByte(keyByte)) arrayGet(layout.qwerty.centers, keyByte - 97)
+    else (0.0, 0.0)
+
+pub def keyLayoutT9CenterOf(layout: KeyLayout, digitByte: Int): (Float, Float) =
+    if (digitByte >= 50 && digitByte <= 57) arrayGet(layout.t9.centers, digitByte - 50)
+    else (0.0, 0.0)
+
+pub def keyLayoutViewToNorm(layout: KeyLayout, viewX: Float, viewY: Float): (Float, Float) = {
+    let rawPx = cellGet(layout.qwerty.pitchX);
+    let rawPy = cellGet(layout.qwerty.pitchY);
+    let px = if (abs(rawPx) > 0.0001) rawPx else 1.0;
+    let py = if (abs(rawPy) > 0.0001) rawPy else 1.0;
+    ((viewX - cellGet(layout.qwerty.originX)) / px, (viewY - cellGet(layout.qwerty.originY)) / py)
+}
+
+pub def keyLayoutT9ViewToNorm(layout: KeyLayout, viewX: Float, viewY: Float): (Float, Float) = {
+    let rawPx = cellGet(layout.t9.pitchX);
+    let rawPy = cellGet(layout.t9.pitchY);
+    let px = if (abs(rawPx) > 0.0001) rawPx else 1.0;
+    let py = if (abs(rawPy) > 0.0001) rawPy else 1.0;
+    ((viewX - cellGet(layout.t9.originX)) / px, (viewY - cellGet(layout.t9.originY)) / py)
+}
+
+pub def keyLayoutNearestT9Key(layout: KeyLayout, nx: Float, ny: Float, profile: TouchProfile, adapt: Bool): Int = {
+    let bestK = cellNew(53); // '5'
+    let bestD2 = cellNew(1000000000000.0);
+    let idx = cellNew(0);
+    while (cellGet(idx) < 8) {
+        let i = cellGet(idx);
+        let k = 50 + i;
+        let (cx, cy) = arrayGet(layout.t9.centers, i);
+        let (dx, dy) = if (adapt) touchProfileOffsetForT9(profile, k) else (0.0, 0.0);
+        let ex = nx - (cx + dx);
+        let ey = ny - (cy + dy);
+        let d2 = ex * ex + ey * ey;
+        if (d2 < cellGet(bestD2)) {
+            cellSet(bestD2, d2);
+            cellSet(bestK, k)
+        } else ();
+        cellSet(idx, i + 1)
+    };
+    cellGet(bestK)
+}
+
+pub def keyLayoutNearestKey(layout: KeyLayout, nx: Float, ny: Float, profile: TouchProfile, adapt: Bool): Int = {
+    let bestK = cellNew(97); // 'a'
+    let bestD2 = cellNew(1000000000000.0);
+    let idx = cellNew(0);
+    while (cellGet(idx) < 26) {
+        let i = cellGet(idx);
+        let k = 97 + i;
+        let (cx, cy) = arrayGet(layout.qwerty.centers, i);
+        let (dx, dy) = if (adapt) touchProfileOffsetFor(profile, k) else (0.0, 0.0);
+        let ex = nx - (cx + dx);
+        let ey = ny - (cy + dy);
+        let d2 = ex * ex + ey * ey;
+        if (d2 < cellGet(bestD2)) {
+            cellSet(bestD2, d2);
+            cellSet(bestK, k)
+        } else ();
+        cellSet(idx, i + 1)
+    };
+    cellGet(bestK)
+}
+
+// ============================================================================
+// T9 digit <-> letter helpers
+// ============================================================================
+
+pub def t9LettersForDigit(digit: Int): String =
+    if (digit == 50) "abc"
+    else if (digit == 51) "def"
+    else if (digit == 52) "ghi"
+    else if (digit == 53) "jkl"
+    else if (digit == 54) "mno"
+    else if (digit == 55) "pqrs"
+    else if (digit == 56) "tuv"
+    else if (digit == 57) "wxyz"
+    else ""
+
+pub def letterToT9Digit(ch: Int): Option Int = {
+    let lo = toAsciiLowerByte(ch);
+    if (lo >= 97 && lo <= 99) Some(50)
+    else if (lo >= 100 && lo <= 102) Some(51)
+    else if (lo >= 103 && lo <= 105) Some(52)
+    else if (lo >= 106 && lo <= 108) Some(53)
+    else if (lo >= 109 && lo <= 111) Some(54)
+    else if (lo >= 112 && lo <= 115) Some(55)
+    else if (lo >= 116 && lo <= 118) Some(56)
+    else if (lo >= 119 && lo <= 122) Some(57)
+    else None
+}
+
+pub def syllableToT9Digits(syl: String): String = {
+    let out = bufNew();
+    let n = strLen(syl);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        match letterToT9Digit(strByteAt(syl, cellGet(i))) {
+            Some(d) -> bufPushByte(out, d),
+            None -> (),
+        };
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufToString(out)
+}
+
+// ============================================================================
+// Gaussian touch scoring & beam-search code hypotheses
+// ============================================================================
+
+pub data CorrectionKind {
+    Exact,
+    TouchBoundary,
+    NeighborKey,
+    Transposition,
+}
+
+pub data CodeHypothesis {
+    MkCodeHypothesis {
+        code: PackedCode,
+        spatialLogp: Float,
+        kind: CorrectionKind,
+        boundarySlip: Bool,
+    },
+}
+
+pub data KeyChoice {
+    MkKeyChoice {
+        key: Int,
+        relLogp: Float,
+        isPressed: Bool,
+        isBoundary: Bool,
+    },
+}
+
+def sigmaX(): Float = 0.34
+def sigmaY(): Float = 0.36
+def t9SigmaX(): Float = 0.28
+def t9SigmaY(): Float = 0.30
+def maxBeam(): Int = 24
+def negInf(): Float = -1000000000000.0
+
+def cmpFloatDesc(a: Float, b: Float): Int =
+    if (a > b) -1 else if (a < b) 1 else 0
+
+def sortIntFloatDesc(v: Vec (Int, Float)): Void = {
+    let n = vecLen(v);
+    let i = cellNew(1);
+    while (cellGet(i) < n) {
+        let key = vecGetOr(v, cellGet(i), (0, negInf()));
+        let (_, keyLp) = key;
+        let j = cellNew(cellGet(i) - 1);
+        let moving = cellNew(true);
+        while (cellGet(j) >= 0 && cellGet(moving)) {
+            let cur = vecGetOr(v, cellGet(j), (0, negInf()));
+            let (_, curLp) = cur;
+            if (curLp < keyLp) {
+                vecSet(v, cellGet(j) + 1, cur);
+                cellSet(j, cellGet(j) - 1)
+            } else cellSet(moving, false)
+        };
+        vecSet(v, cellGet(j) + 1, key);
+        cellSet(i, cellGet(i) + 1)
+    }
+}
+
+def sortBeamDesc(v: Vec BeamItem, dummy: BeamItem): Void = {
+    let n = vecLen(v);
+    let i = cellNew(1);
+    while (cellGet(i) < n) {
+        let key = vecGetOr(v, cellGet(i), dummy);
+        let j = cellNew(cellGet(i) - 1);
+        let moving = cellNew(true);
+        while (cellGet(j) >= 0 && cellGet(moving)) {
+            let cur = vecGetOr(v, cellGet(j), dummy);
+            if (cur.cumLogp < key.cumLogp) {
+                vecSet(v, cellGet(j) + 1, cur);
+                cellSet(j, cellGet(j) - 1)
+            } else cellSet(moving, false)
+        };
+        vecSet(v, cellGet(j) + 1, key);
+        cellSet(i, cellGet(i) + 1)
+    }
+}
+
+/// Generate per-keystroke candidate T9 physical keys (`'2'..='9'`).
+pub def t9KeyChoicesForObs(
+    obs: KeyObs,
+    layout: KeyLayout,
+    profile: TouchProfile,
+    touchHitboxAdapt: Bool,
+): Vec KeyChoice = {
+    let choices: Vec KeyChoice = vecNew();
+    if (obs.ch < 50 || obs.ch > 57) choices
+    else if (obs.hasTouch) {
+        let rawScores: Vec (Int, Float) = vecNew();
+        let maxLp = cellNew(negInf());
+        let idx = cellNew(0);
+        let sx2 = 2.0 * t9SigmaX() * t9SigmaX();
+        let sy2 = 2.0 * t9SigmaY() * t9SigmaY();
+        while (cellGet(idx) < 8) {
+            let i = cellGet(idx);
+            let k = 50 + i;
+            let (cx, cy) = keyLayoutT9CenterOf(layout, k);
+            let (ox, oy) = if (touchHitboxAdapt) touchProfileOffsetForT9(profile, k) else (0.0, 0.0);
+            let dx = obs.normX - (cx + ox);
+            let dy = obs.normY - (cy + oy);
+            let lp = 0.0 - (dx * dx) / sx2 - (dy * dy) / sy2;
+            vecPush(rawScores, (k, lp));
+            if (lp > cellGet(maxLp)) cellSet(maxLp, lp) else ();
+            cellSet(idx, i + 1)
+        };
+        sortIntFloatDesc(rawScores);
+        let topLp = cellGet(maxLp);
+        let (_, secondLp) = vecGetOr(rawScores, 1, (0, negInf()));
+        let nearBorder = (secondLp - topLp) >= -1.10;
+
+        let hasPressed = cellNew(false);
+        let j = cellNew(0);
+        while (cellGet(j) < 3) {
+            let (k, lp) = vecGetOr(rawScores, cellGet(j), (0, negInf()));
+            let rel = lp - topLp;
+            if (rel >= -3.6 || k == obs.ch) {
+                let isPressed = k == obs.ch;
+                if (isPressed) cellSet(hasPressed, true) else ();
+                vecPush(choices, MkKeyChoice {
+                    key: k,
+                    relLogp: rel,
+                    isPressed: isPressed,
+                    isBoundary: !isPressed && nearBorder && rel >= -1.35,
+                })
+            } else ();
+            cellSet(j, cellGet(j) + 1)
+        };
+        if (!cellGet(hasPressed)) {
+            let pressedLp = cellNew(-3.8);
+            let m = cellNew(0);
+            while (cellGet(m) < 8) {
+                let (k, lp) = vecGetOr(rawScores, cellGet(m), (0, negInf()));
+                if (k == obs.ch) cellSet(pressedLp, lp - topLp) else ();
+                cellSet(m, cellGet(m) + 1)
+            };
+            vecPush(choices, MkKeyChoice {
+                key: obs.ch,
+                relLogp: cellGet(pressedLp),
+                isPressed: true,
+                isBoundary: false,
+            })
+        } else ();
+        choices
+    } else {
+        let (cx0, cy0) = keyLayoutT9CenterOf(layout, obs.ch);
+        vecPush(choices, MkKeyChoice { key: obs.ch, relLogp: 0.0, isPressed: true, isBoundary: false });
+        let idx = cellNew(0);
+        while (cellGet(idx) < 8) {
+            let k = 50 + cellGet(idx);
+            if (k != obs.ch) {
+                let (cx, cy) = keyLayoutT9CenterOf(layout, k);
+                let dx = abs(cx - cx0);
+                let dy = abs(cy - cy0);
+                if ((dx <= 1.05 && dy < 0.1) || (dy <= 1.05 && dx < 0.1)) {
+                    vecPush(choices, MkKeyChoice { key: k, relLogp: -3.60, isPressed: false, isBoundary: false })
+                } else ()
+            } else ();
+            cellSet(idx, cellGet(idx) + 1)
+        };
+        choices
+    }
+}
+
+/// Generate per-keystroke candidate choices (`key` is digit `1..=26`, `'a'=1..'z'=26`).
+pub def keyChoicesForObs(
+    obs: KeyObs,
+    layout: KeyLayout,
+    profile: TouchProfile,
+    touchHitboxAdapt: Bool,
+    allowZ: Bool,
+): Vec KeyChoice = {
+    let maxD = if (allowZ) 26 else 25;
+    let maxCh = if (allowZ) 122 else 121;
+    let choices: Vec KeyChoice = vecNew();
+    if (obs.hasTouch) {
+        let rawScores: Vec (Int, Float) = vecNew();
+        let maxLp = cellNew(negInf());
+        let sx2 = 2.0 * sigmaX() * sigmaX();
+        let sy2 = 2.0 * sigmaY() * sigmaY();
+        let d = cellNew(1);
+        while (cellGet(d) <= maxD) {
+            let dv = cellGet(d);
+            let k = 96 + dv;
+            let (cx, cy) = keyLayoutCenterOf(layout, k);
+            let (ox, oy) = if (touchHitboxAdapt) touchProfileOffsetFor(profile, k) else (0.0, 0.0);
+            let dx = obs.normX - (cx + ox);
+            let dy = obs.normY - (cy + oy);
+            let lp = 0.0 - (dx * dx) / sx2 - (dy * dy) / sy2;
+            vecPush(rawScores, (dv, lp));
+            if (lp > cellGet(maxLp)) cellSet(maxLp, lp) else ();
+            cellSet(d, dv + 1)
+        };
+        sortIntFloatDesc(rawScores);
+        let topLp = cellGet(maxLp);
+        let (firstD, _) = vecGetOr(rawScores, 0, (1, negInf()));
+        let (_, secondLp) = vecGetOr(rawScores, 1, (1, negInf()));
+        let nearBorder = (secondLp - topLp) >= -1.25;
+        let pressedD =
+            if (obs.ch >= 97 && obs.ch <= maxCh) obs.ch - 96
+            else firstD;
+
+        let hasPressed = cellNew(false);
+        let j = cellNew(0);
+        while (cellGet(j) < 4) {
+            let (dv, lp) = vecGetOr(rawScores, cellGet(j), (0, negInf()));
+            let rel = lp - topLp;
+            if (rel >= -4.8 || dv == pressedD) {
+                let isPressed = dv == pressedD;
+                if (isPressed) cellSet(hasPressed, true) else ();
+                vecPush(choices, MkKeyChoice {
+                    key: dv,
+                    relLogp: rel,
+                    isPressed: isPressed,
+                    isBoundary: !isPressed && nearBorder && rel >= -1.45,
+                })
+            } else ();
+            cellSet(j, cellGet(j) + 1)
+        };
+        if (!cellGet(hasPressed)) {
+            let pressedLp = cellNew(-4.5);
+            let m = cellNew(0);
+            while (cellGet(m) < maxD) {
+                let (dv, lp) = vecGetOr(rawScores, cellGet(m), (0, negInf()));
+                if (dv == pressedD) cellSet(pressedLp, lp - topLp) else ();
+                cellSet(m, cellGet(m) + 1)
+            };
+            vecPush(choices, MkKeyChoice {
+                key: pressedD,
+                relLogp: cellGet(pressedLp),
+                isPressed: true,
+                isBoundary: false,
+            })
+        } else ();
+        choices
+    } else {
+        if (obs.ch < 97 || obs.ch > maxCh) choices
+        else {
+            let pressedD = obs.ch - 96;
+            let (cx0, cy0) = keyLayoutCenterOf(layout, obs.ch);
+            vecPush(choices, MkKeyChoice { key: pressedD, relLogp: 0.0, isPressed: true, isBoundary: false });
+            let added = cellNew(0);
+            let d = cellNew(1);
+            while (cellGet(d) <= maxD && cellGet(added) < 4) {
+                let dv = cellGet(d);
+                if (dv != pressedD) {
+                    let k = 96 + dv;
+                    let (cx, cy) = keyLayoutCenterOf(layout, k);
+                    let dx = abs(cx - cx0);
+                    let dy = abs(cy - cy0);
+                    if (dy < 0.1 && dx <= 1.05) {
+                        vecPush(choices, MkKeyChoice { key: dv, relLogp: -3.15, isPressed: false, isBoundary: false });
+                        cellSet(added, cellGet(added) + 1)
+                    } else if (dy <= 1.05 && dx <= 0.85) {
+                        vecPush(choices, MkKeyChoice { key: dv, relLogp: -3.80, isPressed: false, isBoundary: false });
+                        cellSet(added, cellGet(added) + 1)
+                    } else ()
+                } else ();
+                cellSet(d, dv + 1)
+            };
+            choices
+        }
+    }
+}
+
+data BeamItem {
+    MkBeamItem {
+        d0: Int,
+        d1: Int,
+        d2: Int,
+        d3: Int,
+        d4: Int,
+        len: Int,
+        cumLogp: Float,
+        allExact: Bool,
+        anyBoundary: Bool,
+        edits: Int,
+    },
+}
+
+def beamItemSetDigit(it: BeamItem, pos: Int, d: Int): BeamItem =
+    MkBeamItem {
+        d0: if (pos == 0) d else it.d0,
+        d1: if (pos == 1) d else it.d1,
+        d2: if (pos == 2) d else it.d2,
+        d3: if (pos == 3) d else it.d3,
+        d4: if (pos == 4) d else it.d4,
+        len: it.len + 1,
+        cumLogp: it.cumLogp,
+        allExact: it.allExact,
+        anyBoundary: it.anyBoundary,
+        edits: it.edits,
+    }
+
+def beamItemPack(it: BeamItem): PackedCode = {
+    let raw =
+        (if (it.len > 0) it.d0 * b0() else 0)
+        + (if (it.len > 1) it.d1 * b1() else 0)
+        + (if (it.len > 2) it.d2 * b2() else 0)
+        + (if (it.len > 3) it.d3 * b3() else 0)
+        + (if (it.len > 4) it.d4 else 0);
+    MkPackedCode { raw: raw }
+}
+
+def hypsContainCode(hyps: Vec CodeHypothesis, code: PackedCode): Bool = {
+    let n = vecLen(hyps);
+    let i = cellNew(0);
+    let found = cellNew(false);
+    let dummy = MkCodeHypothesis {
+        code: MkPackedCode { raw: 0 },
+        spatialLogp: 0.0,
+        kind: Exact,
+        boundarySlip: false,
+    };
+    while (cellGet(i) < n && !cellGet(found)) {
+        let h = vecGetOr(hyps, cellGet(i), dummy);
+        if (h.code.raw == code.raw) cellSet(found, true) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+pub def generateHypotheses(
+    observations: Vec KeyObs,
+    layout: KeyLayout,
+    profile: TouchProfile,
+    enabled: Bool,
+    touchHitboxAdapt: Bool,
+): Vec CodeHypothesis =
+    generateHypothesesWithOptions(observations, layout, profile, enabled, touchHitboxAdapt, false)
+
+pub def generateHypothesesWithOptions(
+    observations: Vec KeyObs,
+    layout: KeyLayout,
+    profile: TouchProfile,
+    enabled: Bool,
+    touchHitboxAdapt: Bool,
+    allowZ: Bool,
+): Vec CodeHypothesis = {
+    let obsLen = vecLen(observations);
+    let emptyOut: Vec CodeHypothesis = vecNew();
+    if (obsLen <= 0 || obsLen > 5) emptyOut
+    else {
+        let dummyObs = keyObsPhysical(97, intToI64(0));
+        let rawBuf = bufNew();
+        let hasZ = cellNew(false);
+        let ri = cellNew(0);
+        while (cellGet(ri) < obsLen) {
+            let o = vecGetOr(observations, cellGet(ri), dummyObs);
+            bufPushByte(rawBuf, o.ch);
+            if (o.ch == 122) cellSet(hasZ, true) else ();
+            cellSet(ri, cellGet(ri) + 1)
+        };
+        let rawStr = bufToString(rawBuf);
+        let exactPacked = packedFromAscii(rawStr);
+
+        if (!enabled || (!allowZ && cellGet(hasZ))) {
+            match exactPacked {
+                Some(code) -> {
+                    vecPush(emptyOut, MkCodeHypothesis {
+                        code: code,
+                        spatialLogp: 0.0,
+                        kind: Exact,
+                        boundarySlip: false,
+                    });
+                    emptyOut
+                },
+                None -> emptyOut,
+            }
+        } else {
+            let stepChoices: Vec (Vec KeyChoice) = vecNew();
+            let valid = cellNew(true);
+            let si = cellNew(0);
+            while (cellGet(si) < obsLen && cellGet(valid)) {
+                let o = vecGetOr(observations, cellGet(si), dummyObs);
+                let cs = keyChoicesForObs(o, layout, profile, touchHitboxAdapt, allowZ);
+                if (vecLen(cs) == 0) cellSet(valid, false) else vecPush(stepChoices, cs);
+                cellSet(si, cellGet(si) + 1)
+            };
+            if (!cellGet(valid)) emptyOut
+            else {
+                let firstObs = vecGetOr(observations, 0, dummyObs);
+                let maxEdits = if (firstObs.hasTouch) 2 else 1;
+                let dummyBeam = MkBeamItem {
+                    d0: 0, d1: 0, d2: 0, d3: 0, d4: 0,
+                    len: 0, cumLogp: 0.0, allExact: true, anyBoundary: false, edits: 0,
+                };
+                let dummyChoice = MkKeyChoice { key: 0, relLogp: 0.0, isPressed: false, isBoundary: false };
+                let beamCell = cellNew(vecNew());
+                vecPush(cellGet(beamCell), dummyBeam);
+
+                let stepIdx = cellNew(0);
+                while (cellGet(stepIdx) < obsLen) {
+                    let choices = vecGetOr(stepChoices, cellGet(stepIdx), vecNew());
+                    let curBeam = cellGet(beamCell);
+                    let nextBeam: Vec BeamItem = vecNew();
+                    let bi = cellNew(0);
+                    while (cellGet(bi) < vecLen(curBeam)) {
+                        let it = vecGetOr(curBeam, cellGet(bi), dummyBeam);
+                        let ci = cellNew(0);
+                        while (cellGet(ci) < vecLen(choices)) {
+                            let ch = vecGetOr(choices, cellGet(ci), dummyChoice);
+                            let newEdits = it.edits + (if (ch.isPressed) 0 else 1);
+                            let newLp = it.cumLogp + ch.relLogp;
+                            if (newEdits <= maxEdits && (newLp >= -5.2 || it.allExact)) {
+                                let updated = beamItemSetDigit(
+                                    MkBeamItem {
+                                        d0: it.d0, d1: it.d1, d2: it.d2, d3: it.d3, d4: it.d4,
+                                        len: it.len,
+                                        cumLogp: newLp,
+                                        allExact: it.allExact && ch.isPressed,
+                                        anyBoundary: it.anyBoundary || ch.isBoundary,
+                                        edits: newEdits,
+                                    },
+                                    it.len,
+                                    ch.key,
+                                );
+                                vecPush(nextBeam, updated)
+                            } else ();
+                            cellSet(ci, cellGet(ci) + 1)
+                        };
+                        cellSet(bi, cellGet(bi) + 1)
+                    };
+                    sortBeamDesc(nextBeam, dummyBeam);
+                    let trimmed: Vec BeamItem = vecNew();
+                    let keep = if (vecLen(nextBeam) < maxBeam()) vecLen(nextBeam) else maxBeam();
+                    let ki = cellNew(0);
+                    while (cellGet(ki) < keep) {
+                        vecPush(trimmed, vecGetOr(nextBeam, cellGet(ki), dummyBeam));
+                        cellSet(ki, cellGet(ki) + 1)
+                    };
+                    cellSet(beamCell, trimmed);
+                    cellSet(stepIdx, cellGet(stepIdx) + 1)
+                };
+
+                let out: Vec CodeHypothesis = vecNew();
+                let finalBeam = cellGet(beamCell);
+                let fi = cellNew(0);
+                while (cellGet(fi) < vecLen(finalBeam)) {
+                    let it = vecGetOr(finalBeam, cellGet(fi), dummyBeam);
+                    let kind =
+                        if (it.allExact) Exact
+                        else if (it.anyBoundary) TouchBoundary
+                        else NeighborKey;
+                    vecPush(out, MkCodeHypothesis {
+                        code: beamItemPack(it),
+                        spatialLogp: it.cumLogp,
+                        kind: kind,
+                        boundarySlip: it.anyBoundary,
+                    });
+                    cellSet(fi, cellGet(fi) + 1)
+                };
+
+                // Adjacent keystroke transposition (`ab -> ba`) for rapid bursts
+                let maxCh = if (allowZ) 122 else 121;
+                let allInRange = cellNew(true);
+                let ti = cellNew(0);
+                while (cellGet(ti) < obsLen) {
+                    let b = strByteAt(rawStr, cellGet(ti));
+                    if (b < 97 || b > maxCh) cellSet(allInRange, false) else ();
+                    cellSet(ti, cellGet(ti) + 1)
+                };
+                if (obsLen >= 2 && cellGet(allInRange)) {
+                    let i = cellNew(0);
+                    while (cellGet(i) < obsLen - 1) {
+                        let idx = cellGet(i);
+                        let b0v = strByteAt(rawStr, idx);
+                        let b1v = strByteAt(rawStr, idx + 1);
+                        if (b0v != b1v) {
+                            let o0 = vecGetOr(observations, idx, dummyObs);
+                            let o1 = vecGetOr(observations, idx + 1, dummyObs);
+                            let dt = if (o1.timestampMs > o0.timestampMs) o1.timestampMs - o0.timestampMs else intToI64(0);
+                            let transLp =
+                                if (o1.timestampMs > intToI64(0) && dt <= intToI64(65)) -2.45
+                                else -3.45;
+                            let swBuf = bufNew();
+                            let k = cellNew(0);
+                            while (cellGet(k) < obsLen) {
+                                let kv = cellGet(k);
+                                let chByte =
+                                    if (kv == idx) b1v
+                                    else if (kv == idx + 1) b0v
+                                    else strByteAt(rawStr, kv);
+                                bufPushByte(swBuf, chByte);
+                                cellSet(k, kv + 1)
+                            };
+                            match packedFromAscii(bufToString(swBuf)) {
+                                Some(code) ->
+                                    if (!hypsContainCode(out, code)) {
+                                        vecPush(out, MkCodeHypothesis {
+                                            code: code,
+                                            spatialLogp: transLp,
+                                            kind: Transposition,
+                                            boundarySlip: false,
+                                        })
+                                    } else (),
+                                None -> (),
+                            }
+                        } else ();
+                        cellSet(i, idx + 1)
+                    }
+                } else ();
+
+                // Ensure exact code is always present
+                match exactPacked {
+                    Some(ec) ->
+                        if (!hypsContainCode(out, ec)) {
+                            vecPush(out, MkCodeHypothesis {
+                                code: ec,
+                                spatialLogp: -1.5,
+                                kind: Exact,
+                                boundarySlip: false,
+                            })
+                        } else (),
+                    None -> (),
+                };
+
+                out
+            }
+        }
+    }
+}
+
+/// Convert raw unnormalized log-scores of top candidates into calibrated Softmax probabilities.
+pub def softmaxConfidences(scores: Vec Float): Vec Float = {
+    let n = vecLen(scores);
+    let out: Vec Float = vecNew();
+    if (n <= 0) out
+    else {
+        let maxS = cellNew(negInf());
+        let i = cellNew(0);
+        while (cellGet(i) < n) {
+            let s = vecGetOr(scores, cellGet(i), negInf());
+            if (s > cellGet(maxS)) cellSet(maxS, s) else ();
+            cellSet(i, cellGet(i) + 1)
+        };
+        let top = cellGet(maxS);
+        let exps: Vec Float = vecNew();
+        let sum = cellNew(0.0);
+        let j = cellNew(0);
+        while (cellGet(j) < n) {
+            let s = vecGetOr(scores, cellGet(j), negInf());
+            let e = exp(clampFloat(s - top, -20.0, 0.0));
+            vecPush(exps, e);
+            cellSet(sum, cellGet(sum) + e);
+            cellSet(j, cellGet(j) + 1)
+        };
+        let total = cellGet(sum);
+        let k = cellNew(0);
+        while (cellGet(k) < n) {
+            let p = if (total <= 0.0) 0.0 else vecGetOr(exps, cellGet(k), 0.0) / total;
+            vecPush(out, p);
+            cellSet(k, cellGet(k) + 1)
+        };
+        out
+    }
+}
