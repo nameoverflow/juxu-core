@@ -170,6 +170,169 @@ void juxu_int8_matvec(
     }
 }
 
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+#define DEFINE_MATMUL_BATCH_SDOT(B) \
+static void juxu_int8_matmul_b##B( \
+    const int8_t *w_ptr, \
+    const uint8_t *scales_bytes, \
+    const uint8_t *bias_bytes, \
+    const int8_t *x_q_batch, \
+    const float *x_scales, \
+    int32_t rows, \
+    int32_t cols, \
+    float *out_batch) \
+{ \
+    const int8_t *xp[B]; \
+    float xs[B]; \
+    float *op[B]; \
+    for (int bi = 0; bi < (B); bi++) { \
+        xp[bi] = x_q_batch + (size_t)bi * (size_t)cols; \
+        xs[bi] = x_scales[bi]; \
+        op[bi] = out_batch + (size_t)bi * (size_t)rows; \
+    } \
+    int32_t r = 0; \
+    while (r + 2 <= rows) { \
+        const int8_t *rp0 = w_ptr + (size_t)r * (size_t)cols; \
+        const int8_t *rp1 = w_ptr + (size_t)(r + 1) * (size_t)cols; \
+        int32x4_t a0[B]; \
+        int32x4_t a1[B]; \
+        for (int bi = 0; bi < (B); bi++) { \
+            a0[bi] = vdupq_n_s32(0); \
+            a1[bi] = vdupq_n_s32(0); \
+        } \
+        int32_t c = 0; \
+        while (c + 16 <= cols) { \
+            int8x16_t w0 = vld1q_s8(rp0 + c); \
+            int8x16_t w1 = vld1q_s8(rp1 + c); \
+            for (int bi = 0; bi < (B); bi++) { \
+                int8x16_t xb = vld1q_s8(xp[bi] + c); \
+                a0[bi] = juxu_sdot(a0[bi], w0, xb); \
+                a1[bi] = juxu_sdot(a1[bi], w1, xb); \
+            } \
+            c += 16; \
+        } \
+        int32_t s0[B]; \
+        int32_t s1[B]; \
+        for (int bi = 0; bi < (B); bi++) { \
+            s0[bi] = vaddvq_s32(a0[bi]); \
+            s1[bi] = vaddvq_s32(a1[bi]); \
+        } \
+        while (c < cols) { \
+            int32_t w0v = (int32_t)rp0[c]; \
+            int32_t w1v = (int32_t)rp1[c]; \
+            for (int bi = 0; bi < (B); bi++) { \
+                int32_t xv = (int32_t)xp[bi][c]; \
+                s0[bi] += w0v * xv; \
+                s1[bi] += w1v * xv; \
+            } \
+            c++; \
+        } \
+        float w_sc0 = read_f32_le(scales_bytes, r * 4); \
+        float w_sc1 = read_f32_le(scales_bytes, (r + 1) * 4); \
+        float b0 = bias_bytes ? read_f32_le(bias_bytes, r * 4) : 0.0f; \
+        float b1 = bias_bytes ? read_f32_le(bias_bytes, (r + 1) * 4) : 0.0f; \
+        for (int bi = 0; bi < (B); bi++) { \
+            op[bi][r] = (float)s0[bi] * w_sc0 * xs[bi] + b0; \
+            op[bi][r + 1] = (float)s1[bi] * w_sc1 * xs[bi] + b1; \
+        } \
+        r += 2; \
+    } \
+    while (r < rows) { \
+        const int8_t *rp = w_ptr + (size_t)r * (size_t)cols; \
+        int32x4_t a0[B]; \
+        for (int bi = 0; bi < (B); bi++) a0[bi] = vdupq_n_s32(0); \
+        int32_t c = 0; \
+        while (c + 16 <= cols) { \
+            int8x16_t w0 = vld1q_s8(rp + c); \
+            for (int bi = 0; bi < (B); bi++) { \
+                a0[bi] = juxu_sdot(a0[bi], w0, vld1q_s8(xp[bi] + c)); \
+            } \
+            c += 16; \
+        } \
+        float w_sc = read_f32_le(scales_bytes, r * 4); \
+        float b0 = bias_bytes ? read_f32_le(bias_bytes, r * 4) : 0.0f; \
+        for (int bi = 0; bi < (B); bi++) { \
+            int32_t sum = vaddvq_s32(a0[bi]); \
+            for (int32_t cc = c; cc < cols; cc++) { \
+                sum += (int32_t)rp[cc] * (int32_t)xp[bi][cc]; \
+            } \
+            op[bi][r] = (float)sum * w_sc * xs[bi] + b0; \
+        } \
+        r++; \
+    } \
+}
+
+DEFINE_MATMUL_BATCH_SDOT(2)
+DEFINE_MATMUL_BATCH_SDOT(3)
+DEFINE_MATMUL_BATCH_SDOT(4)
+DEFINE_MATMUL_BATCH_SDOT(5)
+DEFINE_MATMUL_BATCH_SDOT(6)
+DEFINE_MATMUL_BATCH_SDOT(7)
+DEFINE_MATMUL_BATCH_SDOT(8)
+#undef DEFINE_MATMUL_BATCH_SDOT
+#endif
+
+void juxu_int8_matmul_batch(
+    const uint8_t *w_u8,
+    const uint8_t *scales_bytes,
+    const uint8_t *bias_bytes,
+    const int8_t *x_q_batch,
+    const float *x_scales,
+    int32_t batch,
+    int32_t rows,
+    int32_t cols,
+    float *out_batch)
+{
+    if (batch <= 0 || rows <= 0) return;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    const int8_t *w_ptr = (const int8_t *)w_u8;
+    int32_t b0 = 0;
+    while (b0 < batch) {
+        int32_t rem = batch - b0;
+        int32_t chunk = rem > 8 ? 8 : rem;
+        const int8_t *xb = x_q_batch + (size_t)b0 * (size_t)cols;
+        const float *xs = x_scales + b0;
+        float *ob = out_batch + (size_t)b0 * (size_t)rows;
+        switch (chunk) {
+        case 1:
+            juxu_int8_matvec(w_u8, scales_bytes, bias_bytes, xb, (double)xs[0], rows, cols, ob);
+            break;
+        case 2:
+            juxu_int8_matmul_b2(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        case 3:
+            juxu_int8_matmul_b3(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        case 4:
+            juxu_int8_matmul_b4(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        case 5:
+            juxu_int8_matmul_b5(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        case 6:
+            juxu_int8_matmul_b6(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        case 7:
+            juxu_int8_matmul_b7(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        default:
+            juxu_int8_matmul_b8(w_ptr, scales_bytes, bias_bytes, xb, xs, rows, cols, ob);
+            break;
+        }
+        b0 += chunk;
+    }
+#else
+    for (int32_t bi = 0; bi < batch; bi++) {
+        juxu_int8_matvec(
+            w_u8, scales_bytes, bias_bytes,
+            x_q_batch + (size_t)bi * (size_t)cols,
+            (double)x_scales[bi],
+            rows, cols,
+            out_batch + (size_t)bi * (size_t)rows);
+    }
+#endif
+}
+
 void juxu_wkv7_head_step(
     float *state,
     const float *r_h,

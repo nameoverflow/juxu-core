@@ -326,6 +326,7 @@ pub data PinyinDictView {
         charEntrySyl: Vec Int,
         charSylIndex: Vec CharSylPair,
         charMaxWeights: Vec CharMaxWt,
+        bmpMaxWeights: MutArray Float,
         t9Index: StrMap (Vec Int),
     },
 }
@@ -498,6 +499,18 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
                     cellSet(wi, cellGet(wi) + 1)
                 };
 
+                // Prebuild O(1) BMP LUT (0x3400..0xA000 -> 13312..40960, len 27648)
+                let bmpMaxWeights = arrayNew(27648, 0.0);
+                let bi = cellNew(0);
+                let bn = vecLen(charMaxWeights);
+                while (cellGet(bi) < bn) {
+                    let cur = vecGetOr(charMaxWeights, cellGet(bi), dummyWt);
+                    if (cur.cp >= 13312 && cur.cp < 40960) {
+                        arraySet(bmpMaxWeights, cur.cp - 13312, cur.maxW)
+                    } else ();
+                    cellSet(bi, cellGet(bi) + 1)
+                };
+
                 // Prebuild T9 digit sequence -> Vec sylId
                 let t9Index: StrMap (Vec Int) = strMapNew();
                 let ti = cellNew(0);
@@ -539,6 +552,7 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
                     charEntrySyl: charEntrySyl,
                     charSylIndex: charSylIndex,
                     charMaxWeights: charMaxWeights,
+                    bmpMaxWeights: bmpMaxWeights,
                     t9Index: t9Index,
                 })
             }
@@ -577,27 +591,31 @@ def readCharEntry(d: PinyinDictView, cidx: Int): Option PinyinEntryRef =
 
 pub def t9Map(d: PinyinDictView): StrMap (Vec Int) = d.t9Index
 
-def maxWeightFor(d: PinyinDictView, cp: Int, fallback: Float): Float = {
-    let dummy = MkCharMaxWt { cp: 0, maxW: 0.0 };
-    let lo = cellNew(0);
-    let hi = cellNew(vecLen(d.charMaxWeights));
-    let ans = cellNew(fallback);
-    while (cellGet(lo) < cellGet(hi)) {
-        let l = cellGet(lo);
-        let h = cellGet(hi);
-        let mid = l + (h - l) / 2;
-        let item = vecGetOr(d.charMaxWeights, mid, dummy);
-        if (item.cp < cp) {
-            cellSet(lo, mid + 1)
-        } else if (item.cp > cp) {
-            cellSet(hi, mid)
-        } else {
-            cellSet(ans, maxFloat(item.maxW, fallback));
-            cellSet(lo, h)
-        }
-    };
-    cellGet(ans)
-}
+def maxWeightFor(d: PinyinDictView, cp: Int, fallback: Float): Float =
+    if (cp >= 13312 && cp < 40960) {
+        let w = arrayGet(d.bmpMaxWeights, cp - 13312);
+        if (w > 0.0) maxFloat(w, fallback) else fallback
+    } else {
+        let dummy = MkCharMaxWt { cp: 0, maxW: 0.0 };
+        let lo = cellNew(0);
+        let hi = cellNew(vecLen(d.charMaxWeights));
+        let ans = cellNew(fallback);
+        while (cellGet(lo) < cellGet(hi)) {
+            let l = cellGet(lo);
+            let h = cellGet(hi);
+            let mid = l + (h - l) / 2;
+            let item = vecGetOr(d.charMaxWeights, mid, dummy);
+            if (item.cp < cp) {
+                cellSet(lo, mid + 1)
+            } else if (item.cp > cp) {
+                cellSet(hi, mid)
+            } else {
+                cellSet(ans, maxFloat(item.maxW, fallback));
+                cellSet(lo, h)
+            }
+        };
+        cellGet(ans)
+    }
 
 pub def charEmissionLogp(d: PinyinDictView, cp: Int, sylWeight: Int64): Float = {
     let w = maxFloat(u32I64ToFloat(sylWeight), 1.0);

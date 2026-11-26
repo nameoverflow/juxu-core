@@ -3,9 +3,9 @@ GEISHA_LIB  ?= $(HOME)/.geisha/lib
 XCODE_DEV   ?= /Applications/Xcode.app/Contents/Developer
 BUILD_DIR   := build
 CC          ?= cc
-CFLAGS_MAC  := -O3 -target arm64-apple-macosx14.0 -Iinclude -Wall -Wextra
-CFLAGS_IOS  := -O3 -target arm64-apple-ios16.0 -Iinclude -Wall -Wextra
-CFLAGS_SIM  := -O3 -target arm64-apple-ios16.0-simulator -Iinclude -Wall -Wextra
+CFLAGS_MAC  := -O3 -march=armv8.2-a+dotprod -target arm64-apple-macosx14.0 -Iinclude -Wall -Wextra
+CFLAGS_IOS  := -O3 -march=armv8.2-a+dotprod -target arm64-apple-ios16.0 -Iinclude -Wall -Wextra
+CFLAGS_SIM  := -O3 -march=armv8.2-a+dotprod -target arm64-apple-ios16.0-simulator -Iinclude -Wall -Wextra
 
 EXPORTS := \
 	--export gs_juxu_engine_new \
