@@ -326,7 +326,7 @@ pub data PinyinDictView {
         charEntrySyl: Vec Int,
         charSylIndex: Vec CharSylPair,
         charMaxWeights: Vec CharMaxWt,
-        bmpMaxWeights: MutArray Float,
+        bmpMaxWeights: MutArray Float32,
         t9Index: StrMap (Vec Int),
     },
 }
@@ -417,7 +417,8 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
                 } else ();
 
                 let rawCharSyl: Vec CharSylPair = vecWithCap(charEntryCount);
-                let rawMaxWt: Vec CharMaxWt = vecWithCap(charEntryCount);
+                let rawMaxWt: Vec CharMaxWt = vecWithCap(64);
+                let bmpMaxWeights: MutArray Float32 = arrayNew(27648, floatToF32(0.0));
 
                 let sid = cellNew(0);
                 while (cellGet(sid) < sylCount) {
@@ -448,7 +449,15 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
                             if (nextPos == strLen) {
                                 let w = maxFloat(u32I64ToFloat(wt64), 1.0);
                                 vecPush(rawCharSyl, MkCharSylPair { cp: cp, sid: s });
-                                vecPush(rawMaxWt, MkCharMaxWt { cp: cp, maxW: w })
+                                if (cp >= 13312 && cp < 40960) {
+                                    let idx = cp - 13312;
+                                    let w32 = floatToF32(w);
+                                    if (w32 > arrayGet(bmpMaxWeights, idx)) {
+                                        arraySet(bmpMaxWeights, idx, w32)
+                                    } else ()
+                                } else {
+                                    vecPush(rawMaxWt, MkCharMaxWt { cp: cp, maxW: w })
+                                }
                             } else ()
                         } else ();
                         cellSet(i, cellGet(i) + 1)
@@ -475,9 +484,9 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
                     cellSet(ri, cellGet(ri) + 1)
                 };
 
-                // Sort & deduplicate charMaxWeights (keeping max weight per cp)
+                // Sort & deduplicate non-BMP charMaxWeights (BMP is already in bmpMaxWeights)
                 let dummyWt = MkCharMaxWt { cp: 0, maxW: 0.0 };
-                sortCharMaxWts(rawMaxWt, 0, vecLen(rawMaxWt) - 1);
+                if (vecLen(rawMaxWt) > 1) sortCharMaxWts(rawMaxWt, 0, vecLen(rawMaxWt) - 1) else ();
                 let charMaxWeights: Vec CharMaxWt = vecWithCap(vecLen(rawMaxWt));
                 let wi = cellNew(0);
                 let wn = vecLen(rawMaxWt);
@@ -497,18 +506,6 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
                         vecPush(charMaxWeights, cur)
                     };
                     cellSet(wi, cellGet(wi) + 1)
-                };
-
-                // Prebuild O(1) BMP LUT (0x3400..0xA000 -> 13312..40960, len 27648)
-                let bmpMaxWeights = arrayNew(27648, 0.0);
-                let bi = cellNew(0);
-                let bn = vecLen(charMaxWeights);
-                while (cellGet(bi) < bn) {
-                    let cur = vecGetOr(charMaxWeights, cellGet(bi), dummyWt);
-                    if (cur.cp >= 13312 && cur.cp < 40960) {
-                        arraySet(bmpMaxWeights, cur.cp - 13312, cur.maxW)
-                    } else ();
-                    cellSet(bi, cellGet(bi) + 1)
                 };
 
                 // Prebuild T9 digit sequence -> Vec sylId
@@ -593,7 +590,7 @@ pub def t9Map(d: PinyinDictView): StrMap (Vec Int) = d.t9Index
 
 def maxWeightFor(d: PinyinDictView, cp: Int, fallback: Float): Float =
     if (cp >= 13312 && cp < 40960) {
-        let w = arrayGet(d.bmpMaxWeights, cp - 13312);
+        let w = f32ToFloat(arrayGet(d.bmpMaxWeights, cp - 13312));
         if (w > 0.0) maxFloat(w, fallback) else fallback
     } else {
         let dummy = MkCharMaxWt { cp: 0, maxW: 0.0 };
