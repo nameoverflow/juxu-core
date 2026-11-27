@@ -599,67 +599,68 @@ pub def rwkvStateEmpty(): RwkvState =
         mtpHLen: 0,
     }
 
+def rwkvStateTotalBytes(matLen: Int, prevLen: Int, mtpLen: Int, p1Len: Int): Int = {
+    let raw = matLen * 4 + prevLen * 4 + prevLen * 4 + mtpLen * 4 + p1Len;
+    if (raw < 16) 16 else raw
+}
+
 pub def rwkvStateNewZero(s: NeuralLmSummary): RwkvState = {
     let matLen = s.nLayers * s.nHeads * headDim() * headDim();
     let prevLen = s.nLayers * s.dModel;
+    let total = rwkvStateTotalBytes(matLen, prevLen, s.rank, s.rank);
+    let slab = allocZeroBytes(total);
+    let tmOff = matLen * 4;
+    let cmOff = tmOff + prevLen * 4;
+    let mtpOff = cmOff + prevLen * 4;
+    let p1Off = mtpOff + s.rank * 4;
     MkRwkvState {
-        matState: allocZeroF32(matLen),
+        matState: slab,
         matStateLen: matLen,
-        prevTm: allocZeroF32(prevLen),
+        prevTm: ptrOffset(slab, tmOff),
         prevTmLen: prevLen,
-        prevCm: allocZeroF32(prevLen),
+        prevCm: ptrOffset(slab, cmOff),
         prevCmLen: prevLen,
-        p1Q: allocZeroBytes(s.rank),
+        p1Q: ptrOffset(slab, p1Off),
         p1QLen: s.rank,
         p1Scale: cellNew(0.0),
-        mtpH: allocZeroF32(s.rank),
+        mtpH: ptrOffset(slab, mtpOff),
         mtpHLen: s.rank,
     }
 }
 
 pub def rwkvStateClone(src: RwkvState): RwkvState = {
-    let matBuf = ptrAllocBytes(if (src.matStateLen > 0) src.matStateLen * 4 else 4);
-    if (src.matStateLen > 0) ptrCopyBytes(matBuf, 0, src.matState, 0, src.matStateLen * 4) else ();
-    let tmBuf = ptrAllocBytes(if (src.prevTmLen > 0) src.prevTmLen * 4 else 4);
-    if (src.prevTmLen > 0) ptrCopyBytes(tmBuf, 0, src.prevTm, 0, src.prevTmLen * 4) else ();
-    let cmBuf = ptrAllocBytes(if (src.prevCmLen > 0) src.prevCmLen * 4 else 4);
-    if (src.prevCmLen > 0) ptrCopyBytes(cmBuf, 0, src.prevCm, 0, src.prevCmLen * 4) else ();
-    let p1Buf = ptrAllocBytes(if (src.p1QLen > 0) src.p1QLen else 1);
-    if (src.p1QLen > 0) ptrCopyBytes(p1Buf, 0, src.p1Q, 0, src.p1QLen) else ();
-    let mtpBuf = ptrAllocBytes(if (src.mtpHLen > 0) src.mtpHLen * 4 else 4);
-    if (src.mtpHLen > 0) ptrCopyBytes(mtpBuf, 0, src.mtpH, 0, src.mtpHLen * 4) else ();
+    let total = rwkvStateTotalBytes(src.matStateLen, src.prevTmLen, src.mtpHLen, src.p1QLen);
+    let slab = ptrAllocBytes(total);
+    ptrCopyBytes(slab, 0, src.matState, 0, total);
+    let tmOff = src.matStateLen * 4;
+    let cmOff = tmOff + src.prevTmLen * 4;
+    let mtpOff = cmOff + src.prevCmLen * 4;
+    let p1Off = mtpOff + src.mtpHLen * 4;
     MkRwkvState {
-        matState: matBuf,
+        matState: slab,
         matStateLen: src.matStateLen,
-        prevTm: tmBuf,
+        prevTm: ptrOffset(slab, tmOff),
         prevTmLen: src.prevTmLen,
-        prevCm: cmBuf,
+        prevCm: ptrOffset(slab, cmOff),
         prevCmLen: src.prevCmLen,
-        p1Q: p1Buf,
+        p1Q: ptrOffset(slab, p1Off),
         p1QLen: src.p1QLen,
         p1Scale: cellNew(cellGet(src.p1Scale)),
-        mtpH: mtpBuf,
+        mtpH: ptrOffset(slab, mtpOff),
         mtpHLen: src.mtpHLen,
     }
 }
 
 pub def rwkvStateCopyFrom(dst: RwkvState, src: RwkvState): Void = {
-    if (dst.matStateLen == src.matStateLen && src.matStateLen > 0) {
-        ptrCopyBytes(dst.matState, 0, src.matState, 0, src.matStateLen * 4)
+    if (dst.matStateLen == src.matStateLen
+        && dst.prevTmLen == src.prevTmLen
+        && dst.prevCmLen == src.prevCmLen
+        && dst.mtpHLen == src.mtpHLen
+        && dst.p1QLen == src.p1QLen) {
+        let total = rwkvStateTotalBytes(src.matStateLen, src.prevTmLen, src.mtpHLen, src.p1QLen);
+        ptrCopyBytes(dst.matState, 0, src.matState, 0, total)
     } else ();
-    if (dst.prevTmLen == src.prevTmLen && src.prevTmLen > 0) {
-        ptrCopyBytes(dst.prevTm, 0, src.prevTm, 0, src.prevTmLen * 4)
-    } else ();
-    if (dst.prevCmLen == src.prevCmLen && src.prevCmLen > 0) {
-        ptrCopyBytes(dst.prevCm, 0, src.prevCm, 0, src.prevCmLen * 4)
-    } else ();
-    if (dst.p1QLen == src.p1QLen && src.p1QLen > 0) {
-        ptrCopyBytes(dst.p1Q, 0, src.p1Q, 0, src.p1QLen)
-    } else ();
-    cellSet(dst.p1Scale, cellGet(src.p1Scale));
-    if (dst.mtpHLen == src.mtpHLen && src.mtpHLen > 0) {
-        ptrCopyBytes(dst.mtpH, 0, src.mtpH, 0, src.mtpHLen * 4)
-    } else ()
+    cellSet(dst.p1Scale, cellGet(src.p1Scale))
 }
 
 // ============================================================================
