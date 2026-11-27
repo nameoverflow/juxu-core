@@ -7,6 +7,7 @@
 
 /* Geisha runtime & exported entry points */
 extern void __geisha_init(void);
+extern void gc_set_mem_limit(size_t soft_limit_bytes);
 
 extern int64_t gs_juxu_engine_new(void *fv);
 extern void gs_juxu_engine_free(int64_t h, void *fv);
@@ -79,6 +80,8 @@ static pthread_once_t g_juxu_init_once = PTHREAD_ONCE_INIT;
 static void juxu_do_init(void)
 {
     __geisha_init();
+    /* Soft memory limit suited for iOS keyboard extension Jetsam budgets (48 MB) */
+    gc_set_mem_limit(24u * 1024u * 1024u);
 }
 
 static inline void ensure_init(void)
