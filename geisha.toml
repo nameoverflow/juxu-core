@@ -1,9 +1,14 @@
 name = "juxu_core"
-version = "0.1.8"
+version = "0.1.9"
 entry = "src/juxu_core.gsa"
 src_dir = "src"
 
 [target.native]
+c_sources = ["csrc/juxu_neon.c"]
+c_flags   = ["-O3", "-march=armv8.2-a+dotprod"]
+link_flags = ["-lm"]
+
+[target.ios]
 c_sources = ["csrc/juxu_neon.c"]
 c_flags   = ["-O3", "-march=armv8.2-a+dotprod"]
 link_flags = ["-lm"]
