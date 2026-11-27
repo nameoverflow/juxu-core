@@ -1,0 +1,959 @@
+// Idiomatic Geisha public API facade (`juxu_core`):
+// Single source of truth for both Geisha-native consumers (`use juxu_core.{...}`)
+// and the C ABI adapter (`src/ffi.gsa` -> `include/juxu_core.h`).
+
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr}
+use std.map.{StrMap, MkStrMap, strMapLen}
+use std.buf.{StringBuf, bufWithCap, bufPushByte, bufPushStr, bufPushInt, bufToString}
+use std.str.{boolToStr}
+use std.math.{abs}
+use util.{fmtFloat, fmtFloat3, minInt, vecSortBy}
+use code.{packedAsString}
+use config.{
+    CandidateOrientation, Vertical, Horizontal,
+    InputSchema, Wubi86, Wubi98, Wubi06, Xiaohe, Pinyin, XiaoheShuangpin,
+    Cangjie3, Cangjie5, Cangjie6,
+    JuxuConfig, defaultConfig,
+    schemaId, schemaFromId, schemaFromStrTag, schemaAsTag, schemaDisplayName, schemaIsPinyin,
+    configToTomlString, configFromTomlStr, configToJsonString, configFromJsonStr,
+    configTomlToJson, configJsonToToml, configLoadFile, configSaveFile,
+}
+use format.{dictOpenMmap, auxOpenMmap, encodePhrase}
+use pinyin_dict.{pinyinDictOpenMmap}
+use english.{enDictOpenMmap}
+use emoji.{emojiTableOpenMmap}
+use json_out.{
+    Candidate, MkCandidate, emptyCandidate,
+    badgeNone, badgeShortcode, badgeTypoCorrected, badgeWildcard,
+    badgePinyinLookup, badgeUserPhrase, badgeEmoji,
+    pushJsonStr, pushCandidatesJson, candidatesToJson,
+}
+use typo.{
+    TouchKeyOffset, MkTouchKeyOffset, touchKeyOffsetZero,
+    clampKeyTouchOffset, touchProfileReset, touchProfileGetKey, touchProfileSetKey,
+    touchProfileGetT9Key, keyLayoutSetQwerty, keyLayoutSetT9,
+}
+use user_data.{
+    UserPhrase, MkUserPhrase,
+    userStoreSeq, userStoreIsDirty, userStoreSetDirty,
+    userStoreRemovePhrase, userStoreToTsvString, userStoreFromTsvStr, userStoreLoadFile,
+}
+use engine.{
+    JuxuEngine, EngineOutput, MkEngineOutput, emptyOutput,
+    keyEqual, keyMinus, keyReturn, keyTab, keySpace, keyBackspace,
+    keyEscape, keyEnterKp, keyPageUp, keyPageDown, keyLeft, keyRight, keyDown, keyUp,
+    engineDefault, engineActiveDict, engineIsT9PinyinMode,
+    engineCurrentPage, engineTotalPages, enginePageCandidatesJson, engineAllCandidatesJson,
+    enginePreedit, engineSegmentedCode, engineDrainEvalLogJsonl,
+    engineSetRecentContext, engineResetQuoteState, engineAcceptPrediction, enginePredictNextWords,
+    engineLoadDict, engineRetainOnlySchemaDict, engineLoadPinyinDict,
+    engineLoadEnglishDict, engineLoadEmojiTable, engineSetAux,
+    engineSetConfig, engineSetUserStore, engineSyncContinuationsForExport,
+    engineAddUserPhrase, engineT9SyllableOptions, engineT9LockedPrefix, engineLockT9Syllable,
+    engineT9NextKeyMaskAndPriors, engineNextKeyMaskAndPriors,
+    engineClearComposition, engineTrimIdleMemory, engineAbandonComposition,
+    engineNotifyPostCommitBackspace, enginePagePrev, enginePageNext,
+    engineToggleAsciiMode, engineCommitPending,
+    engineSelectPageCandidate, engineSelectAbsCandidate,
+    enginePushTouchLetter, enginePushTouchT9, engineHandleKeyEvent,
+}
+
+// ============================================================================
+// Public Re-exports
+// ============================================================================
+
+pub use config.{
+    InputSchema, Wubi86, Wubi98, Wubi06, Xiaohe, Pinyin, XiaoheShuangpin,
+    Cangjie3, Cangjie5, Cangjie6,
+    CandidateOrientation, Vertical, Horizontal,
+    JuxuConfig, defaultConfig,
+    schemaId, schemaFromId, schemaFromStrTag, schemaAsTag, schemaDisplayName,
+}
+pub use json_out.{
+    Candidate, MkCandidate, emptyCandidate,
+    badgeNone, badgeShortcode, badgeTypoCorrected, badgeWildcard,
+    badgePinyinLookup, badgeUserPhrase, badgeEmoji,
+    candidatesToJson,
+}
+pub use typo.{TouchKeyOffset, MkTouchKeyOffset, touchKeyOffsetZero}
+pub use user_data.{UserPhrase, MkUserPhrase}
+pub use engine.{
+    JuxuEngine, EngineOutput, MkEngineOutput, emptyOutput,
+    keyEqual, keyMinus, keyReturn, keyTab, keySpace, keyBackspace,
+    keyEscape, keyEnterKp, keyPageUp, keyPageDown, keyLeft, keyRight, keyDown, keyUp,
+}
+
+// ============================================================================
+// Idiomatic Geisha ADTs & Structured Snapshots
+// ============================================================================
+
+/// Kind of binary dictionary or auxiliary model to memory-map into the engine.
+pub data DictKind {
+    SchemaDict(InputSchema),
+    PinyinDict,
+    EnglishDict,
+    EmojiTable,
+    AuxModel,
+}
+
+/// Physical or virtual keyboard event delivered to `handleKey`.
+pub data KeyEvent {
+    KeyPress {
+        keycode: Int,
+        scalar: Int,
+        hasCmdOrCtrl: Bool,
+        timestampMs: Int64,
+    },
+}
+
+/// Convenience constructor for a plain key press without Cmd/Ctrl modifiers.
+pub def keyPress(keycode: Int, scalar: Int, timestampMs: Int64): KeyEvent =
+    KeyPress {
+        keycode: keycode,
+        scalar: scalar,
+        hasCmdOrCtrl: false,
+        timestampMs: timestampMs,
+    }
+
+/// Convenience constructor for an ASCII character key press (keycode = 0).
+pub def keyPressAscii(asciiByte: Int, timestampMs: Int64): KeyEvent =
+    KeyPress {
+        keycode: 0,
+        scalar: asciiByte,
+        hasCmdOrCtrl: false,
+        timestampMs: timestampMs,
+    }
+
+/// QWERTY touchscreen tap event with spatial coordinates for typo correction.
+pub data TouchEvent {
+    TouchTap {
+        reportedAscii: Int,
+        x: Float,
+        y: Float,
+        isNormalized: Bool,
+        timestampMs: Int64,
+    },
+}
+
+/// T9 9-key touchscreen tap event (`reportedDigit` in `2..9` or ASCII `'2'..'9'`).
+pub data T9TouchEvent {
+    T9TouchTap {
+        reportedDigit: Int,
+        x: Float,
+        y: Float,
+        isNormalized: Bool,
+        timestampMs: Int64,
+    },
+}
+
+/// Candidate pagination direction.
+pub data PageDir {
+    PagePrev,
+    PageNext,
+}
+
+/// Snapshot of a user-learned phrase with its encoded code in the active schema.
+pub data UserPhraseInfo {
+    MkUserPhraseInfo {
+        phrase: UserPhrase,
+        encodedCode: String,
+    },
+}
+
+/// Per-key spatial touch calibration sample for `'a'..'z'`.
+pub data KeyTouchSample {
+    MkKeyTouchSample {
+        keyLabel: String,
+        offset: TouchKeyOffset,
+    },
+}
+
+/// T9-specific live decoding metadata attached to `EngineSnapshot` in T9 mode.
+pub data T9State {
+    MkT9State {
+        t9ValidNextMask: Int,
+        t9NextKeyPriors: Vec Int,
+        t9LockedPrefix: String,
+        t9Syllables: Vec String,
+    },
+}
+
+/// Structured engine state & action outcome returned by every input step.
+/// Mirrors the C ABI JSON payload 1-to-1 without JSON serialization overhead.
+pub data EngineSnapshot {
+    MkEngineSnapshot {
+        action: Option EngineOutput,
+        asciiMode: Bool,
+        schema: InputSchema,
+        schemaName: String,
+        page: Int,
+        totalPages: Int,
+        vertical: Bool,
+        displayPreedit: String,
+        segmentedCode: String,
+        userPhraseCount: Int,
+        calibratedKeyCount: Int,
+        validNextMask: Int,
+        nextKeyPriors: Vec Int,
+        t9: Option T9State,
+        pageCandidates: Vec Candidate,
+    },
+}
+
+/// Whether the triggering action in `snap` was consumed (`false` for `state()`).
+pub def snapConsumed(snap: EngineSnapshot): Bool =
+    match snap.action { Some(a) -> a.consumed, None -> false }
+
+/// Whether the triggering action in `snap` rang the bell.
+pub def snapBell(snap: EngineSnapshot): Bool =
+    match snap.action { Some(a) -> a.bell, None -> false }
+
+/// Committed text produced by the triggering action in `snap` (or `""`).
+pub def snapCommitText(snap: EngineSnapshot): String =
+    match snap.action { Some(a) -> a.commitText, None -> "" }
+
+/// Notice message produced by the triggering action in `snap` (or `""`).
+pub def snapNotice(snap: EngineSnapshot): String =
+    match snap.action { Some(a) -> a.notice, None -> "" }
+
+// ============================================================================
+// Internal Helpers
+// ============================================================================
+
+def isFiniteFloat(v: Float): Bool =
+    v == v && v > -1.0e30 && v < 1.0e30
+
+def strCmpLex(a: String, b: String): Int = {
+    let la = strLen(a);
+    let lb = strLen(b);
+    let lim = minInt(la, lb);
+    let i = cellNew(0);
+    let diff = cellNew(0);
+    while (cellGet(i) < lim && cellGet(diff) == 0) {
+        let ba = strByteAt(a, cellGet(i));
+        let bb = strByteAt(b, cellGet(i));
+        if (ba != bb) cellSet(diff, ba - bb) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    let d = cellGet(diff);
+    if (d != 0) d else la - lb
+}
+
+def collectUserPhrases(m: StrMap UserPhrase): Vec UserPhrase = {
+    let out: Vec UserPhrase = vecNew();
+    match m {
+        MkStrMap(bucketsCell, _) -> {
+            let buckets = cellGet(bucketsCell);
+            let n = arrayLen(buckets);
+            let i = cellNew(0);
+            while (cellGet(i) < n) {
+                let cur = cellNew(arrayGet(buckets, cellGet(i)));
+                let done = cellNew(false);
+                while (!cellGet(done)) {
+                    match cellGet(cur) {
+                        Nil -> cellSet(done, true),
+                        Cons((_, v), rest) -> {
+                            vecPush(out, v);
+                            cellSet(cur, rest)
+                        },
+                    }
+                };
+                cellSet(i, cellGet(i) + 1)
+            }
+        },
+    };
+    out
+}
+
+def buildSnapshot(eng: JuxuEngine, actOpt: Option EngineOutput): EngineSnapshot = {
+    let cfg = cellGet(eng.config);
+    let user = cellGet(eng.user);
+
+    let calibratedKeys = cellNew(0);
+    let ki = cellNew(0);
+    while (cellGet(ki) < 26) {
+        if (touchProfileGetKey(user.touchProfile, cellGet(ki)).samples > 0) {
+            cellSet(calibratedKeys, cellGet(calibratedKeys) + 1)
+        } else ();
+        cellSet(ki, cellGet(ki) + 1)
+    };
+    let (validMask, priors) = engineNextKeyMaskAndPriors(eng);
+    let t9Opt = if (engineIsT9PinyinMode(eng)) {
+        let (t9Mask, t9Priors) = engineT9NextKeyMaskAndPriors(eng);
+        Some(MkT9State {
+            t9ValidNextMask: t9Mask,
+            t9NextKeyPriors: t9Priors,
+            t9LockedPrefix: engineT9LockedPrefix(eng),
+            t9Syllables: engineT9SyllableOptions(eng),
+        })
+    } else None;
+
+    MkEngineSnapshot {
+        action: actOpt,
+        asciiMode: cellGet(eng.asciiMode),
+        schema: cfg.schema,
+        schemaName: schemaDisplayName(cfg.schema),
+        page: engineCurrentPage(eng),
+        totalPages: engineTotalPages(eng),
+        vertical: cfg.orientation == Vertical,
+        displayPreedit: enginePreedit(eng),
+        segmentedCode: engineSegmentedCode(eng),
+        userPhraseCount: strMapLen(user.phrases),
+        calibratedKeyCount: cellGet(calibratedKeys),
+        validNextMask: validMask,
+        nextKeyPriors: priors,
+        t9: t9Opt,
+        pageCandidates: enginePageCandidatesJson(eng),
+    }
+}
+
+// ============================================================================
+// Lifecycle (C: juxu_engine_new)
+// ============================================================================
+
+/// Create a new Juxu input method engine with tuned GC thresholds.
+pub def engineNew(): JuxuEngine = {
+    gcSetThresholds(intToI64(524288), intToI64(2097152));
+    engineDefault()
+}
+
+// ============================================================================
+// Dictionary & Aux Loading (C: juxu_engine_load_*_mmap, retain_only, has_active)
+// ============================================================================
+
+/// Memory-map a dictionary or auxiliary model into the engine by `DictKind`.
+pub def loadDict(eng: JuxuEngine, kind: DictKind, path: String): Result Void String =
+    if (strLen(path) == 0) Err("empty path")
+    else match kind {
+        SchemaDict(schema) -> match dictOpenMmap(path) {
+            Ok(dict) -> {
+                engineLoadDict(eng, schema, dict);
+                Ok(())
+            },
+            Err(e) -> Err(e),
+        },
+        PinyinDict -> match pinyinDictOpenMmap(path) {
+            Ok(dict) -> {
+                engineLoadPinyinDict(eng, dict);
+                Ok(())
+            },
+            Err(e) -> Err(e),
+        },
+        EnglishDict -> match enDictOpenMmap(path) {
+            Ok(dict) -> {
+                engineLoadEnglishDict(eng, dict);
+                Ok(())
+            },
+            Err(e) -> Err(e),
+        },
+        EmojiTable -> match emojiTableOpenMmap(path) {
+            Ok(table) -> {
+                engineLoadEmojiTable(eng, table);
+                Ok(())
+            },
+            Err(e) -> Err(e),
+        },
+        AuxModel -> match auxOpenMmap(path) {
+            Ok(aux) -> {
+                engineSetAux(eng, aux);
+                Ok(())
+            },
+            Err(e) -> Err(e),
+        },
+    }
+
+/// Load a fixed-code schema dictionary (`Wubi86`, `Wubi98`, `Wubi06`, `Xiaohe`, `Cangjie3/5/6`).
+pub def loadSchemaDict(eng: JuxuEngine, schema: InputSchema, path: String): Result Void String =
+    loadDict(eng, SchemaDict(schema), path)
+
+/// Load the Pinyin / Shuangpin binary dictionary.
+pub def loadPinyinDict(eng: JuxuEngine, path: String): Result Void String =
+    loadDict(eng, PinyinDict, path)
+
+/// Load the English mixed-input binary dictionary.
+pub def loadEnglishDict(eng: JuxuEngine, path: String): Result Void String =
+    loadDict(eng, EnglishDict, path)
+
+/// Load the emoji lookup table.
+pub def loadEmojiTable(eng: JuxuEngine, path: String): Result Void String =
+    loadDict(eng, EmojiTable, path)
+
+/// Load the auxiliary binary model (RWKV-7 neural LM, n-gram LM, reverse Pinyin index).
+pub def loadAux(eng: JuxuEngine, path: String): Result Void String =
+    loadDict(eng, AuxModel, path)
+
+/// Release all loaded fixed-code schema dictionaries except `schema`.
+pub def retainOnlySchemaDict(eng: JuxuEngine, schema: InputSchema): Void =
+    engineRetainOnlySchemaDict(eng, schema)
+
+/// Return `true` if the currently configured schema has its required dictionary loaded.
+pub def hasActiveDict(eng: JuxuEngine): Bool =
+    if (schemaIsPinyin(cellGet(eng.config).schema)) {
+        match cellGet(eng.pinyinDict) { Some(_) -> true, None -> false }
+    } else {
+        match engineActiveDict(eng) { Some(_) -> true, None -> false }
+    }
+
+// ============================================================================
+// Configuration (C: juxu_engine_*_config*, juxu_config_*_to_*)
+// ============================================================================
+
+/// Read the current typed `JuxuConfig`.
+pub def getConfig(eng: JuxuEngine): JuxuConfig =
+    cellGet(eng.config)
+
+/// Replace the engine's configuration with a typed `JuxuConfig`.
+pub def setConfig(eng: JuxuEngine, cfg: JuxuConfig): Void =
+    engineSetConfig(eng, cfg)
+
+/// Load TOML configuration from `path` and apply it to the engine.
+pub def loadConfig(eng: JuxuEngine, path: String): Result JuxuConfig String =
+    if (strLen(path) == 0) Err("empty path")
+    else match configLoadFile(path) {
+        Ok(cfg) -> {
+            engineSetConfig(eng, cfg);
+            Ok(cfg)
+        },
+        Err(e) -> Err(e),
+    }
+
+/// Persist the engine's current configuration to `path` in TOML format.
+pub def saveConfig(eng: JuxuEngine, path: String): Result Void String =
+    if (strLen(path) == 0) Err("empty path")
+    else configSaveFile(cellGet(eng.config), path)
+
+/// Parse and apply configuration from a TOML string.
+pub def setConfigToml(eng: JuxuEngine, tomlStr: String): Void =
+    engineSetConfig(eng, configFromTomlStr(tomlStr))
+
+/// Serialize the engine's current configuration to a TOML string.
+pub def getConfigToml(eng: JuxuEngine): String =
+    configToTomlString(cellGet(eng.config))
+
+/// Parse and apply configuration from a JSON string.
+pub def setConfigJson(eng: JuxuEngine, jsonStr: String): Void =
+    engineSetConfig(eng, configFromJsonStr(jsonStr))
+
+/// Serialize the engine's current configuration to a JSON string.
+pub def getConfigJson(eng: JuxuEngine): String =
+    configToJsonString(cellGet(eng.config))
+
+/// Convert a Juxu TOML configuration string into JSON.
+pub def tomlToJson(tomlStr: String): String =
+    configTomlToJson(tomlStr)
+
+/// Convert a Juxu JSON configuration string into TOML.
+pub def jsonToToml(jsonStr: String): String =
+    configJsonToToml(jsonStr)
+
+// ============================================================================
+// User Data & Phrases (C: juxu_engine_*_user_data*, *_user_phrase*)
+// ============================================================================
+
+/// Load user phrases, frequency history, and touch profile from a TSV file.
+pub def loadUserData(eng: JuxuEngine, path: String): Result Void String =
+    if (strLen(path) == 0) Err("empty path")
+    else match userStoreLoadFile(path) {
+        Ok(store) -> {
+            engineSetUserStore(eng, store);
+            Ok(())
+        },
+        Err(e) -> Err(e),
+    }
+
+/// Import user data from an in-memory TSV string.
+pub def importUserDataTsv(eng: JuxuEngine, tsvStr: String): Void = {
+    let store = userStoreFromTsvStr(tsvStr);
+    engineSetUserStore(eng, store)
+}
+
+/// Monotonic sequence counter for user-data mutations.
+pub def userDataSeq(eng: JuxuEngine): Int64 =
+    userStoreSeq(cellGet(eng.user))
+
+/// Export user data as TSV and clear the dirty flag.
+pub def exportUserDataTsv(eng: JuxuEngine): String = {
+    engineSyncContinuationsForExport(eng);
+    let user = cellGet(eng.user);
+    let tsv = userStoreToTsvString(user);
+    userStoreSetDirty(user, false);
+    tsv
+}
+
+/// Return `true` if user data has unsaved mutations since the last export.
+pub def isUserDirty(eng: JuxuEngine): Bool =
+    userStoreIsDirty(cellGet(eng.user))
+
+/// Add a custom user phrase; returns `Some(encodedCode)` if added, `None` if rejected.
+pub def addUserPhrase(eng: JuxuEngine, phrase: String): Option String =
+    if (strLen(phrase) == 0) None
+    else {
+        let code = engineAddUserPhrase(eng, phrase);
+        if (strLen(code) == 0) None else Some(code)
+    }
+
+/// Remove a user phrase by text; returns `true` if it existed.
+pub def removeUserPhrase(eng: JuxuEngine, phrase: String): Bool =
+    if (strLen(phrase) == 0) false
+    else userStoreRemovePhrase(cellGet(eng.user), phrase)
+
+/// List up to 200 user phrases sorted by frequency descending, then text ascending.
+pub def listUserPhrases(eng: JuxuEngine): Vec UserPhraseInfo = {
+    let dictOpt = engineActiveDict(eng);
+    let items = collectUserPhrases(cellGet(eng.user).phrases);
+    let dummy = MkUserPhrase { text: "", count: 0, lastSeq: intToI64(0), autoComposed: false };
+    vecSortBy(items, dummy, (a: UserPhrase, b: UserPhrase) -> {
+        if (b.count != a.count) b.count - a.count else strCmpLex(a.text, b.text)
+    });
+    let limit = minInt(vecLen(items), 200);
+    let out: Vec UserPhraseInfo = vecWithCap(limit);
+    let i = cellNew(0);
+    while (cellGet(i) < limit) {
+        let p = vecGetOr(items, cellGet(i), dummy);
+        let codeStr = match dictOpt {
+            Some(d) -> match encodePhrase(d, p.text) {
+                Some(c) -> packedAsString(c),
+                None -> "",
+            },
+            None -> "",
+        };
+        vecPush(out, MkUserPhraseInfo {
+            phrase: p,
+            encodedCode: codeStr,
+        });
+        cellSet(i, cellGet(i) + 1)
+    };
+    out
+}
+
+// ============================================================================
+// Schema, ASCII, Layout & Touch Profile
+// ============================================================================
+
+/// Return the active `InputSchema`.
+pub def getSchema(eng: JuxuEngine): InputSchema =
+    cellGet(eng.config).schema
+
+/// Toggle ASCII passthrough mode and return the resulting `EngineSnapshot`.
+pub def toggleAscii(eng: JuxuEngine): EngineSnapshot = {
+    let out = engineToggleAsciiMode(eng);
+    buildSnapshot(eng, Some(out))
+}
+
+/// Configure the 26-key QWERTY virtual keyboard geometry (`centers` has 26 `(x, y)` pairs for `'a'..'z'`).
+pub def setKeyLayout(
+    eng: JuxuEngine,
+    centers: Option (Vec (Float, Float)),
+    originX: Float,
+    originY: Float,
+    pitchX: Float,
+    pitchY: Float,
+): Void = {
+    keyLayoutSetQwerty(eng.keyLayout, originX, originY, pitchX, pitchY);
+    match centers {
+        Some(cs) -> {
+            let n = minInt(vecLen(cs), 26);
+            let i = cellNew(0);
+            while (cellGet(i) < n) {
+                let idx = cellGet(i);
+                arraySet(eng.keyLayout.qwerty.centers, idx, vecGetOr(cs, idx, (0.0, 0.0)));
+                cellSet(i, idx + 1)
+            }
+        },
+        None -> (),
+    }
+}
+
+/// Configure the 8-key T9 (`2..9`) virtual keyboard geometry (`centers` has 8 `(x, y)` pairs).
+pub def setT9Layout(
+    eng: JuxuEngine,
+    centers: Option (Vec (Float, Float)),
+    originX: Float,
+    originY: Float,
+    pitchX: Float,
+    pitchY: Float,
+): Void = {
+    keyLayoutSetT9(eng.keyLayout, originX, originY, pitchX, pitchY);
+    match centers {
+        Some(cs) -> {
+            let n = minInt(vecLen(cs), 8);
+            let i = cellNew(0);
+            while (cellGet(i) < n) {
+                let idx = cellGet(i);
+                arraySet(eng.keyLayout.t9.centers, idx, vecGetOr(cs, idx, (0.0, 0.0)));
+                cellSet(i, idx + 1)
+            }
+        },
+        None -> (),
+    }
+}
+
+/// Reset all adaptive touch-hitbox offsets to zero and mark user data dirty.
+pub def resetTouchProfile(eng: JuxuEngine): Void = {
+    let user = cellGet(eng.user);
+    touchProfileReset(user.touchProfile);
+    userStoreSetDirty(user, true)
+}
+
+/// Replace all 26 `'a'..'z'` adaptive touch offsets; returns `false` if any coordinate is non-finite or length < 26.
+pub def setTouchProfile(eng: JuxuEngine, offsets: Vec TouchKeyOffset): Bool =
+    if (vecLen(offsets) < 26) false
+    else {
+        let zero = touchKeyOffsetZero();
+        let allFinite = cellNew(true);
+        let k = cellNew(0);
+        while (cellGet(k) < 26 && cellGet(allFinite)) {
+            let item = vecGetOr(offsets, cellGet(k), zero);
+            if (!isFiniteFloat(item.dx) || !isFiniteFloat(item.dy)) cellSet(allFinite, false) else ();
+            cellSet(k, cellGet(k) + 1)
+        };
+        if (cellGet(allFinite)) {
+            let user = cellGet(eng.user);
+            let i = cellNew(0);
+            while (cellGet(i) < 26) {
+                let idx = cellGet(i);
+                let item = vecGetOr(offsets, idx, zero);
+                let (cdx, cdy) = clampKeyTouchOffset(97 + idx, item.dx, item.dy);
+                touchProfileSetKey(user.touchProfile, idx, MkTouchKeyOffset {
+                    dx: cdx,
+                    dy: cdy,
+                    samples: item.samples,
+                });
+                cellSet(i, idx + 1)
+            };
+            userStoreSetDirty(user, true);
+            true
+        } else false
+    }
+
+/// Read the 26 per-key (`'a'..'z'`) spatial touch calibration samples.
+pub def touchProfile(eng: JuxuEngine): Vec KeyTouchSample = {
+    let user = cellGet(eng.user);
+    let out: Vec KeyTouchSample = vecWithCap(26);
+    let i = cellNew(0);
+    while (cellGet(i) < 26) {
+        let idx = cellGet(i);
+        let t = touchProfileGetKey(user.touchProfile, idx);
+        let kb = bufWithCap(1);
+        bufPushByte(kb, 97 + idx);
+        vecPush(out, MkKeyTouchSample {
+            keyLabel: bufToString(kb),
+            offset: t,
+        });
+        cellSet(i, idx + 1)
+    };
+    out
+}
+
+// ============================================================================
+// Composition Control & Input Events
+// ============================================================================
+
+/// Clear the current composition buffer without committing.
+pub def clear(eng: JuxuEngine): Void =
+    engineClearComposition(eng)
+
+/// Release idle decoder caches and trigger GC memory reclamation.
+pub def trimMemory(eng: JuxuEngine): Void = {
+    engineTrimIdleMemory(eng);
+    gcTrim()
+}
+
+/// Abandon the current composition (recording an abandonment event for eval logging).
+pub def abandon(eng: JuxuEngine, timestampMs: Int64): Void =
+    engineAbandonComposition(eng, timestampMs)
+
+/// Notify the engine that the user pressed Backspace immediately after a commit.
+pub def notifyPostCommitBackspace(eng: JuxuEngine, timestampMs: Int64): Void =
+    engineNotifyPostCommitBackspace(eng, timestampMs)
+
+/// Commit any pending composition buffer and return the resulting `EngineSnapshot`.
+pub def commitPending(eng: JuxuEngine, timestampMs: Int64): EngineSnapshot = {
+    let out = engineCommitPending(eng, timestampMs);
+    buildSnapshot(eng, Some(out))
+}
+
+/// Reset smart-quote pairing state (e.g. when focus switches to another text field).
+pub def resetQuoteState(eng: JuxuEngine): Void =
+    engineResetQuoteState(eng)
+
+/// Process a physical/virtual keyboard event and return the updated `EngineSnapshot`.
+pub def handleKey(eng: JuxuEngine, ev: KeyEvent): EngineSnapshot =
+    match ev {
+        KeyPress { keycode, scalar, hasCmdOrCtrl, timestampMs } -> {
+            let out = engineHandleKeyEvent(eng, keycode, scalar, hasCmdOrCtrl, timestampMs);
+            buildSnapshot(eng, Some(out))
+        },
+    }
+
+/// Process a QWERTY touchscreen tap and return the updated `EngineSnapshot`.
+pub def pushTouch(eng: JuxuEngine, ev: TouchEvent): EngineSnapshot =
+    match ev {
+        TouchTap { reportedAscii, x, y, isNormalized, timestampMs } -> {
+            let out = enginePushTouchLetter(eng, reportedAscii, x, y, isNormalized, timestampMs);
+            buildSnapshot(eng, Some(out))
+        },
+    }
+
+/// Process a T9 9-key touchscreen tap and return the updated `EngineSnapshot`.
+pub def pushT9Touch(eng: JuxuEngine, ev: T9TouchEvent): EngineSnapshot =
+    match ev {
+        T9TouchTap { reportedDigit, x, y, isNormalized, timestampMs } -> {
+            let out = enginePushTouchT9(eng, reportedDigit, x, y, isNormalized, timestampMs);
+            buildSnapshot(eng, Some(out))
+        },
+    }
+
+/// Lock a syllable prefix in T9 Pinyin mode and return the updated `EngineSnapshot`.
+pub def lockT9Syllable(eng: JuxuEngine, syllable: String): EngineSnapshot = {
+    let out = engineLockT9Syllable(eng, syllable);
+    buildSnapshot(eng, Some(out))
+}
+
+/// Select a candidate by 0-based index on the current page.
+pub def selectCandidate(eng: JuxuEngine, pageRelIndex: Int, timestampMs: Int64): EngineSnapshot = {
+    let outOpt = engineSelectPageCandidate(eng, pageRelIndex, timestampMs);
+    buildSnapshot(eng, outOpt)
+}
+
+/// Select a candidate by 0-based absolute index across all pages.
+pub def selectAbsCandidate(eng: JuxuEngine, absIndex: Int, timestampMs: Int64): EngineSnapshot = {
+    let outOpt = engineSelectAbsCandidate(eng, absIndex, timestampMs);
+    buildSnapshot(eng, outOpt)
+}
+
+/// Return up to `maxCount` candidates across all pages.
+pub def allCandidates(eng: JuxuEngine, maxCount: Int): Vec Candidate =
+    engineAllCandidatesJson(eng, maxCount)
+
+/// Turn the candidate page backward (`PagePrev`) or forward (`PageNext`).
+pub def pageTurn(eng: JuxuEngine, dir: PageDir): EngineSnapshot = {
+    let changed = match dir {
+        PagePrev -> enginePagePrev(eng),
+        PageNext -> enginePageNext(eng),
+    };
+    let out = MkEngineOutput {
+        consumed: true,
+        commitText: "",
+        preedit: enginePreedit(eng),
+        bell: !changed,
+        notice: "",
+    };
+    buildSnapshot(eng, Some(out))
+}
+
+/// Capture the current engine state without triggering an action.
+pub def state(eng: JuxuEngine): EngineSnapshot =
+    buildSnapshot(eng, None)
+
+/// Feed surrounding document context before the cursor into the neural LM tracker.
+pub def setContext(eng: JuxuEngine, context: String): Void =
+    engineSetRecentContext(eng, context)
+
+/// Record acceptance of a next-word prediction chip.
+pub def acceptPrediction(eng: JuxuEngine, text: String, timestampMs: Int64): Void =
+    if (strLen(text) > 0) engineAcceptPrediction(eng, text, timestampMs) else ()
+
+/// Predict up to `maxCount` likely next words from the current neural/personal context.
+pub def predictNext(eng: JuxuEngine, maxCount: Int): Vec String =
+    enginePredictNextWords(eng, maxCount)
+
+/// Drain buffered evaluation events as JSON Lines (JSONL).
+pub def drainEvalLogJsonl(eng: JuxuEngine): String =
+    engineDrainEvalLogJsonl(eng)
+
+// ============================================================================
+// JSON Serialization (shared by Geisha callers & C ABI)
+// ============================================================================
+
+/// Serialize an `EngineSnapshot` (together with live touch offsets when applicable)
+/// into the canonical Juxu JSON wire format.
+pub def snapshotToJson(eng: JuxuEngine, snap: EngineSnapshot): String = {
+    let j = bufWithCap(1024);
+    bufPushByte(j, 123); // '{'
+    let includeTouchOffsets = match snap.action {
+        Some(a) -> strLen(a.commitText) > 0,
+        None -> true,
+    };
+    let user = cellGet(eng.user);
+
+    bufPushStr(j, "\"consumed\":");
+    bufPushStr(j, boolToStr(snapConsumed(snap)));
+    bufPushStr(j, ",\"bell\":");
+    bufPushStr(j, boolToStr(snapBell(snap)));
+    bufPushStr(j, ",\"asciiMode\":");
+    bufPushStr(j, boolToStr(snap.asciiMode));
+    bufPushStr(j, ",\"schemaId\":");
+    bufPushInt(j, schemaId(snap.schema));
+    bufPushStr(j, ",\"page\":");
+    bufPushInt(j, snap.page);
+    bufPushStr(j, ",\"totalPages\":");
+    bufPushInt(j, snap.totalPages);
+    bufPushStr(j, ",\"vertical\":");
+    bufPushStr(j, boolToStr(snap.vertical));
+
+    bufPushStr(j, ",\"schemaName\":");
+    pushJsonStr(j, snap.schemaName);
+    bufPushStr(j, ",\"commitText\":");
+    pushJsonStr(j, snapCommitText(snap));
+    bufPushStr(j, ",\"preedit\":");
+    pushJsonStr(j, snap.displayPreedit);
+    bufPushStr(j, ",\"segmentedCode\":");
+    pushJsonStr(j, snap.segmentedCode);
+    bufPushStr(j, ",\"notice\":");
+    pushJsonStr(j, snapNotice(snap));
+
+    bufPushStr(j, ",\"userPhraseCount\":");
+    bufPushInt(j, snap.userPhraseCount);
+    bufPushStr(j, ",\"calibratedKeyCount\":");
+    bufPushInt(j, snap.calibratedKeyCount);
+    bufPushStr(j, ",\"validNextMask\":");
+    bufPushInt(j, snap.validNextMask);
+    bufPushStr(j, ",\"nextKeyPriors\":[");
+    let pi = cellNew(0);
+    while (cellGet(pi) < 26) {
+        if (cellGet(pi) > 0) bufPushByte(j, 44) else ();
+        bufPushInt(j, vecGetOr(snap.nextKeyPriors, cellGet(pi), 100));
+        cellSet(pi, cellGet(pi) + 1)
+    };
+    bufPushByte(j, 93); // ']'
+
+    if (includeTouchOffsets && snap.calibratedKeyCount > 0) {
+        bufPushStr(j, ",\"touchOffsets\":[");
+        let ti = cellNew(0);
+        while (cellGet(ti) < 26) {
+            if (cellGet(ti) > 0) bufPushByte(j, 44) else ();
+            let tk = touchProfileGetKey(user.touchProfile, cellGet(ti));
+            if (tk.samples == 0 || (abs(tk.dx) < 1.0e-4 && abs(tk.dy) < 1.0e-4)) {
+                bufPushStr(j, "0,0")
+            } else {
+                bufPushStr(j, fmtFloat3(tk.dx));
+                bufPushByte(j, 44);
+                bufPushStr(j, fmtFloat3(tk.dy))
+            };
+            cellSet(ti, cellGet(ti) + 1)
+        };
+        bufPushByte(j, 93)
+    } else ();
+
+    match snap.t9 {
+        Some(t9) -> {
+            bufPushStr(j, ",\"t9Mode\":true,\"t9ValidNextMask\":");
+            bufPushInt(j, t9.t9ValidNextMask);
+            bufPushStr(j, ",\"t9NextKeyPriors\":[");
+            let tpi = cellNew(0);
+            while (cellGet(tpi) < 8) {
+                if (cellGet(tpi) > 0) bufPushByte(j, 44) else ();
+                bufPushInt(j, vecGetOr(t9.t9NextKeyPriors, cellGet(tpi), 100));
+                cellSet(tpi, cellGet(tpi) + 1)
+            };
+            bufPushByte(j, 93);
+            if (includeTouchOffsets) {
+                bufPushStr(j, ",\"t9TouchOffsets\":[");
+                let tti = cellNew(0);
+                while (cellGet(tti) < 8) {
+                    if (cellGet(tti) > 0) bufPushByte(j, 44) else ();
+                    let tk = touchProfileGetT9Key(user.touchProfile, cellGet(tti));
+                    if (tk.samples == 0 || (abs(tk.dx) < 1.0e-4 && abs(tk.dy) < 1.0e-4)) {
+                        bufPushStr(j, "0,0")
+                    } else {
+                        bufPushStr(j, fmtFloat3(tk.dx));
+                        bufPushByte(j, 44);
+                        bufPushStr(j, fmtFloat3(tk.dy))
+                    };
+                    cellSet(tti, cellGet(tti) + 1)
+                };
+                bufPushByte(j, 93)
+            } else ();
+            bufPushStr(j, ",\"t9LockedPrefix\":");
+            pushJsonStr(j, t9.t9LockedPrefix);
+            bufPushStr(j, ",\"t9Syllables\":[");
+            let si = cellNew(0);
+            while (cellGet(si) < vecLen(t9.t9Syllables)) {
+                if (cellGet(si) > 0) bufPushByte(j, 44) else ();
+                pushJsonStr(j, vecGetOr(t9.t9Syllables, cellGet(si), ""));
+                cellSet(si, cellGet(si) + 1)
+            };
+            bufPushByte(j, 93)
+        },
+        None -> (),
+    };
+
+    bufPushStr(j, ",\"candidates\":");
+    pushCandidatesJson(j, snap.pageCandidates);
+    bufPushByte(j, 125); // '}'
+    bufToString(j)
+}
+
+/// Serialize a `Vec UserPhraseInfo` into the canonical JSON array format.
+pub def userPhrasesToJson(phrases: Vec UserPhraseInfo): String = {
+    let n = vecLen(phrases);
+    let dummy = MkUserPhraseInfo {
+        phrase: MkUserPhrase { text: "", count: 0, lastSeq: intToI64(0), autoComposed: false },
+        encodedCode: "",
+    };
+    let j = bufWithCap(n * 48 + 2);
+    bufPushByte(j, 91); // '['
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        if (cellGet(i) > 0) bufPushByte(j, 44) else ();
+        let info = vecGetOr(phrases, cellGet(i), dummy);
+        let p = info.phrase;
+        bufPushStr(j, "{\"text\":");
+        pushJsonStr(j, p.text);
+        bufPushStr(j, ",\"code\":");
+        pushJsonStr(j, info.encodedCode);
+        bufPushStr(j, ",\"count\":");
+        bufPushInt(j, p.count);
+        bufPushStr(j, ",\"auto\":");
+        bufPushStr(j, boolToStr(p.autoComposed));
+        bufPushByte(j, 125); // '}'
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufPushByte(j, 93); // ']'
+    bufToString(j)
+}
+
+/// Serialize a `Vec KeyTouchSample` into the canonical JSON array format.
+pub def touchProfileToJson(samples: Vec KeyTouchSample): String = {
+    let n = vecLen(samples);
+    let dummy = MkKeyTouchSample { keyLabel: "a", offset: touchKeyOffsetZero() };
+    let j = bufWithCap(1024);
+    bufPushByte(j, 91); // '['
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let idx = cellGet(i);
+        if (idx > 0) bufPushByte(j, 44) else ();
+        let s = vecGetOr(samples, idx, dummy);
+        let t = s.offset;
+        bufPushStr(j, "{\"key\":");
+        pushJsonStr(j, s.keyLabel);
+        bufPushStr(j, ",\"dx\":");
+        bufPushStr(j, fmtFloat(t.dx, 4));
+        bufPushStr(j, ",\"dy\":");
+        bufPushStr(j, fmtFloat(t.dy, 4));
+        bufPushStr(j, ",\"samples\":");
+        bufPushInt(j, t.samples);
+        bufPushByte(j, 125); // '}'
+        cellSet(i, idx + 1)
+    };
+    bufPushByte(j, 93); // ']'
+    bufToString(j)
+}
+
+/// Serialize next-word predictions into a JSON string array.
+pub def predictionsToJson(preds: Vec String): String = {
+    let n = vecLen(preds);
+    let j = bufWithCap(128);
+    bufPushByte(j, 91); // '['
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        if (cellGet(i) > 0) bufPushByte(j, 44) else ();
+        pushJsonStr(j, vecGetOr(preds, cellGet(i), ""));
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufPushByte(j, 93); // ']'
+    bufToString(j)
+}

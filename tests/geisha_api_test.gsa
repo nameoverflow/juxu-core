@@ -1,0 +1,144 @@
+// End-to-end test for the idiomatic Geisha public API (`use juxu_core.{...}`).
+
+use std.option.{Some, None}
+use std.result.{Ok, Err}
+use std.vec.{vecLen, vecGetOr}
+use std.str.{intToStr}
+use sys.proc.{exit}
+use juxu_core.{
+    JuxuEngine, InputSchema, Pinyin, XiaoheShuangpin, Wubi86,
+    DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
+    KeyEvent, KeyPress, keyPress, keyPressAscii, keySpace, keyBackspace,
+    PagePrev, PageNext,
+    EngineSnapshot, Candidate, emptyCandidate,
+    snapConsumed, snapCommitText,
+    engineNew, loadDict, hasActiveDict,
+    setConfigToml, getConfigToml, getSchema,
+    handleKey, selectCandidate, pageTurn, state, clear,
+    setContext, predictNext,
+    addUserPhrase, removeUserPhrase, listUserPhrases,
+    toggleAscii, trimMemory, snapshotToJson,
+}
+
+def strContains(hay: String, needle: String): Bool = {
+    let hl = strLen(hay);
+    let nl = strLen(needle);
+    if (nl == 0) true
+    else if (nl > hl) false
+    else {
+        let found = cellNew(false);
+        let i = cellNew(0);
+        while (cellGet(i) <= hl - nl && !cellGet(found)) {
+            let j = cellNew(0);
+            let ok = cellNew(true);
+            while (cellGet(j) < nl && cellGet(ok)) {
+                if (strByteAt(hay, cellGet(i) + cellGet(j)) != strByteAt(needle, cellGet(j))) {
+                    cellSet(ok, false)
+                } else ();
+                cellSet(j, cellGet(j) + 1)
+            };
+            if (cellGet(ok)) cellSet(found, true) else ();
+            cellSet(i, cellGet(i) + 1)
+        };
+        cellGet(found)
+    }
+}
+
+def fail(msg: String): Void = {
+    printLn("ASSERT FAILED: " + msg);
+    exit(1)
+}
+
+def assertTrue(cond: Bool, msg: String): Void =
+    if (!cond) fail(msg) else ()
+
+def assertEqStr(actual: String, expected: String, msg: String): Void =
+    if (actual != expected) {
+        fail(msg + ": expected `" + expected + "`, got `" + actual + "`")
+    } else ()
+
+def typeAscii(eng: JuxuEngine, s: String, t0: Int64): EngineSnapshot = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let last = cellNew(state(eng));
+    while (cellGet(i) < n) {
+        let idx = cellGet(i);
+        let snap = handleKey(eng, keyPressAscii(strByteAt(s, idx), t0 + intToI64(idx * 50)));
+        cellSet(last, snap);
+        cellSet(i, idx + 1)
+    };
+    cellGet(last)
+}
+
+def main(): Void = {
+    let dictRoot = "/Users/nomofu/code/juxu/Resources/Dicts";
+    let eng = engineNew();
+
+    // 1. Load dictionaries via unified DictKind ADT
+    match loadDict(eng, PinyinDict, dictRoot + "/pinyin.pydict") {
+        Ok(_) -> (),
+        Err(e) -> fail("loadDict(PinyinDict) failed: " + e),
+    };
+    match loadDict(eng, AuxModel, dictRoot + "/wubi_aux.wbaux") {
+        Ok(_) -> (),
+        Err(e) -> fail("loadDict(AuxModel) failed: " + e),
+    };
+    match loadDict(eng, EnglishDict, dictRoot + "/english.endict") {
+        Ok(_) -> (),
+        Err(e) -> fail("loadDict(EnglishDict) failed: " + e),
+    };
+    match loadDict(eng, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict") {
+        Ok(_) -> (),
+        Err(e) -> fail("loadDict(SchemaDict(Wubi86)) failed: " + e),
+    };
+
+    // 2. Configure Full Pinyin via TOML and verify typed getSchema
+    setConfigToml(eng, "[general]\nschema = \"pinyin\"\n");
+    assertTrue(getSchema(eng) == Pinyin, "schema == Pinyin");
+    assertTrue(hasActiveDict(eng), "hasActiveDict(Pinyin)");
+    assertTrue(strContains(getConfigToml(eng), "pinyin"), "getConfigToml contains pinyin");
+
+    // 3. Type "nihao" using KeyEvent and inspect typed EngineSnapshot
+    let s1 = typeAscii(eng, "nihao", intToI64(1000));
+    assertTrue(snapConsumed(s1), "nihao consumed");
+    assertTrue(vecLen(s1.pageCandidates) > 0, "nihao has candidates");
+    let top1 = vecGetOr(s1.pageCandidates, 0, emptyCandidate());
+    assertEqStr(top1.text, "你好", "nihao top1");
+
+    // Verify snapshotToJson matches structured snapshot
+    let js = snapshotToJson(eng, s1);
+    assertTrue(strContains(js, "\"你好\""), "snapshotToJson contains 你好");
+
+    // 4. Page turn via PageDir ADT & select candidate
+    let sPage = pageTurn(eng, PageNext);
+    assertTrue(snapConsumed(sPage), "pageTurn consumed");
+    let _ = pageTurn(eng, PagePrev);
+    let sCommit = selectCandidate(eng, 0, intToI64(2000));
+    assertEqStr(snapCommitText(sCommit), "你好", "selectCandidate commits 你好");
+
+    // 5. Context & next-word prediction
+    setContext(eng, "今天天气");
+    let preds = predictNext(eng, 5);
+    assertTrue(vecLen(preds) > 0, "predictNext returns predictions");
+
+    // 6. Toggle ASCII mode
+    let sAsc = toggleAscii(eng);
+    assertTrue(sAsc.asciiMode, "asciiMode on");
+    let sZh = toggleAscii(eng);
+    assertTrue(!sZh.asciiMode, "asciiMode off");
+
+    // 7. User phrases (Wubi86 schema)
+    setConfigToml(eng, "[general]\nschema = \"86\"\n");
+    assertTrue(getSchema(eng) == Wubi86, "schema == Wubi86");
+    match addUserPhrase(eng, "句序核心") {
+        Some(code) -> assertTrue(strLen(code) > 0, "addUserPhrase code non-empty"),
+        None -> fail("addUserPhrase returned None"),
+    };
+    assertTrue(vecLen(listUserPhrases(eng)) >= 1, "listUserPhrases >= 1");
+    assertTrue(removeUserPhrase(eng, "句序核心"), "removeUserPhrase true");
+
+    // 8. Clear & trimMemory
+    clear(eng);
+    trimMemory(eng);
+    printLn("geisha_api_test: ALL PASSED (" + intToStr(vecLen(preds)) + " predictions)")
+}

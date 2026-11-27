@@ -1,63 +1,9 @@
 name = "juxu_core"
 version = "0.1.8"
-entry = "src/main.gsa"
+entry = "src/juxu_core.gsa"
 src_dir = "src"
 
 [target.native]
-c_sources = ["csrc/juxu_neon.c", "csrc/juxu_ffi_shim.c"]
-c_flags   = ["-O3"]
+c_sources = ["csrc/juxu_neon.c"]
+c_flags   = ["-O3", "-march=armv8.2-a+dotprod"]
 link_flags = ["-lm"]
-owns_main = true
-exports = [
-    "gs_juxu_engine_new",
-    "gs_juxu_engine_free",
-    "gs_juxu_engine_load_dict_mmap",
-    "gs_juxu_engine_load_pinyin_dict_mmap",
-    "gs_juxu_engine_load_english_dict_mmap",
-    "gs_juxu_engine_load_emoji_table_mmap",
-    "gs_juxu_engine_load_aux_mmap",
-    "gs_juxu_engine_retain_only_schema_dict",
-    "gs_juxu_engine_has_active_dict",
-    "gs_juxu_engine_load_config",
-    "gs_juxu_engine_save_config",
-    "gs_juxu_engine_set_config_toml",
-    "gs_juxu_engine_get_config_toml",
-    "gs_juxu_engine_set_config_json",
-    "gs_juxu_engine_get_config_json",
-    "gs_juxu_config_toml_to_json",
-    "gs_juxu_config_json_to_toml",
-    "gs_juxu_engine_load_user_data",
-    "gs_juxu_engine_import_user_data_tsv",
-    "gs_juxu_engine_user_data_seq",
-    "gs_juxu_engine_export_user_data_tsv",
-    "gs_juxu_engine_is_user_dirty",
-    "gs_juxu_engine_get_schema",
-    "gs_juxu_engine_toggle_ascii_json",
-    "gs_juxu_engine_set_key_layout",
-    "gs_juxu_engine_set_t9_layout",
-    "gs_juxu_engine_reset_touch_profile",
-    "gs_juxu_engine_set_touch_profile",
-    "gs_juxu_engine_add_user_phrase",
-    "gs_juxu_engine_remove_user_phrase",
-    "gs_juxu_engine_list_user_phrases_json",
-    "gs_juxu_engine_clear",
-    "gs_juxu_engine_trim_memory",
-    "gs_juxu_engine_abandon",
-    "gs_juxu_engine_notify_post_commit_backspace",
-    "gs_juxu_engine_commit_pending_json",
-    "gs_juxu_engine_reset_quote_state",
-    "gs_juxu_engine_handle_key_json",
-    "gs_juxu_engine_push_touch_json",
-    "gs_juxu_engine_push_t9_touch_json",
-    "gs_juxu_engine_lock_t9_syllable_json",
-    "gs_juxu_engine_select_candidate_json",
-    "gs_juxu_engine_select_abs_candidate_json",
-    "gs_juxu_engine_all_candidates_json",
-    "gs_juxu_engine_touch_profile_json",
-    "gs_juxu_engine_page_turn_json",
-    "gs_juxu_engine_state_json",
-    "gs_juxu_engine_set_context",
-    "gs_juxu_engine_accept_prediction",
-    "gs_juxu_engine_predict_next_json",
-    "gs_juxu_engine_drain_eval_log_jsonl",
-]

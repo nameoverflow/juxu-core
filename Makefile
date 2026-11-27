@@ -60,7 +60,7 @@ EXPORTS := \
 	--export gs_juxu_engine_predict_next_json \
 	--export gs_juxu_engine_drain_eval_log_jsonl
 
-.PHONY: all check macos ios ios-sim all-targets test clean
+.PHONY: all check macos ios ios-sim all-targets test test-geisha clean
 
 all: macos
 
@@ -68,7 +68,8 @@ $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
 
 check:
-	$(GEISHA) check src/main.gsa
+	$(GEISHA) check --src-root src src/juxu_core.gsa
+	$(GEISHA) check --src-root src src/main.gsa
 
 macos: $(BUILD_DIR)/libjuxu_core.a
 
@@ -108,9 +109,15 @@ $(BUILD_DIR)/libjuxu_core_ios_sim.a: src/*.gsa csrc/juxu_neon.c csrc/juxu_ffi_sh
 
 all-targets: macos ios ios-sim
 
-test: macos
+test: macos test-geisha
 	MACOSX_DEPLOYMENT_TARGET=14.0 $(CC) -O2 -target arm64-apple-macosx14.0 -Iinclude tests/parity_test.c $(BUILD_DIR)/libjuxu_core.a -lm -pthread -o $(BUILD_DIR)/parity_test
 	$(BUILD_DIR)/parity_test
+
+test-geisha: | $(BUILD_DIR)
+	$(GEISHA) --src-root src -c -o $(BUILD_DIR)/geisha_api_test.o tests/geisha_api_test.gsa
+	MACOSX_DEPLOYMENT_TARGET=14.0 $(CC) $(CFLAGS_MAC) -c csrc/juxu_neon.c -o $(BUILD_DIR)/juxu_neon_mac.o
+	MACOSX_DEPLOYMENT_TARGET=14.0 $(CC) -O2 -target arm64-apple-macosx14.0 $(BUILD_DIR)/geisha_api_test.o $(BUILD_DIR)/juxu_neon_mac.o $(GEISHA_LIB)/libgeisha_runtime.a -lm -pthread -o $(BUILD_DIR)/geisha_api_test
+	$(BUILD_DIR)/geisha_api_test
 
 clean:
 	rm -rf $(BUILD_DIR)
