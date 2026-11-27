@@ -666,10 +666,15 @@ pub def rwkvStateCopyFrom(dst: RwkvState, src: RwkvState): Void = {
 // Core math & inference helpers
 // ============================================================================
 
-def sigmoid(x: Float): Float =
-    1.0 / (1.0 + exp(clampFloat(0.0 - x, -20.0, 20.0)))
+def clampF32(x: Float32, lo: Float32, hi: Float32): Float32 =
+    if (x < lo) lo else if (x > hi) hi else x
 
-def silu(x: Float): Float = x * sigmoid(x)
+def sigmoidF32(x: Float32): Float32 = {
+    let clamped = clampF32(floatToF32(0.0) - x, floatToF32(-20.0), floatToF32(20.0));
+    floatToF32(1.0) / (floatToF32(1.0) + mathExpF32(clamped))
+}
+
+def siluF32(x: Float32): Float32 = x * sigmoidF32(x)
 
 def roundFloat(x: Float): Float =
     if (x >= 0.0) floor(x + 0.5) else 0.0 - floor(0.5 - x)
@@ -720,61 +725,138 @@ def stepLayerHeads(
     let kHat = sc.kHat;
     let wDec = sc.wDec;
     let rVec = sc.rVec;
+    let zero32 = floatToF32(0.0);
+    let one32 = floatToF32(1.0);
+    let eps32 = floatToF32(0.00000001);
     let head = cellNew(0);
+    let kNormSq = cellNew(eps32);
+    let j = cellNew(0);
+    let j2 = cellNew(0);
+    let i = cellNew(0);
+    let vp0 = cellNew(zero32);
+    let vp1 = cellNew(zero32);
+    let vp2 = cellNew(zero32);
+    let vp3 = cellNew(zero32);
+    let jc = cellNew(0);
+    let ro0 = cellNew(zero32);
+    let ro1 = cellNew(zero32);
+    let ro2 = cellNew(zero32);
+    let ro3 = cellNew(zero32);
+    let jc2 = cellNew(0);
     while (cellGet(head) < h) {
         let hi = cellGet(head);
         let base = hi * hd;
-        let kNormSq = cellNew(0.00000001);
-        let j = cellNew(0);
+        cellSet(kNormSq, eps32);
+        cellSet(j, 0);
         while (cellGet(j) < hd) {
             let jv = cellGet(j);
-            let kj = ptrReadF32Le(proj6d, (d + base + jv) * 4);
+            let jOff = intToI64(jv * 4);
+            let kj = ptrReadF32Le64(proj6d, intToI64((d + base + jv) * 4));
             cellSet(kNormSq, cellGet(kNormSq) + kj * kj);
-            ptrWriteF32Le(rVec, jv * 4, ptrReadF32Le(proj6d, (base + jv) * 4));
-            ptrWriteF32Le(wDec, jv * 4, sigmoid(ptrReadF32Le(proj6d, (3 * d + base + jv) * 4)));
+            ptrWriteF32Le64(rVec, jOff, ptrReadF32Le64(proj6d, intToI64((base + jv) * 4)));
+            ptrWriteF32Le64(wDec, jOff, sigmoidF32(ptrReadF32Le64(proj6d, intToI64((3 * d + base + jv) * 4))));
             cellSet(j, jv + 1)
         };
-        let invK = 1.0 / sqrt(cellGet(kNormSq));
-        let j2 = cellNew(0);
+        let invK = one32 / mathSqrtF32(cellGet(kNormSq));
+        cellSet(j2, 0);
         while (cellGet(j2) < hd) {
             let jv = cellGet(j2);
-            let kj = ptrReadF32Le(proj6d, (d + base + jv) * 4);
-            ptrWriteF32Le(kHat, jv * 4, kj * invK);
+            let kj = ptrReadF32Le64(proj6d, intToI64((d + base + jv) * 4));
+            ptrWriteF32Le64(kHat, intToI64(jv * 4), kj * invK);
             cellSet(j2, jv + 1)
         };
 
         let sMat = ptrOffset(stLayer, hi * hd * hd * 4);
-        let i = cellNew(0);
+        cellSet(i, 0);
         while (cellGet(i) < hd) {
             let iv = cellGet(i);
-            let vi = ptrReadF32Le(proj6d, (2 * d + base + iv) * 4);
-            let betaI = sigmoid(ptrReadF32Le(proj6d, (4 * d + base + iv) * 4));
-            let gi = ptrReadF32Le(proj6d, (5 * d + base + iv) * 4);
-            let rhoI = ptrReadF32Le(nv.blob, loff.rhoOff + (base + iv) * 4);
+            let vi = ptrReadF32Le64(proj6d, intToI64((2 * d + base + iv) * 4));
+            let betaI = sigmoidF32(ptrReadF32Le64(proj6d, intToI64((4 * d + base + iv) * 4)));
+            let gi = ptrReadF32Le64(proj6d, intToI64((5 * d + base + iv) * 4));
+            let rhoI = ptrReadF32Le64(nv.blob, intToI64(loff.rhoOff + (base + iv) * 4));
 
-            let rowOff = iv * hd * 4;
-            let vPred = cellNew(0.0);
-            let jc = cellNew(0);
+            let rowBase = intToI64(iv * hd * 4);
+            cellSet(vp0, zero32);
+            cellSet(vp1, zero32);
+            cellSet(vp2, zero32);
+            cellSet(vp3, zero32);
+            cellSet(jc, 0);
+            while (cellGet(jc) + 4 <= hd) {
+                let jv = cellGet(jc);
+                let jo0 = intToI64(jv * 4);
+                let jo1 = jo0 + intToI64(4);
+                let jo2 = jo0 + intToI64(8);
+                let jo3 = jo0 + intToI64(12);
+                let so0 = rowBase + jo0;
+                let so1 = rowBase + jo1;
+                let so2 = rowBase + jo2;
+                let so3 = rowBase + jo3;
+                let d0 = ptrReadF32Le64(sMat, so0) * ptrReadF32Le64(wDec, jo0);
+                let d1 = ptrReadF32Le64(sMat, so1) * ptrReadF32Le64(wDec, jo1);
+                let d2 = ptrReadF32Le64(sMat, so2) * ptrReadF32Le64(wDec, jo2);
+                let d3 = ptrReadF32Le64(sMat, so3) * ptrReadF32Le64(wDec, jo3);
+                ptrWriteF32Le64(sMat, so0, d0);
+                ptrWriteF32Le64(sMat, so1, d1);
+                ptrWriteF32Le64(sMat, so2, d2);
+                ptrWriteF32Le64(sMat, so3, d3);
+                cellSet(vp0, cellGet(vp0) + d0 * ptrReadF32Le64(kHat, jo0));
+                cellSet(vp1, cellGet(vp1) + d1 * ptrReadF32Le64(kHat, jo1));
+                cellSet(vp2, cellGet(vp2) + d2 * ptrReadF32Le64(kHat, jo2));
+                cellSet(vp3, cellGet(vp3) + d3 * ptrReadF32Le64(kHat, jo3));
+                cellSet(jc, jv + 4)
+            };
             while (cellGet(jc) < hd) {
                 let jv = cellGet(jc);
-                let cellOff = rowOff + jv * 4;
-                let decayed = ptrReadF32Le(sMat, cellOff) * ptrReadF32Le(wDec, jv * 4);
-                ptrWriteF32Le(sMat, cellOff, decayed);
-                cellSet(vPred, cellGet(vPred) + decayed * ptrReadF32Le(kHat, jv * 4));
+                let jo = intToI64(jv * 4);
+                let so = rowBase + jo;
+                let dec = ptrReadF32Le64(sMat, so) * ptrReadF32Le64(wDec, jo);
+                ptrWriteF32Le64(sMat, so, dec);
+                cellSet(vp0, cellGet(vp0) + dec * ptrReadF32Le64(kHat, jo));
                 cellSet(jc, jv + 1)
             };
-            let deltaI = betaI * (vi - cellGet(vPred));
-            let readOut = cellNew(rhoI * ptrReadF32Le(rVec, iv * 4) * vi);
-            let jc2 = cellNew(0);
+            let vPred = (cellGet(vp0) + cellGet(vp1)) + (cellGet(vp2) + cellGet(vp3));
+            let deltaI = betaI * (vi - vPred);
+
+            cellSet(ro0, rhoI * ptrReadF32Le64(rVec, intToI64(iv * 4)) * vi);
+            cellSet(ro1, zero32);
+            cellSet(ro2, zero32);
+            cellSet(ro3, zero32);
+            cellSet(jc2, 0);
+            while (cellGet(jc2) + 4 <= hd) {
+                let jv = cellGet(jc2);
+                let jo0 = intToI64(jv * 4);
+                let jo1 = jo0 + intToI64(4);
+                let jo2 = jo0 + intToI64(8);
+                let jo3 = jo0 + intToI64(12);
+                let so0 = rowBase + jo0;
+                let so1 = rowBase + jo1;
+                let so2 = rowBase + jo2;
+                let so3 = rowBase + jo3;
+                let n0 = ptrReadF32Le64(sMat, so0) + deltaI * ptrReadF32Le64(kHat, jo0);
+                let n1 = ptrReadF32Le64(sMat, so1) + deltaI * ptrReadF32Le64(kHat, jo1);
+                let n2 = ptrReadF32Le64(sMat, so2) + deltaI * ptrReadF32Le64(kHat, jo2);
+                let n3 = ptrReadF32Le64(sMat, so3) + deltaI * ptrReadF32Le64(kHat, jo3);
+                ptrWriteF32Le64(sMat, so0, n0);
+                ptrWriteF32Le64(sMat, so1, n1);
+                ptrWriteF32Le64(sMat, so2, n2);
+                ptrWriteF32Le64(sMat, so3, n3);
+                cellSet(ro0, cellGet(ro0) + n0 * ptrReadF32Le64(rVec, jo0));
+                cellSet(ro1, cellGet(ro1) + n1 * ptrReadF32Le64(rVec, jo1));
+                cellSet(ro2, cellGet(ro2) + n2 * ptrReadF32Le64(rVec, jo2));
+                cellSet(ro3, cellGet(ro3) + n3 * ptrReadF32Le64(rVec, jo3));
+                cellSet(jc2, jv + 4)
+            };
             while (cellGet(jc2) < hd) {
                 let jv = cellGet(jc2);
-                let cellOff = rowOff + jv * 4;
-                let ns = ptrReadF32Le(sMat, cellOff) + deltaI * ptrReadF32Le(kHat, jv * 4);
-                ptrWriteF32Le(sMat, cellOff, ns);
-                cellSet(readOut, cellGet(readOut) + ns * ptrReadF32Le(rVec, jv * 4));
+                let jo = intToI64(jv * 4);
+                let so = rowBase + jo;
+                let ns = ptrReadF32Le64(sMat, so) + deltaI * ptrReadF32Le64(kHat, jo);
+                ptrWriteF32Le64(sMat, so, ns);
+                cellSet(ro0, cellGet(ro0) + ns * ptrReadF32Le64(rVec, jo));
                 cellSet(jc2, jv + 1)
             };
-            ptrWriteF32Le(yTm, (base + iv) * 4, cellGet(readOut) * silu(gi));
+            let readOut = (cellGet(ro0) + cellGet(ro1)) + (cellGet(ro2) + cellGet(ro3));
+            ptrWriteF32Le64(yTm, intToI64((base + iv) * 4), readOut * siluF32(gi));
             cellSet(i, iv + 1)
         };
         cellSet(head, hi + 1)
