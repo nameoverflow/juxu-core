@@ -3,6 +3,7 @@
 // dirty tracking & sequence numbers (`user_data`).
 
 use std.option.{Option, Some, None}
+use std.generic
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet, vecClear}
 use std.map.{
@@ -46,7 +47,7 @@ def prunedPendingEnwordsLen(): Int = 256
 // Public data types
 // ============================================================================
 
-pub data UserPhrase {
+pub data UserPhrase : Eq {
     MkUserPhrase {
         text: String,
         count: Int,

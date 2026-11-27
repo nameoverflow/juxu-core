@@ -1,5 +1,5 @@
 // Thin C FFI adapter (`ffi`):
-// Delegates every one of the 51 `gs_juxu_*` operations directly to `juxu_core`,
+// Maps all 51 `gs_juxu_*` C ABI operations directly onto `juxu_core.{step, loadDict, applyConfig, ...}`,
 // handling only GC handle unwrapping, null guards, pointer marshaling, and C ABI conversions.
 
 use std.option.{Option, Some, None}
@@ -8,20 +8,19 @@ use std.vec.{Vec, vecWithCap, vecPush}
 use juxu_core.{
     JuxuEngine,
     TouchKeyOffset, MkTouchKeyOffset,
-    KeyPress, TouchTap, T9TouchTap, PagePrev, PageNext,
+    SchemaDict, PinyinDict, EnglishDict, EmojiTable, AuxModel,
+    Toml, Json,
+    PagePrev, PageNext,
+    Touch, T9Touch, LockT9Syllable, SelectPage, SelectAbs, TurnPage, ToggleAscii, CommitPending,
+    keyRaw,
     schemaId, schemaFromId,
-    engineNew,
-    loadSchemaDict, loadPinyinDict, loadEnglishDict, loadEmojiTable, loadAux,
+    engineNew, step, state,
+    loadDict,
     retainOnlySchemaDict as jcRetainOnlySchemaDict,
     hasActiveDict as jcHasActiveDict,
     loadConfig as jcLoadConfig,
     saveConfig as jcSaveConfig,
-    setConfigToml as jcSetConfigToml,
-    getConfigToml as jcGetConfigToml,
-    setConfigJson as jcSetConfigJson,
-    getConfigJson as jcGetConfigJson,
-    tomlToJson as jcTomlToJson,
-    jsonToToml as jcJsonToToml,
+    applyConfig, exportConfig, convertConfig,
     loadUserData as jcLoadUserData,
     importUserDataTsv as jcImportUserDataTsv,
     userDataSeq as jcUserDataSeq,
@@ -31,7 +30,6 @@ use juxu_core.{
     removeUserPhrase as jcRemoveUserPhrase,
     listUserPhrases, userPhrasesToJson,
     getSchema as jcGetSchema,
-    toggleAscii,
     setKeyLayout as jcSetKeyLayout,
     setT9Layout as jcSetT9Layout,
     resetTouchProfile as jcResetTouchProfile,
@@ -39,10 +37,9 @@ use juxu_core.{
     touchProfile, touchProfileToJson,
     clear, trimMemory as jcTrimMemory, abandon,
     notifyPostCommitBackspace as jcNotifyPostCommitBackspace,
-    commitPending, resetQuoteState as jcResetQuoteState,
-    handleKey, pushTouch, pushT9Touch, lockT9Syllable,
-    selectCandidate, selectAbsCandidate, allCandidates, candidatesToJson,
-    pageTurn, state, snapshotToJson,
+    resetQuoteState as jcResetQuoteState,
+    allCandidates, candidatesToJson,
+    snapshotToJson,
     setContext as jcSetContext,
     acceptPrediction as jcAcceptPrediction,
     predictNext, predictionsToJson,
@@ -77,23 +74,23 @@ pub def engineFreeHandle(h: Int64): Void =
 
 pub def loadDictMmap(h: Int64, sId: Int, path: String): Int =
     if (h == intToI64(0)) 0
-    else okToInt(loadSchemaDict(getEngine(h), schemaFromId(sId), path))
+    else okToInt(loadDict(getEngine(h), SchemaDict(schemaFromId(sId)), path))
 
 pub def loadPinyinDictMmap(h: Int64, path: String): Int =
     if (h == intToI64(0)) 0
-    else okToInt(loadPinyinDict(getEngine(h), path))
+    else okToInt(loadDict(getEngine(h), PinyinDict, path))
 
 pub def loadEnglishDictMmap(h: Int64, path: String): Int =
     if (h == intToI64(0)) 0
-    else okToInt(loadEnglishDict(getEngine(h), path))
+    else okToInt(loadDict(getEngine(h), EnglishDict, path))
 
 pub def loadEmojiTableMmap(h: Int64, path: String): Int =
     if (h == intToI64(0)) 0
-    else okToInt(loadEmojiTable(getEngine(h), path))
+    else okToInt(loadDict(getEngine(h), EmojiTable, path))
 
 pub def loadAuxMmap(h: Int64, path: String): Int =
     if (h == intToI64(0)) 0
-    else okToInt(loadAux(getEngine(h), path))
+    else okToInt(loadDict(getEngine(h), AuxModel, path))
 
 pub def retainOnlySchemaDict(h: Int64, sId: Int): Void =
     if (h != intToI64(0)) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId)) else ()
@@ -115,22 +112,22 @@ pub def saveConfig(h: Int64, path: String): Int =
     else okToInt(jcSaveConfig(getEngine(h), path))
 
 pub def setConfigToml(h: Int64, tomlStr: String): Void =
-    if (h != intToI64(0)) jcSetConfigToml(getEngine(h), tomlStr) else ()
+    if (h != intToI64(0)) applyConfig(getEngine(h), Toml, tomlStr) else ()
 
 pub def getConfigToml(h: Int64): String =
-    if (h == intToI64(0)) "" else jcGetConfigToml(getEngine(h))
+    if (h == intToI64(0)) "" else exportConfig(getEngine(h), Toml)
 
 pub def setConfigJson(h: Int64, jsonStr: String): Void =
-    if (h != intToI64(0)) jcSetConfigJson(getEngine(h), jsonStr) else ()
+    if (h != intToI64(0)) applyConfig(getEngine(h), Json, jsonStr) else ()
 
 pub def getConfigJson(h: Int64): String =
-    if (h == intToI64(0)) "{}" else jcGetConfigJson(getEngine(h))
+    if (h == intToI64(0)) "{}" else exportConfig(getEngine(h), Json)
 
 pub def tomlToJson(tomlStr: String): String =
-    jcTomlToJson(tomlStr)
+    convertConfig(Toml, Json, tomlStr)
 
 pub def jsonToToml(jsonStr: String): String =
-    jcJsonToToml(jsonStr)
+    convertConfig(Json, Toml, jsonStr)
 
 // ============================================================================
 // User Data & Phrases (18..22, 29..31)
@@ -181,7 +178,7 @@ pub def toggleAsciiJson(h: Int64): String =
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        snapshotToJson(eng, toggleAscii(eng))
+        snapshotToJson(eng, step(eng, ToggleAscii))
     }
 
 def readPairsF32(ptr: Ptr, count: Int): Option (Vec (Float, Float)) =
@@ -268,7 +265,7 @@ pub def commitPendingJson(h: Int64, timestampMs: Int64): String =
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        snapshotToJson(eng, commitPending(eng, timestampMs))
+        snapshotToJson(eng, step(eng, CommitPending(timestampMs)))
     }
 
 pub def resetQuoteState(h: Int64): Void =
@@ -284,12 +281,7 @@ pub def handleKeyJson(
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        let snap = handleKey(eng, KeyPress {
-            keycode: keycode,
-            scalar: unicodeScalar,
-            hasCmdOrCtrl: hasCmdOrCtrl != 0,
-            timestampMs: timestampMs,
-        });
+        let snap = step(eng, keyRaw(keycode, unicodeScalar, hasCmdOrCtrl != 0, timestampMs));
         snapshotToJson(eng, snap)
     }
 
@@ -304,12 +296,12 @@ pub def pushTouchJson(
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        let snap = pushTouch(eng, TouchTap {
-            reportedAscii: reportedAscii,
+        let snap = step(eng, Touch {
+            ascii: reportedAscii,
             x: x,
             y: y,
-            isNormalized: isNormalized != 0,
-            timestampMs: timestampMs,
+            normalized: isNormalized != 0,
+            atMs: timestampMs,
         });
         snapshotToJson(eng, snap)
     }
@@ -325,12 +317,12 @@ pub def pushT9TouchJson(
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        let snap = pushT9Touch(eng, T9TouchTap {
-            reportedDigit: reportedDigit,
+        let snap = step(eng, T9Touch {
+            digit: reportedDigit,
             x: x,
             y: y,
-            isNormalized: isNormalized != 0,
-            timestampMs: timestampMs,
+            normalized: isNormalized != 0,
+            atMs: timestampMs,
         });
         snapshotToJson(eng, snap)
     }
@@ -339,21 +331,21 @@ pub def lockT9SyllableJson(h: Int64, syllableUtf8: String): String =
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        snapshotToJson(eng, lockT9Syllable(eng, syllableUtf8))
+        snapshotToJson(eng, step(eng, LockT9Syllable(syllableUtf8)))
     }
 
 pub def selectCandidateJson(h: Int64, pageRelIndex: Int, timestampMs: Int64): String =
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        snapshotToJson(eng, selectCandidate(eng, pageRelIndex, timestampMs))
+        snapshotToJson(eng, step(eng, SelectPage { index: pageRelIndex, atMs: timestampMs }))
     }
 
 pub def selectAbsCandidateJson(h: Int64, absIndex: Int, timestampMs: Int64): String =
     if (h == intToI64(0)) "{}"
     else {
         let eng = getEngine(h);
-        snapshotToJson(eng, selectAbsCandidate(eng, absIndex, timestampMs))
+        snapshotToJson(eng, step(eng, SelectAbs { index: absIndex, atMs: timestampMs }))
     }
 
 pub def allCandidatesJson(h: Int64, maxCount: Int): String =
@@ -365,7 +357,7 @@ pub def pageTurnJson(h: Int64, delta: Int): String =
     else {
         let eng = getEngine(h);
         let dir = if (delta < 0) PagePrev else PageNext;
-        snapshotToJson(eng, pageTurn(eng, dir))
+        snapshotToJson(eng, step(eng, TurnPage(dir)))
     }
 
 pub def stateJson(h: Int64): String =

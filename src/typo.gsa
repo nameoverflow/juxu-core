@@ -2,6 +2,7 @@
 // neighbor/transposition code hypothesis generation, and Softmax confidence calibration (`typo`).
 
 use std.option.{Option, Some, None}
+use std.generic
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet}
 use std.buf.{bufNew, bufPushByte, bufToString}
 use std.math.{exp, abs}
@@ -73,7 +74,7 @@ pub def clampKeyTouchOffset(keyByte: Int, dx: Float, dy: Float): (Float, Float) 
     )
 }
 
-pub data TouchKeyOffset {
+pub data TouchKeyOffset : Eq {
     MkTouchKeyOffset {
         dx: Float,
         dy: Float,

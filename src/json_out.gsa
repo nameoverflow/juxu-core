@@ -1,9 +1,43 @@
 // JSON string escaping and Candidate array serialization (`json_out`)
 
 use std.buf.{StringBuf, bufNew, bufWithCap, bufPushByte, bufPushStr, bufToString}
+use std.generic
 use std.vec.{Vec, vecLen, vecGetOr}
 use std.str.{intToStr}
 use util.{fmtFloat3}
+
+/// Typed candidate badge matching Rust `CandidateBadge`.
+pub data CandidateBadge : Eq {
+    NoBadge,
+    Shortcode,
+    TypoCorrected,
+    Wildcard,
+    PinyinLookup,
+    UserPhraseBadge,
+    EmojiBadge,
+}
+
+/// Convert a wire integer badge code to `CandidateBadge`.
+pub def badgeFromInt(b: Int): CandidateBadge =
+    if (b == 1) Shortcode
+    else if (b == 2) TypoCorrected
+    else if (b == 3) Wildcard
+    else if (b == 4) PinyinLookup
+    else if (b == 5) UserPhraseBadge
+    else if (b == 6) EmojiBadge
+    else NoBadge
+
+/// Convert a `CandidateBadge` to its wire integer code.
+pub def badgeToInt(b: CandidateBadge): Int =
+    match b {
+        NoBadge -> 0,
+        Shortcode -> 1,
+        TypoCorrected -> 2,
+        Wildcard -> 3,
+        PinyinLookup -> 4,
+        UserPhraseBadge -> 5,
+        EmojiBadge -> 6,
+    }
 
 // Candidate badge constants matching Rust `CandidateBadge` repr(u8)
 pub def badgeNone(): Int = 0
@@ -14,7 +48,7 @@ pub def badgePinyinLookup(): Int = 4
 pub def badgeUserPhrase(): Int = 5
 pub def badgeEmoji(): Int = 6
 
-pub data Candidate {
+pub data Candidate : Eq {
     MkCandidate {
         text: String,
         comment: String,
@@ -23,6 +57,10 @@ pub data Candidate {
         isExact: Bool,
     },
 }
+
+/// Read a candidate's badge as a typed `CandidateBadge`.
+pub def candidateBadge(c: Candidate): CandidateBadge =
+    badgeFromInt(c.badge)
 
 pub def emptyCandidate(): Candidate =
     MkCandidate {

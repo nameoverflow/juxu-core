@@ -5,6 +5,7 @@
 // emoji injection, smart punctuation, and structured evaluation logging.
 
 use std.option.{Option, Some, None}
+use std.generic
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
 use std.map.{StrMap, strMapNew, strMapContains, strMapInsert}
@@ -153,7 +154,7 @@ pub def keyRight(): Int = 124    // 0x7C
 pub def keyDown(): Int = 125     // 0x7D
 pub def keyUp(): Int = 126       // 0x7E
 
-pub data EngineOutput {
+pub data EngineOutput : Eq {
     MkEngineOutput {
         consumed: Bool,
         commitText: String,
