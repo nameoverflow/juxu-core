@@ -21,6 +21,8 @@ extern noalloc "juxu_int8_dot_row" def c_int8_dot_row(rowU8: Ptr, rowScale: Floa
 extern noalloc "juxu_int8_matvec" def c_int8_matvec(wU8: Ptr, scales: Ptr, bias: Ptr, xQ: Ptr, xScale: Float, rows: Int, cols: Int, out: Ptr): Void
 extern noalloc "juxu_int8_matmul_batch" def c_int8_matmul_batch(wU8: Ptr, scales: Ptr, bias: Ptr, xQBatch: Ptr, xScales: Ptr, batch: Int, rows: Int, cols: Int, outBatch: Ptr): Void
 extern noalloc "juxu_wkv7_head_step" def c_wkv7_head_step(state: Ptr, rH: Ptr, wH: Ptr, kH: Ptr, vH: Ptr, aH: Ptr, bH: Ptr, outH: Ptr, headDim: Int): Void
+extern noalloc "juxu_f32_to_f16" def c_f32_to_f16(src: Ptr, dst: Ptr, n: Int): Void
+extern noalloc "juxu_f16_to_f32" def c_f16_to_f32(src: Ptr, dst: Ptr, n: Int): Void
 
 // ============================================================================
 // Constants
@@ -282,6 +284,7 @@ pub data NeuralScratch {
         mtpE1Q: Ptr,      // rank
         mtpC1Contrib: Ptr,// rank * 4
         mtpP2Q: Ptr,      // rank
+        layerMatF32: Ptr, // dModel * headDim * 4 (single-layer f32 work buffer for FP16 matState)
     },
 }
 
@@ -307,6 +310,7 @@ def neuralScratchNew(vocabSize: Int, rank: Int, dModel: Int, ffnDim: Int): Neura
         mtpE1Q: ptrAllocBytes(rank),
         mtpC1Contrib: ptrAllocBytes(rank * 4),
         mtpP2Q: ptrAllocBytes(rank),
+        layerMatF32: ptrAllocBytes(dModel * hd * 4),
     }
 }
 
@@ -600,7 +604,7 @@ pub def rwkvStateEmpty(): RwkvState =
     }
 
 def rwkvStateTotalBytes(matLen: Int, prevLen: Int, mtpLen: Int, p1Len: Int): Int = {
-    let raw = matLen * 4 + prevLen * 4 + prevLen * 4 + mtpLen * 4 + p1Len;
+    let raw = matLen * 2 + prevLen * 4 + prevLen * 4 + mtpLen * 4 + p1Len;
     if (raw < 16) 16 else raw
 }
 
@@ -609,7 +613,7 @@ pub def rwkvStateNewZero(s: NeuralLmSummary): RwkvState = {
     let prevLen = s.nLayers * s.dModel;
     let total = rwkvStateTotalBytes(matLen, prevLen, s.rank, s.rank);
     let slab = allocZeroBytes(total);
-    let tmOff = matLen * 4;
+    let tmOff = matLen * 2;
     let cmOff = tmOff + prevLen * 4;
     let mtpOff = cmOff + prevLen * 4;
     let p1Off = mtpOff + s.rank * 4;
@@ -632,7 +636,7 @@ pub def rwkvStateClone(src: RwkvState): RwkvState = {
     let total = rwkvStateTotalBytes(src.matStateLen, src.prevTmLen, src.mtpHLen, src.p1QLen);
     let slab = ptrAllocBytes(total);
     ptrCopyBytes(slab, 0, src.matState, 0, total);
-    let tmOff = src.matStateLen * 4;
+    let tmOff = src.matStateLen * 2;
     let cmOff = tmOff + src.prevTmLen * 4;
     let mtpOff = cmOff + src.prevCmLen * 4;
     let p1Off = mtpOff + src.mtpHLen * 4;
@@ -1042,8 +1046,11 @@ pub def neuralStepTokenHeads(nv: NeuralView, tok: Int, state: RwkvState, compute
         let tmSc = c_quantize_act_i8(sShift, d, qBuf);
         evalQmat(nv, loff.tmProj, qBuf, tmSc, 6 * d, d, proj6d);
 
-        let stL = ptrOffset(state.matState, li * layerStateStride * 4);
-        stepLayerHeads(nv, loff, d, h, proj6d, stL, yTm);
+        let stL16 = ptrOffset(state.matState, li * layerStateStride * 2);
+        let workMat = sc.layerMatF32;
+        c_f16_to_f32(stL16, workMat, layerStateStride);
+        stepLayerHeads(nv, loff, d, h, proj6d, workMat, yTm);
+        c_f32_to_f16(workMat, stL16, layerStateStride);
 
         let ySc = c_quantize_act_i8(yTm, d, qBuf);
         evalQmat(nv, loff.tmOut, qBuf, ySc, d, d, tmpD);
@@ -1186,8 +1193,11 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
             let (_, st, _) = vecGetOr(items, bStart + bi, dummy);
             let projB = ptrOffset(proj6d, bi * 6 * d * 4);
             let yTmB = ptrOffset(yTm, bi * d * 4);
-            let stL = ptrOffset(st.matState, li * layerStateStride * 4);
-            stepLayerHeads(nv, loff, d, h, projB, stL, yTmB);
+            let stL16 = ptrOffset(st.matState, li * layerStateStride * 2);
+            let workMat = sc.layerMatF32;
+            c_f16_to_f32(stL16, workMat, layerStateStride);
+            stepLayerHeads(nv, loff, d, h, projB, workMat, yTmB);
+            c_f32_to_f16(workMat, stL16, layerStateStride);
             let ySc = c_quantize_act_i8(yTmB, d, ptrOffset(qBuf, bi * d));
             ptrWriteF32Le(qScales, bi * 4, ySc);
             cellSet(b2, bi + 1)

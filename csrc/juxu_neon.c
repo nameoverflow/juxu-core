@@ -361,6 +361,48 @@ void juxu_wkv7_head_step(
     }
 }
 
+void juxu_f32_to_f16(const float *src, uint16_t *dst, int32_t n)
+{
+    int32_t i = 0;
+#if defined(__aarch64__)
+    for (; i + 8 <= n; i += 8) {
+        float32x4_t v0 = vld1q_f32(src + i);
+        float32x4_t v1 = vld1q_f32(src + i + 4);
+        float16x8_t h = vcombine_f16(vcvt_f16_f32(v0), vcvt_f16_f32(v1));
+        vst1q_u16(dst + i, vreinterpretq_u16_f16(h));
+    }
+    for (; i + 4 <= n; i += 4) {
+        float16x4_t h = vcvt_f16_f32(vld1q_f32(src + i));
+        vst1_u16(dst + i, vreinterpret_u16_f16(h));
+    }
+#endif
+    for (; i < n; i++) {
+        __fp16 h = (__fp16)src[i];
+        memcpy(dst + i, &h, 2);
+    }
+}
+
+void juxu_f16_to_f32(const uint16_t *src, float *dst, int32_t n)
+{
+    int32_t i = 0;
+#if defined(__aarch64__)
+    for (; i + 8 <= n; i += 8) {
+        float16x8_t h = vreinterpretq_f16_u16(vld1q_u16(src + i));
+        vst1q_f32(dst + i, vcvt_f32_f16(vget_low_f16(h)));
+        vst1q_f32(dst + i + 4, vcvt_f32_f16(vget_high_f16(h)));
+    }
+    for (; i + 4 <= n; i += 4) {
+        float16x4_t h = vreinterpret_f16_u16(vld1_u16(src + i));
+        vst1q_f32(dst + i, vcvt_f32_f16(h));
+    }
+#endif
+    for (; i < n; i++) {
+        __fp16 h;
+        memcpy(&h, src + i, 2);
+        dst[i] = (float)h;
+    }
+}
+
 int32_t juxu_fmt_f64(double v, int32_t decimals, char *buf, int32_t cap)
 {
     if (!buf || cap <= 0) return 0;
