@@ -261,6 +261,7 @@ pub data JuxuConfig {
         strictShortcode: Bool,
         spaceless: Bool,
         showShortcodeHint: Bool,
+        showCompletionHint: Bool,
         dynamicWordFreq: Bool,
         dynamicCharFreq: Bool,
         autoPhrase: Bool,
@@ -300,6 +301,7 @@ pub def defaultConfig(): JuxuConfig =
         strictShortcode: false,
         spaceless: false,
         showShortcodeHint: true,
+        showCompletionHint: true,
         dynamicWordFreq: true,
         dynamicCharFreq: false,
         autoPhrase: true,
@@ -395,6 +397,7 @@ pub def configToTomlString(cfg: JuxuConfig): String = {
     pushTomlBool(out, "strict_shortcode", cfg.strictShortcode);
     pushTomlBool(out, "spaceless", cfg.spaceless);
     pushTomlBool(out, "show_shortcode_hint", cfg.showShortcodeHint);
+    pushTomlBool(out, "show_completion_hint", cfg.showCompletionHint);
     pushTomlBool(out, "dynamic_word_freq", cfg.dynamicWordFreq);
     pushTomlBool(out, "dynamic_char_freq", cfg.dynamicCharFreq);
     pushTomlBool(out, "auto_phrase", cfg.autoPhrase);
@@ -441,6 +444,7 @@ pub def configFromTomlStr(src: String): JuxuConfig = {
     let strictShortcode = cellNew(d.strictShortcode);
     let spaceless = cellNew(d.spaceless);
     let showShortcodeHint = cellNew(d.showShortcodeHint);
+    let showCompletionHint = cellNew(d.showCompletionHint);
     let dynamicWordFreq = cellNew(d.dynamicWordFreq);
     let dynamicCharFreq = cellNew(d.dynamicCharFreq);
     let autoPhrase = cellNew(d.autoPhrase);
@@ -536,6 +540,7 @@ pub def configFromTomlStr(src: String): JuxuConfig = {
                     else if (key == "strict_shortcode") cellSet(strictShortcode, parseTomlBool(val))
                     else if (key == "spaceless") cellSet(spaceless, parseTomlBool(val))
                     else if (key == "show_shortcode_hint") cellSet(showShortcodeHint, parseTomlBool(val))
+                    else if (key == "show_completion_hint") cellSet(showCompletionHint, parseTomlBool(val))
                     else if (key == "dynamic_word_freq") cellSet(dynamicWordFreq, parseTomlBool(val))
                     else if (key == "dynamic_char_freq") cellSet(dynamicCharFreq, parseTomlBool(val))
                     else if (key == "auto_phrase") cellSet(autoPhrase, parseTomlBool(val))
@@ -580,6 +585,7 @@ pub def configFromTomlStr(src: String): JuxuConfig = {
         strictShortcode: cellGet(strictShortcode),
         spaceless: cellGet(spaceless),
         showShortcodeHint: cellGet(showShortcodeHint),
+        showCompletionHint: cellGet(showCompletionHint),
         dynamicWordFreq: cellGet(dynamicWordFreq),
         dynamicCharFreq: cellGet(dynamicCharFreq),
         autoPhrase: cellGet(autoPhrase),
@@ -655,6 +661,7 @@ pub def configToJsonString(cfg: JuxuConfig): String = {
     pushJsonBoolField(out, "strictShortcode", cfg.strictShortcode);
     pushJsonBoolField(out, "spaceless", cfg.spaceless);
     pushJsonBoolField(out, "showShortcodeHint", cfg.showShortcodeHint);
+    pushJsonBoolField(out, "showCompletionHint", cfg.showCompletionHint);
     pushJsonBoolField(out, "dynamicWordFreq", cfg.dynamicWordFreq);
     pushJsonBoolField(out, "dynamicCharFreq", cfg.dynamicCharFreq);
     pushJsonBoolField(out, "autoPhrase", cfg.autoPhrase);
@@ -774,6 +781,7 @@ pub def configFromJsonStr(json: String): JuxuConfig = {
     let strictShortcode = cellNew(d.strictShortcode);
     let spaceless = cellNew(d.spaceless);
     let showShortcodeHint = cellNew(d.showShortcodeHint);
+    let showCompletionHint = cellNew(d.showCompletionHint);
     let dynamicWordFreq = cellNew(d.dynamicWordFreq);
     let dynamicCharFreq = cellNew(d.dynamicCharFreq);
     let autoPhrase = cellNew(d.autoPhrase);
@@ -897,6 +905,7 @@ pub def configFromJsonStr(json: String): JuxuConfig = {
                                             else if (key == "strictShortcode") applyOptBool(strictShortcode, asBool)
                                             else if (key == "spaceless") applyOptBool(spaceless, asBool)
                                             else if (key == "showShortcodeHint") applyOptBool(showShortcodeHint, asBool)
+                                            else if (key == "showCompletionHint") applyOptBool(showCompletionHint, asBool)
                                             else if (key == "dynamicWordFreq") applyOptBool(dynamicWordFreq, asBool)
                                             else if (key == "dynamicCharFreq") applyOptBool(dynamicCharFreq, asBool)
                                             else if (key == "autoPhrase") applyOptBool(autoPhrase, asBool)
@@ -944,6 +953,7 @@ pub def configFromJsonStr(json: String): JuxuConfig = {
         strictShortcode: cellGet(strictShortcode),
         spaceless: cellGet(spaceless),
         showShortcodeHint: cellGet(showShortcodeHint),
+        showCompletionHint: cellGet(showCompletionHint),
         dynamicWordFreq: cellGet(dynamicWordFreq),
         dynamicCharFreq: cellGet(dynamicCharFreq),
         autoPhrase: cellGet(autoPhrase),

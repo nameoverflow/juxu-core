@@ -943,7 +943,7 @@ pub def buildStandardAndTypoCandidates(
                         vecPush(exactItems, MkExactItem {
                             text: utext,
                             code: pcode,
-                            comment: "…" + tail,
+                            comment: if (env.config.showCompletionHint && strLen(tail) > 0) "…" + tail else "",
                             badge: badgeUserPhrase(),
                             sortBucket: if (env.config.shortestCodeFirst) 3 else 1,
                             orderScore: 50000.0 + intToFloat(ucnt),
@@ -971,7 +971,7 @@ pub def buildStandardAndTypoCandidates(
                         vecPush(exactItems, MkExactItem {
                             text: e.text,
                             code: e.code,
-                            comment: if (strLen(tail) == 0) "" else "…" + tail,
+                            comment: if (env.config.showCompletionHint && strLen(tail) > 0) "…" + tail else "",
                             badge: badgeNone(),
                             sortBucket: bucket,
                             orderScore: dwF * 0.0001,
