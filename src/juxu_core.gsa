@@ -12,7 +12,7 @@ use std.option.{Option, Some, None}
 use std.generic
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr}
-use std.map.{StrMap, MkStrMap, strMapLen}
+use std.map.{strMapLen, mapValues}
 use std.buf.{StringBuf, bufWithCap, bufPushByte, bufPushStr, bufPushInt, bufToString}
 use std.str.{intToStr, boolToStr}
 use std.math.{abs}
@@ -293,32 +293,6 @@ def strCmpLex(a: String, b: String): Int = {
     };
     let d = cellGet(diff);
     if (d != 0) d else la - lb
-}
-
-def collectUserPhrases(m: StrMap UserPhrase): Vec UserPhrase = {
-    let out: Vec UserPhrase = vecNew();
-    match m {
-        MkStrMap(bucketsCell, _) -> {
-            let buckets = cellGet(bucketsCell);
-            let n = arrayLen(buckets);
-            let i = cellNew(0);
-            while (cellGet(i) < n) {
-                let cur = cellNew(arrayGet(buckets, cellGet(i)));
-                let done = cellNew(false);
-                while (!cellGet(done)) {
-                    match cellGet(cur) {
-                        Nil -> cellSet(done, true),
-                        Cons((_, v), rest) -> {
-                            vecPush(out, v);
-                            cellSet(cur, rest)
-                        },
-                    }
-                };
-                cellSet(i, cellGet(i) + 1)
-            }
-        },
-    };
-    out
 }
 
 def buildSnapshot(eng: JuxuEngine, actOpt: Option EngineOutput): EngineSnapshot = {
@@ -629,7 +603,7 @@ pub def removeUserPhrase(eng: JuxuEngine, phrase: String): Bool =
 /// List up to 200 user phrases sorted by frequency descending, then text ascending.
 pub def listUserPhrases(eng: JuxuEngine): Vec UserPhraseInfo = {
     let dictOpt = engineActiveDict(eng);
-    let items = collectUserPhrases(cellGet(eng.user).phrases);
+    let items = mapValues(cellGet(eng.user).phrases);
     let dummy = MkUserPhrase { text: "", count: 0, lastSeq: intToI64(0), autoComposed: false };
     vecSortBy(items, dummy, (a: UserPhrase, b: UserPhrase) -> {
         if (b.count != a.count) b.count - a.count else strCmpLex(a.text, b.text)

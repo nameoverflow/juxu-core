@@ -8,7 +8,7 @@
 
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
-use std.map.{StrMap, MkStrMap, strMapNew, strMapGet, strMapContains, strMapInsert, IntMap, intMapNew, intMapGet, intMapInsert}
+use std.map.{StrMap, strMapNew, strMapGet, strMapContains, strMapInsert, strMapEntries, IntMap, intMapNew, intMapGet, intMapInsert}
 use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{strStartsWith, strEndsWith, strHash, floatToHex16}
 use std.math.{log, floor}
@@ -309,32 +309,6 @@ def strVecContains(v: Vec String, target: String): Bool = {
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
-}
-
-def strMapEntries(m: StrMap v): Vec (String, v) = {
-    let out: Vec (String, v) = vecNew();
-    match m {
-        MkStrMap(bucketsCell, _) -> {
-            let buckets = cellGet(bucketsCell);
-            let cap = arrayLen(buckets);
-            let i = cellNew(0);
-            while (cellGet(i) < cap) {
-                let cur = cellNew(arrayGet(buckets, cellGet(i)));
-                let looping = cellNew(true);
-                while (cellGet(looping)) {
-                    match cellGet(cur) {
-                        Nil -> cellSet(looping, false),
-                        Cons((k, v), rest) -> {
-                            vecPush(out, (k, v));
-                            cellSet(cur, rest)
-                        },
-                    }
-                };
-                cellSet(i, cellGet(i) + 1)
-            }
-        },
-    };
-    out
 }
 
 def bytesSliceToString(bytes: Vec Int, start: Int, end: Int): String = {

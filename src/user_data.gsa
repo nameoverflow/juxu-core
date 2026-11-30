@@ -7,8 +7,8 @@ use std.generic
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet, vecClear}
 use std.map.{
-    StrMap, MkStrMap, strMapNew, strMapLen, strMapGet, strMapContains, strMapInsert, strMapRemove,
-    IntMap, MkIntMap, intMapNew, intMapLen, intMapGet, intMapInsert,
+    StrMap, strMapNew, strMapLen, strMapGet, strMapContains, strMapInsert, strMapEntries, strMapRemove,
+    IntMap, intMapNew, intMapLen, intMapGet, intMapInsert, intMapEntries,
 }
 use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr, parseInt, parseInt64, parseFloat, strStartsWith, strSplitChar}
@@ -141,60 +141,8 @@ pub def userStoreIsDirty(s: UserStore): Bool = cellGet(s.dirty)
 pub def userStoreSetDirty(s: UserStore, d: Bool): Void = cellSet(s.dirty, d)
 
 // ============================================================================
-// StrMap / IntMap iteration & pruning helpers
+// Sorting & pruning helpers
 // ============================================================================
-
-def strMapEntries(m: StrMap v): Vec (String, v) = {
-    let out: Vec (String, v) = vecNew();
-    match m {
-        MkStrMap(bucketsCell, _) -> {
-            let buckets = cellGet(bucketsCell);
-            let cap = arrayLen(buckets);
-            let i = cellNew(0);
-            while (cellGet(i) < cap) {
-                let cur = cellNew(arrayGet(buckets, cellGet(i)));
-                let looping = cellNew(true);
-                while (cellGet(looping)) {
-                    match cellGet(cur) {
-                        Nil -> cellSet(looping, false),
-                        Cons((k, v), rest) -> {
-                            vecPush(out, (k, v));
-                            cellSet(cur, rest)
-                        },
-                    }
-                };
-                cellSet(i, cellGet(i) + 1)
-            }
-        },
-    };
-    out
-}
-
-def intMapEntries(m: IntMap v): Vec (Int, v) = {
-    let out: Vec (Int, v) = vecNew();
-    match m {
-        MkIntMap(bucketsCell, _) -> {
-            let buckets = cellGet(bucketsCell);
-            let cap = arrayLen(buckets);
-            let i = cellNew(0);
-            while (cellGet(i) < cap) {
-                let cur = cellNew(arrayGet(buckets, cellGet(i)));
-                let looping = cellNew(true);
-                while (cellGet(looping)) {
-                    match cellGet(cur) {
-                        Nil -> cellSet(looping, false),
-                        Cons((k, v), rest) -> {
-                            vecPush(out, (k, v));
-                            cellSet(cur, rest)
-                        },
-                    }
-                };
-                cellSet(i, cellGet(i) + 1)
-            }
-        },
-    };
-    out
-}
 
 def cmpStr(a: String, b: String): Int =
     if (a < b) -1 else if (a > b) 1 else 0

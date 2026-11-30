@@ -9,7 +9,8 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet}
 use std.map.{
-    StrMap, MkStrMap, strMapNew, strMapLen, strMapGet, strMapInsert, strMapRemove,
+    StrMap, strMapNew, strMapLen, strMapGet, strMapInsert, strMapRemove,
+    mapValues,
 }
 use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr, parseInt64, parseFloat}
@@ -128,36 +129,6 @@ def parseHexU16(s: String): Option Int = {
         Some(v) -> Some(i64ToInt(v)),
         None -> None,
     }
-}
-
-// ============================================================================
-// StrMap iteration helper
-// ============================================================================
-
-def strMapValues(m: StrMap v): Vec v = {
-    let out: Vec v = vecNew();
-    match m {
-        MkStrMap(bucketsCell, _) -> {
-            let buckets = cellGet(bucketsCell);
-            let cap = arrayLen(buckets);
-            let i = cellNew(0);
-            while (cellGet(i) < cap) {
-                let cur = cellNew(arrayGet(buckets, cellGet(i)));
-                let looping = cellNew(true);
-                while (cellGet(looping)) {
-                    match cellGet(cur) {
-                        Nil -> cellSet(looping, false),
-                        Cons((_, val), rest) -> {
-                            vecPush(out, val);
-                            cellSet(cur, rest)
-                        },
-                    }
-                };
-                cellSet(i, cellGet(i) + 1)
-            }
-        },
-    };
-    out
 }
 
 // ============================================================================
@@ -828,7 +799,7 @@ def observeUnigram(p: PersonalContinuations, ch: Int, weight: Float): Void = {
     uniMapInsert(p.unigrams, ch, now, clampedW + weight);
 
     if (strMapLen(p.unigrams) > maxUnigrams()) {
-        let entries = strMapValues(p.unigrams);
+        let entries = mapValues(p.unigrams);
         let byW: Vec (Int, Float) = vecNew();
         let en = vecLen(entries);
         let ei = cellNew(0);
@@ -880,7 +851,7 @@ def observeWith(
                 None -> false,
             };
             if (!same) {
-                let vals = strMapValues(p.rows);
+                let vals = mapValues(p.rows);
                 let vn = vecLen(vals);
                 let vi = cellNew(0);
                 while (cellGet(vi) < vn) {
@@ -954,7 +925,7 @@ def observeWith(
 
     if (strMapLen(p.rows) > maxContexts()) {
         let now = cellGet(p.tick);
-        let vals = strMapValues(p.rows);
+        let vals = mapValues(p.rows);
         let byWeight: Vec (Int64, Float) = vecNew();
         let vn = vecLen(vals);
         let vi = cellNew(0);
@@ -1176,7 +1147,7 @@ pub def personalWriteTo(p: PersonalContinuations, out: StringBuf): Void =
             bufPushStr(out, i64ToStr(cellGet(p.uniTick)));
             bufPushByte(out, 9);
             bufPushStr(out, fmtFloat(cellGet(p.uniTotal), 4));
-            let unis = strMapValues(p.unigrams);
+            let unis = mapValues(p.unigrams);
             let un = vecLen(unis);
             let ui = cellNew(0);
             while (cellGet(ui) < un) {
@@ -1192,7 +1163,7 @@ pub def personalWriteTo(p: PersonalContinuations, out: StringBuf): Void =
             bufPushByte(out, 10)
         } else ();
 
-        let rows = strMapValues(p.rows);
+        let rows = mapValues(p.rows);
         let rn = vecLen(rows);
         let ri = cellNew(0);
         while (cellGet(ri) < rn) {
