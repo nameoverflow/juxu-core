@@ -7,7 +7,7 @@ use std.str.{intToStr}
 use sys.proc.{exit}
 use juxu_core.{
     JuxuEngine, JuxuError, EmptyPath, formatError,
-    InputSchema, Pinyin, Wubi86,
+    InputSchema, Pinyin, Wubi86, Wubi98,
     DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
     ConfigFormat, Toml, Json,
     PagePrev, PageNext,
@@ -65,6 +65,7 @@ def loadAllDicts(eng: JuxuEngine, dictRoot: String): Result Void JuxuError = {
     loadDict(eng, AuxModel, dictRoot + "/wubi_aux.wbaux")?;
     loadDict(eng, EnglishDict, dictRoot + "/english.endict")?;
     loadDict(eng, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict")?;
+    loadDict(eng, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict")?;
     Ok(())
 }
 
@@ -134,7 +135,30 @@ def main(): Void = {
     assertTrue(vecLen(phrases) >= 1, "listUserPhrases >= 1");
     assertTrue(removeUserPhrase(eng, "句序核心"), "removeUserPhrase true");
 
-    // 8. Clear & trimMemory
+    // 8. Wubi98 spaceless: 1-segment exact single-char preferred over spurious multi-segment splits
+    applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\n");
+    clear(eng);
+    setContext(eng, "");
+    let sTmh = typeAscii(eng, "tmh", intToI64(3000), intToI64(50));
+    assertEqStr(vecGetOr(sTmh.pageCandidates, 0, emptyCandidate()).text, "币", "tmh top1 == 币");
+    assertEqStr(sTmh.displayPreedit, "币", "tmh preedit == 币");
+    // Continuing to `tmhe` still extends the intact underlying beam (`身上` + `有`)
+    let sTmhe = typeAscii(eng, "e", intToI64(3200), intToI64(50));
+    assertEqStr(vecGetOr(sTmhe.pageCandidates, 0, emptyCandidate()).text, "身上有", "tmhe top1 == 身上有");
+    clear(eng);
+    setContext(eng, "温柔");
+    let sRpv = typeAscii(eng, "rpv", intToI64(3400), intToI64(50));
+    assertEqStr(vecGetOr(sRpv.pageCandidates, 0, emptyCandidate()).text, "按", "温柔+rpv top1 == 按");
+    clear(eng);
+    setContext(eng, "");
+    let sQii = typeAscii(eng, "qii", intToI64(3600), intToI64(50));
+    assertEqStr(vecGetOr(sQii.pageCandidates, 0, emptyCandidate()).text, "兆", "qii top1 == 兆");
+    clear(eng);
+    setContext(eng, "");
+    let sGme = typeAscii(eng, "gme", intToI64(3800), intToI64(50));
+    assertEqStr(vecGetOr(sGme.pageCandidates, 0, emptyCandidate()).text, "现有", "gme top1 == 现有");
+
+    // 9. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
     printLn("geisha_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")

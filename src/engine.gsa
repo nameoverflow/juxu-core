@@ -119,7 +119,7 @@ use fixed_decode.{
 use spaceless.{
     SpacelessDecoder, MkSpacelessDecoder, Segment, MkSegment,
     SpacelessPath, MkSpacelessPath, StablePrefix, SpacelessStream,
-    pathTailStart, pathSegments, pathCorrectionHint,
+    pathTailStart, pathSegments, pathCorrectionHint, pathCodeSegments,
     streamNew, streamClear, streamTrimMemory, streamLiveStateCount,
     streamPaths, streamBestState, streamPreview, streamSegmentedCode,
     streamTakeStablePrefix, streamUpdate,
@@ -827,7 +827,13 @@ pub def enginePreedit(eng: JuxuEngine): String = {
             vecGetOr(eng.pinyinPaths, 0, dummy).text
         } else raw
     } else if (engineUsesSpaceless(eng)) {
-        streamPreview(cellGet(eng.stream), raw)
+        let ordered = spacelessOrderedPaths(eng);
+        if (vecLen(ordered) > 0) {
+            let dummyPath = MkSpacelessPath { text: "", score: 0.0, boundaries: vecNew(), state: cellNew(None) };
+            vecGetOr(ordered, 0, dummyPath).text
+        } else {
+            streamPreview(cellGet(eng.stream), raw)
+        }
     } else if (schemaIsCangjie(cellGet(eng.config).schema)) {
         if (cellGet(eng.config).zOmnipotent && strStartsWith(raw, "z")) raw
         else cangjieRadicalsStr(raw)
@@ -846,7 +852,21 @@ pub def engineSegmentedCode(eng: JuxuEngine): String = {
     } else if (!engineUsesSpaceless(eng) || !engineIsComposing(eng)) {
         ""
     } else {
-        let pending = streamSegmentedCode(cellGet(eng.stream), raw);
+        let ordered = spacelessOrderedPaths(eng);
+        let pending = if (vecLen(ordered) > 0) {
+            let dummyPath = MkSpacelessPath { text: "", score: 0.0, boundaries: vecNew(), state: cellNew(None) };
+            let segs = pathCodeSegments(vecGetOr(ordered, 0, dummyPath), raw);
+            let sb = bufNew();
+            let si = cellNew(0);
+            while (cellGet(si) < vecLen(segs)) {
+                if (cellGet(si) > 0) bufPushStr(sb, "·") else ();
+                bufPushStr(sb, vecGetOr(segs, cellGet(si), ""));
+                cellSet(si, cellGet(si) + 1)
+            };
+            bufToString(sb)
+        } else {
+            streamSegmentedCode(cellGet(eng.stream), raw)
+        };
         let cn = vecLen(eng.committedStreamCodes);
         if (cn == 0) pending
         else {
@@ -3243,11 +3263,62 @@ def updateSpaceless(eng: JuxuEngine): Void =
         _ -> (),
     }
 
-def showSpacelessCandidates(eng: JuxuEngine): Void = {
-    let paths = streamPaths(cellGet(eng.stream));
+// When the entire composition fits in a single shape code (len <= schemaMaxLen) and
+// the beam top1 is a multi-segment split (e.g. `tm+h`="身上", `r+pv`="的安"),
+// prefer a direct 1-segment exact match (e.g. `tmh`="币", `rpv`="按") for display/selection
+// unless the multi-segment split wins by an overwhelming margin (e.g. rare/OOV char).
+// The underlying stream beam is left untouched so further keys extend normally.
+def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
+    let rawPaths = streamPaths(cellGet(eng.stream));
     let raw = cellGet(eng.rawCode);
     let rawLen = strLen(raw);
+    let schemaMaxLen = schemaMaxCodeLen(cellGet(eng.config).schema);
     let dummyPath = MkSpacelessPath { text: "", score: 0.0, boundaries: vecNew(), state: cellNew(None) };
+    let paths: Vec SpacelessPath = vecWithCap(vecLen(rawPaths));
+    let rpi = cellNew(0);
+    while (cellGet(rpi) < vecLen(rawPaths)) {
+        vecPush(paths, vecGetOr(rawPaths, cellGet(rpi), dummyPath));
+        cellSet(rpi, cellGet(rpi) + 1)
+    };
+    if (rawLen > 0 && rawLen <= schemaMaxLen && vecLen(paths) >= 2) {
+        let p0 = vecGetOr(paths, 0, dummyPath);
+        if (vecLen(p0.boundaries) >= 2) {
+            let bestSingleIdx = cellNew(-1);
+            let bestSingleScore = cellNew(-1.0e30);
+            let si = cellNew(1);
+            while (cellGet(si) < vecLen(paths)) {
+                let p = vecGetOr(paths, cellGet(si), dummyPath);
+                if (vecLen(p.boundaries) == 1 && strLen(pathCorrectionHint(p, rawLen)) == 0) {
+                    if (p.score > cellGet(bestSingleScore)) {
+                        cellSet(bestSingleScore, p.score);
+                        cellSet(bestSingleIdx, cellGet(si))
+                    } else ()
+                } else ();
+                cellSet(si, cellGet(si) + 1)
+            };
+            let idx = cellGet(bestSingleIdx);
+            if (idx > 0 && cellGet(bestSingleScore) >= p0.score - 3.5) {
+                let promoted = vecGetOr(paths, idx, dummyPath);
+                let k = cellNew(idx);
+                while (cellGet(k) > 0) {
+                    let cur = cellGet(k);
+                    vecSet(paths, cur, vecGetOr(paths, cur - 1, dummyPath));
+                    cellSet(k, cur - 1)
+                };
+                vecSet(paths, 0, promoted)
+            } else ()
+        } else ()
+    } else ();
+    paths
+}
+
+def showSpacelessCandidates(eng: JuxuEngine): Void = {
+    let paths = spacelessOrderedPaths(eng);
+    let raw = cellGet(eng.rawCode);
+    let rawLen = strLen(raw);
+    let cfg = cellGet(eng.config);
+    let dummyPath = MkSpacelessPath { text: "", score: 0.0, boundaries: vecNew(), state: cellNew(None) };
+
     let scores: Vec Float = vecWithCap(vecLen(paths));
     let pi = cellNew(0);
     while (cellGet(pi) < vecLen(paths)) {
@@ -3274,7 +3345,6 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
         cellSet(ei, cellGet(ei) + 1)
     };
 
-    let cfg = cellGet(eng.config);
     let user = cellGet(eng.user);
     match engineActiveDict(eng) {
         None -> (),
