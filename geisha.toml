@@ -1,5 +1,5 @@
 name = "juxu_core"
-version = "0.1.10"
+version = "0.1.11"
 entry = "src/juxu_core.gsa"
 src_dir = "src"
 

@@ -57,6 +57,17 @@ use neural.{
     neuralScoreNextToken, neuralEstimateLatinLogp, neuralScoreAndStepLatin,
     neuralPrepareMtp2Vec, neuralScoreMtp2Char,
 }
+use beam_stream.{
+    BeamPathState, BeamReady, BeamPendingChar, BeamEvicted,
+    BeamPath, MkBeamPath, beamDummyPath, beamPathReadyState, beamPathIsEvicted,
+    beamMaterializePathsBatch, beamMaterializeMultiLayersBatch,
+    beamLiveStateCount,
+}
+use latin_edge.{
+    maxLatinEdgeLen, isLatinAsciiLower, isLatinAsciiUpper, isLatinAsciiAlpha,
+    isLatinVowelByte, latinAllAsciiAlpha, latinHasAsciiUpper, latinHasAsciiAlpha,
+    latinHasVowel, latinShouldSkipMidUpper, latinLookupUpperAnchored, latinResolveKnownHit,
+}
 use json_out.{Candidate, MkCandidate, badgeNone, badgeTypoCorrected}
 
 // ============================================================================
@@ -65,7 +76,7 @@ use json_out.{Candidate, MkCandidate, badgeNone, badgeTypoCorrected}
 
 pub def beamWidth(): Int = 20
 pub def maxSylLen(): Int = 6
-pub def maxEnLen(): Int = 24
+pub def maxEnLen(): Int = maxLatinEdgeLen()
 pub def fullStateWindow(): Int = 6
 pub def top2StateWindow(): Int = 10
 pub def top1StateWindow(): Int = 20
@@ -78,14 +89,13 @@ def negInf(): Float = -1000000000000.0
 // Low-level utility helpers
 // ============================================================================
 
-def isAsciiLower(b: Int): Bool = b >= 97 && b <= 122
-def isAsciiUpper(b: Int): Bool = b >= 65 && b <= 90
-def isAsciiAlpha(b: Int): Bool = isAsciiLower(b) || isAsciiUpper(b)
+def isAsciiLower(b: Int): Bool = isLatinAsciiLower(b)
+def isAsciiUpper(b: Int): Bool = isLatinAsciiUpper(b)
+def isAsciiAlpha(b: Int): Bool = isLatinAsciiAlpha(b)
 def isT9Digit(b: Int): Bool = b >= 50 && b <= 57 // '2'..='9'
 def isMandarinVowel(b: Int): Bool =
     b == 97 || b == 101 || b == 105 || b == 111 || b == 117 || b == 118 // a e i o u v
-def isLatinVowel(b: Int): Bool =
-    b == 97 || b == 101 || b == 105 || b == 111 || b == 117 || b == 121 // a e i o u y
+def isLatinVowel(b: Int): Bool = isLatinVowelByte(b)
 
 def u32I64ToFloat(v: Int64): Float = {
     let raw = i64ToInt(v);
@@ -132,27 +142,8 @@ def cmpStrAsc(a: String, b: String): Int = {
     else 0
 }
 
-def strHasAsciiUpper(s: String): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
-        if (isAsciiUpper(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(found)
-}
-
-def strAllAsciiAlpha(s: String): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let ok = cellNew(true);
-    while (cellGet(i) < n && cellGet(ok)) {
-        if (!isAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(ok)
-}
+def strHasAsciiUpper(s: String): Bool = latinHasAsciiUpper(s)
+def strAllAsciiAlpha(s: String): Bool = latinAllAsciiAlpha(s)
 
 def strAllT9Digits(s: String): Bool = {
     let n = strLen(s);
@@ -165,27 +156,8 @@ def strAllT9Digits(s: String): Bool = {
     cellGet(ok)
 }
 
-def strHasAsciiAlpha(s: String): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
-        if (isAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(found)
-}
-
-def strHasLatinVowel(s: String): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
-        if (isLatinVowel(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(found)
-}
+def strHasAsciiAlpha(s: String): Bool = latinHasAsciiAlpha(s)
+def strHasLatinVowel(s: String): Bool = latinHasVowel(s)
 
 def trimApostrophes(s: String): String = {
     let n = strLen(s);
@@ -424,47 +396,15 @@ def dummyBoundary(): PinyinBoundary =
         correction: Exact,
     }
 
-pub data PathState {
-    PathReady(RwkvState),
-    PathPendingChar {
-        parent: RwkvState,
-        tok: Int,
-    },
-    PathEvicted,
-}
+def dummyPath(): BeamPath PinyinBoundary = beamDummyPath()
 
-pub data PinyinPath {
-    MkPinyinPath {
-        text: String,
-        score: Float,
-        boundaries: Vec PinyinBoundary,
-        pathState: Cell PathState,
-        anyCorrected: Bool,
-    },
-}
+pub def pinyinPathReadyState(p: BeamPath PinyinBoundary): Option RwkvState =
+    beamPathReadyState(p)
 
-def dummyPath(): PinyinPath =
-    MkPinyinPath {
-        text: "",
-        score: negInf(),
-        boundaries: vecNew(),
-        pathState: cellNew(PathEvicted),
-        anyCorrected: false,
-    }
+pub def pinyinPathIsEvicted(p: BeamPath PinyinBoundary): Bool =
+    beamPathIsEvicted(p)
 
-pub def pinyinPathReadyState(p: PinyinPath): Option RwkvState =
-    match cellGet(p.pathState) {
-        PathReady(st) -> Some(st),
-        _ -> None,
-    }
-
-pub def pinyinPathIsEvicted(p: PinyinPath): Bool =
-    match cellGet(p.pathState) {
-        PathEvicted -> true,
-        _ -> false,
-    }
-
-pub def pinyinPathSegmentedCode(p: PinyinPath, raw: String): String = {
+pub def pinyinPathSegmentedCode(p: BeamPath PinyinBoundary, raw: String): String = {
     let out = bufNew();
     let nb = vecLen(p.boundaries);
     let i = cellNew(0);
@@ -486,7 +426,7 @@ pub def pinyinPathSegmentedCode(p: PinyinPath, raw: String): String = {
 
 /// Segment the raw typed keys along syllable boundaries without expanding
 /// Shuangpin pairs into full pinyin (e.g. `"ceuiyixx"` -> `"ce'ui'yi'xx"`).
-pub def pinyinPathRawSegmentedCode(p: PinyinPath, raw: String): String = {
+pub def pinyinPathRawSegmentedCode(p: BeamPath PinyinBoundary, raw: String): String = {
     let rawLen = strLen(raw);
     let out = bufNew();
     let count = cellNew(0);
@@ -520,7 +460,7 @@ pub def pinyinPathRawSegmentedCode(p: PinyinPath, raw: String): String = {
     if (cellGet(count) == 0) raw else bufToString(out)
 }
 
-pub def pinyinPathCorrectionHint(p: PinyinPath): String = {
+pub def pinyinPathCorrectionHint(p: BeamPath PinyinBoundary): String = {
     let out = bufNew();
     let count = cellNew(0);
     let start = cellNew(0);
@@ -582,7 +522,7 @@ pub data PinyinDecoder {
 
 pub data PinyinStream {
     MkPinyinStream {
-        layers: Cell (Vec (Vec PinyinPath)),
+        layers: Cell (Vec (Vec (BeamPath PinyinBoundary))),
         layerSigs: Cell (Vec Int),
         prevObs: Cell (Vec KeyObs),
         prevT9Locked: Cell (Vec (Int, String)),
@@ -933,18 +873,7 @@ def addLatinLatticeEdges(
                             if (en < n && vecGetOr(observations, en, dummyKeyObs()).ch == 39) en + 1
                             else en;
 
-                        let skipMixed =
-                            if (hasUpper && !startsUpper) {
-                                let isKnownMixed =
-                                    match userStoreLookupEnglishExact(decoder.user, lower) {
-                                        Some(_) -> true,
-                                        None -> match enLookupExact(decoder.english, lower) {
-                                            Some(_) -> true,
-                                            None -> false,
-                                        },
-                                    };
-                                !isKnownMixed
-                            } else false;
+                        let skipMixed = latinShouldSkipMidUpper(decoder.english, decoder.user, lower, hasUpper, startsUpper);
 
                         if (skipMixed) ()
                         else if (startsUpper) {
@@ -968,24 +897,7 @@ def addLatinLatticeEdges(
                                     tailStr != "s" && tailStr != "es"
                                 } else false;
                             if (!badMidCaps && !badAcronymTail) {
-                                let userHit = userStoreLookupEnglishExact(decoder.user, lower);
-                                let dictHit = enLookupWithMorphology(decoder.english, lower);
-                                let isKnown =
-                                    match userHit {
-                                        Some(_) -> true,
-                                        None -> match dictHit {
-                                            Some(_) -> true,
-                                            None -> false,
-                                        },
-                                    };
-                                let weight =
-                                    match userHit {
-                                        Some((_, c)) -> minInt(52000 + minInt(c, 10) * 1000, 65535),
-                                        None -> match dictHit {
-                                            Some(dh) -> dh.weight,
-                                            None -> 28000,
-                                        },
-                                    };
+                                let (isKnown, weight) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
                                 if (isKnown || actualEnd == n || l >= 2) {
                                     let wNorm = clampFloat((intToFloat(weight) - 36000.0) / 24000.0, 0.0, 1.0);
                                     let aposBonus =
@@ -2420,122 +2332,17 @@ def intVecEq(a: Vec Int, b: Vec Int): Bool = {
     }
 }
 
-/// Materialize any `PathPendingChar` items in `paths[..limit]` using a single batched
+/// Materialize any `BeamPendingChar` items in `paths[..limit]` using a single batched
 /// `neuralStepTokensBatch` pass over the RWKV-7 weights.
-def materializePathsBatch(paths: Vec PinyinPath, nvOpt: Option NeuralView, limit: Int): Void = {
-    let cap = minInt(limit, vecLen(paths));
-    match nvOpt {
-        None -> {
-            let i = cellNew(0);
-            while (cellGet(i) < cap) {
-                let p = vecGetOr(paths, cellGet(i), dummyPath());
-                match cellGet(p.pathState) {
-                    PathPendingChar { parent, tok: _ } -> cellSet(p.pathState, PathReady(parent)),
-                    _ -> (),
-                };
-                cellSet(i, cellGet(i) + 1)
-            }
-        },
-        Some(model) -> {
-            let indices: Vec Int = vecNew();
-            let batch: Vec (Int, RwkvState, Bool) = vecNew();
-            let i = cellNew(0);
-            while (cellGet(i) < cap) {
-                let idx = cellGet(i);
-                let p = vecGetOr(paths, idx, dummyPath());
-                match cellGet(p.pathState) {
-                    PathPendingChar { parent, tok } -> {
-                        let st = rwkvStateClone(parent);
-                        vecPush(indices, idx);
-                        vecPush(batch, (tok, st, idx < 2))
-                    },
-                    _ -> (),
-                };
-                cellSet(i, idx + 1)
-            };
-            if (!vecIsEmpty(indices)) {
-                neuralStepTokensBatch(model, batch);
-                let k = cellNew(0);
-                while (cellGet(k) < vecLen(indices)) {
-                    let pathIdx = vecGetOr(indices, cellGet(k), 0);
-                    let (_, st, _) = vecGetOr(batch, cellGet(k), (0, rwkvStateEmpty(), false));
-                    let p = vecGetOr(paths, pathIdx, dummyPath());
-                    cellSet(p.pathState, PathReady(st));
-                    cellSet(k, cellGet(k) + 1)
-                }
-            } else ()
-        },
-    }
-}
+def materializePathsBatch(paths: Vec (BeamPath PinyinBoundary), nvOpt: Option NeuralView, limit: Int): Void =
+    beamMaterializePathsBatch(paths, nvOpt, limit)
 
-/// Materialize `PathPendingChar` paths across multiple parent layers in a SINGLE batched sweep.
 def materializeMultiLayersBatch(
-    layers: Vec (Vec PinyinPath),
+    layers: Vec (Vec (BeamPath PinyinBoundary)),
     reqs: Vec (Int, Int),
     nvOpt: Option NeuralView,
 ): Void =
-    if (vecIsEmpty(reqs)) ()
-    else match nvOpt {
-        None -> {
-            let ri = cellNew(0);
-            while (cellGet(ri) < vecLen(reqs)) {
-                let (pos, limit) = vecGetOr(reqs, cellGet(ri), (0, 0));
-                if (pos >= 0 && pos < vecLen(layers)) {
-                    let paths = vecGetOr(layers, pos, vecNew());
-                    let cap = minInt(limit, vecLen(paths));
-                    let i = cellNew(0);
-                    while (cellGet(i) < cap) {
-                        let p = vecGetOr(paths, cellGet(i), dummyPath());
-                        match cellGet(p.pathState) {
-                            PathPendingChar { parent, tok: _ } -> cellSet(p.pathState, PathReady(parent)),
-                            _ -> (),
-                        };
-                        cellSet(i, cellGet(i) + 1)
-                    }
-                } else ();
-                cellSet(ri, cellGet(ri) + 1)
-            }
-        },
-        Some(model) -> {
-            let coords: Vec (Int, Int) = vecNew();
-            let batch: Vec (Int, RwkvState, Bool) = vecNew();
-            let ri = cellNew(0);
-            while (cellGet(ri) < vecLen(reqs)) {
-                let (pos, limit) = vecGetOr(reqs, cellGet(ri), (0, 0));
-                if (pos >= 0 && pos < vecLen(layers)) {
-                    let paths = vecGetOr(layers, pos, vecNew());
-                    let cap = minInt(limit, vecLen(paths));
-                    let idx = cellNew(0);
-                    while (cellGet(idx) < cap) {
-                        let iv = cellGet(idx);
-                        let p = vecGetOr(paths, iv, dummyPath());
-                        match cellGet(p.pathState) {
-                            PathPendingChar { parent, tok } -> {
-                                let st = rwkvStateClone(parent);
-                                vecPush(coords, (pos, iv));
-                                vecPush(batch, (tok, st, iv < 2))
-                            },
-                            _ -> (),
-                        };
-                        cellSet(idx, iv + 1)
-                    }
-                } else ();
-                cellSet(ri, cellGet(ri) + 1)
-            };
-            if (!vecIsEmpty(coords)) {
-                neuralStepTokensBatch(model, batch);
-                let k = cellNew(0);
-                while (cellGet(k) < vecLen(coords)) {
-                    let (pos, idx) = vecGetOr(coords, cellGet(k), (0, 0));
-                    let (_, st, _) = vecGetOr(batch, cellGet(k), (0, rwkvStateEmpty(), false));
-                    let paths = vecGetOr(layers, pos, vecNew());
-                    let p = vecGetOr(paths, idx, dummyPath());
-                    cellSet(p.pathState, PathReady(st));
-                    cellSet(k, cellGet(k) + 1)
-                }
-            } else ()
-        },
-    }
+    beamMaterializeMultiLayersBatch(layers, reqs, nvOpt)
 
 /// Score a single character under pure Bayesian neural log-probability + syllable emission prior:
 /// `log P(syllable | char) + log P_rwkv(char | h)`
@@ -2560,7 +2367,7 @@ def scoreCharPureNeural(
 /// Extract `(prevChar, prevExactSylId, prevCharLicensed)` from `parent` (or `decoder.context`)
 /// for contextual heteronym pair disambiguation (`heteronymPairDelta`).
 def parentLastCharAndSid(
-    parent: PinyinPath,
+    parent: BeamPath PinyinBoundary,
     decoder: PinyinDecoder,
 ): Option (Int, Option Int, Bool) = {
     let nb = vecLen(parent.boundaries);
@@ -2599,7 +2406,7 @@ def parentLastCharAndSid(
 
 data StepItem {
     MkStepItem {
-        parent: PinyinPath,
+        parent: BeamPath PinyinBoundary,
         parentSt: RwkvState,
         text: String,
         cp: Int,
@@ -2628,7 +2435,7 @@ def dummyStepItem(): StepItem =
 
 data RescueCand {
     MkRescueCand {
-        gp: PinyinPath,
+        gp: BeamPath PinyinBoundary,
         gpSt: RwkvState,
         e1: LatticeEdge,
         e2: LatticeEdge,
@@ -2943,11 +2750,11 @@ def collectEdgeChains(
 def extendPinyinLayer(
     end: Int,
     lattice: Vec (Vec LatticeEdge),
-    layers: Vec (Vec PinyinPath),
+    layers: Vec (Vec (BeamPath PinyinBoundary)),
     layersLen: Int,
     decoder: PinyinDecoder,
     includePrefixEdges: Bool,
-): Vec PinyinPath = {
+): Vec (BeamPath PinyinBoundary) = {
     let endEdges = vecGetOr(lattice, end, vecNew());
     if (vecIsEmpty(endEdges)) vecNew()
     else {
@@ -3343,7 +3150,7 @@ def extendPinyinLayer(
 
             vecSortBy(steps, dummyStepItem(), (a: StepItem, b: StepItem) -> cmpFloatDesc(a.score, b.score));
 
-            let nextPaths: Vec PinyinPath = vecWithCap(beamWidth());
+            let nextPaths: Vec (BeamPath PinyinBoundary) = vecWithCap(beamWidth());
             let seenTexts: StrMap Bool = strMapNew();
             let sti = cellNew(0);
             while (cellGet(sti) < vecLen(steps) && vecLen(nextPaths) < beamWidth()) {
@@ -3359,14 +3166,14 @@ def extendPinyinLayer(
                                     let est = neuralEstimateLatinLogp(nv, step.parentSt, step.text);
                                     let (lp, st) = neuralScoreAndStepLatin(nv, step.parentSt, step.text, true);
                                     cellSet(scoreCell, cellGet(scoreCell) - est + lp);
-                                    PathReady(st)
+                                    BeamReady(st)
                                 } else {
-                                    PathPendingChar {
+                                    BeamPendingChar {
                                         parent: step.parentSt,
                                         tok: neuralCharToToken(nv, step.cp),
                                     }
                                 },
-                            None -> PathReady(step.parentSt),
+                            None -> BeamReady(step.parentSt),
                         };
                     let boundaries = vecClone(step.parent.boundaries, dummyBoundary());
                     vecPush(
@@ -3381,11 +3188,11 @@ def extendPinyinLayer(
                     );
                     vecPush(
                         nextPaths,
-                        MkPinyinPath {
+                        MkBeamPath {
                             text: fullText,
                             score: cellGet(scoreCell),
                             boundaries: boundaries,
-                            pathState: cellNew(pathState),
+                            state: cellNew(pathState),
                             anyCorrected: step.parent.anyCorrected || !isExactCorr(step.correction),
                         },
                     )
@@ -3651,11 +3458,11 @@ def extendPinyinLayer(
                             );
                             vecPush(
                                 nextPaths,
-                                MkPinyinPath {
+                                MkBeamPath {
                                     text: fullText,
                                     score: exactScore,
                                     boundaries: boundaries,
-                                    pathState: cellNew(PathPendingChar {
+                                    state: cellNew(BeamPendingChar {
                                         parent: stAfterC1,
                                         tok: neuralCharToToken(nv, r.c2),
                                     }),
@@ -3785,11 +3592,11 @@ def extendPinyinLayer(
                                                             };
                                                             let lastCh = vecGetOr(chars, cLen - 1, 0);
                                                             let ps =
-                                                                if (cLen == 1) PathPendingChar { parent: gpSt, tok: neuralCharToToken(nv, lastCh) }
-                                                                else PathPendingChar { parent: st, tok: neuralCharToToken(nv, lastCh) };
+                                                                if (cLen == 1) BeamPendingChar { parent: gpSt, tok: neuralCharToToken(nv, lastCh) }
+                                                                else BeamPendingChar { parent: st, tok: neuralCharToToken(nv, lastCh) };
                                                             (cellGet(accLp), ps)
                                                         },
-                                                        None -> (-2.0 * intToFloat(cLen), PathReady(gpSt)),
+                                                        None -> (-2.0 * intToFloat(cLen), BeamReady(gpSt)),
                                                     };
                                                 let totalScore = gp.score + cellGet(sylSum) + lmSum + userPrior;
                                                 let boundaries = vecClone(gp.boundaries, dummyBoundary());
@@ -3826,11 +3633,11 @@ def extendPinyinLayer(
                                                         vecSet(
                                                             nextPaths,
                                                             cellGet(exIdx),
-                                                            MkPinyinPath {
+                                                            MkBeamPath {
                                                                 text: fullText,
                                                                 score: totalScore,
                                                                 boundaries: boundaries,
-                                                                pathState: cellNew(pathState),
+                                                                state: cellNew(pathState),
                                                                 anyCorrected: cellGet(anyCorr),
                                                             },
                                                         )
@@ -3839,11 +3646,11 @@ def extendPinyinLayer(
                                                     strMapInsert(seenTexts, fullText, true);
                                                     vecPush(
                                                         nextPaths,
-                                                        MkPinyinPath {
+                                                        MkBeamPath {
                                                             text: fullText,
                                                             score: totalScore,
                                                             boundaries: boundaries,
-                                                            pathState: cellNew(pathState),
+                                                            state: cellNew(pathState),
                                                             anyCorrected: cellGet(anyCorr),
                                                         },
                                                     )
@@ -3960,11 +3767,11 @@ def extendPinyinLayer(
                                                                     };
                                                                     let lastCh = vecGetOr(chars, cLen - 1, 0);
                                                                     let ps =
-                                                                        if (cLen == 1) PathPendingChar { parent: gpSt, tok: neuralCharToToken(nv, lastCh) }
-                                                                        else PathPendingChar { parent: st, tok: neuralCharToToken(nv, lastCh) };
+                                                                        if (cLen == 1) BeamPendingChar { parent: gpSt, tok: neuralCharToToken(nv, lastCh) }
+                                                                        else BeamPendingChar { parent: st, tok: neuralCharToToken(nv, lastCh) };
                                                                     (cellGet(accLp), ps)
                                                                 },
-                                                                None -> (-2.0 * intToFloat(cLen), PathReady(gpSt)),
+                                                                None -> (-2.0 * intToFloat(cLen), BeamReady(gpSt)),
                                                             };
                                                         let totalScore = gp.score + cellGet(sylSum) + lmSum;
                                                         let boundaries = vecClone(gp.boundaries, dummyBoundary());
@@ -3991,11 +3798,11 @@ def extendPinyinLayer(
                                                         strMapInsert(seenTexts, fullText, true);
                                                         vecPush(
                                                             nextPaths,
-                                                            MkPinyinPath {
+                                                            MkBeamPath {
                                                                 text: fullText,
                                                                 score: totalScore,
                                                                 boundaries: boundaries,
-                                                                pathState: cellNew(pathState),
+                                                                state: cellNew(pathState),
                                                                 anyCorrected: gp.anyCorrected,
                                                             },
                                                         )
@@ -4013,7 +3820,7 @@ def extendPinyinLayer(
                 }
             } else ();
 
-            vecSortBy(nextPaths, dummyPath(), (a: PinyinPath, b: PinyinPath) -> cmpFloatDesc(a.score, b.score));
+            vecSortBy(nextPaths, dummyPath(), (a: BeamPath PinyinBoundary, b: BeamPath PinyinBoundary) -> cmpFloatDesc(a.score, b.score));
             vecTruncate(nextPaths, beamWidth());
             nextPaths
         }
@@ -4068,9 +3875,9 @@ def buildPinyinCandidates(
     n: Int,
     rawCode: String,
     lattice: Vec (Vec LatticeEdge),
-    layers: Vec (Vec PinyinPath),
+    layers: Vec (Vec (BeamPath PinyinBoundary)),
     decoder: PinyinDecoder,
-): (Vec PinyinCandidate, Vec PinyinPath) = {
+): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) = {
     let out: Vec PinyinCandidate = vecNew();
     let seen: StrMap Bool = strMapNew();
 
@@ -4084,7 +3891,7 @@ def buildPinyinCandidates(
         cellSet(pos, p - 1)
     };
     let bestEndVal = cellGet(bestEnd);
-    let rawFullPaths: Vec PinyinPath =
+    let rawFullPaths: Vec (BeamPath PinyinBoundary) =
         if (bestEndVal > 0) vecGetOr(layers, bestEndVal, vecNew())
         else vecNew();
 
@@ -4118,7 +3925,7 @@ def buildPinyinCandidates(
         && ((vecIsEmpty(decoder.context) && ((rawTopCharLen >= 2 && rawTopCharLen <= 4) || cellGet(hasShortCjk)))
             || cellGet(hasTrailingInitials));
 
-    let rankedVec: Vec (PinyinPath, Float) = vecWithCap(vecLen(rawFullPaths));
+    let rankedVec: Vec (BeamPath PinyinBoundary, Float) = vecWithCap(vecLen(rawFullPaths));
     if (doRerank) {
         let i = cellNew(0);
         while (cellGet(i) < vecLen(rawFullPaths)) {
@@ -4244,7 +4051,7 @@ def buildPinyinCandidates(
         }
     };
 
-    let fullPaths: Vec PinyinPath = vecWithCap(vecLen(rankedVec));
+    let fullPaths: Vec (BeamPath PinyinBoundary) = vecWithCap(vecLen(rankedVec));
     let rawScores: Vec Float = vecWithCap(vecLen(rankedVec));
     let rvi = cellNew(0);
     while (cellGet(rvi) < vecLen(rankedVec)) {
@@ -4792,7 +4599,7 @@ pub def pinyinStreamTrimMemory(s: PinyinStream): Void = {
             let pi = cellNew(keep);
             while (cellGet(pi) < llen) {
                 let p = vecGetOr(layer, cellGet(pi), dummyPath());
-                cellSet(p.pathState, PathEvicted);
+                cellSet(p.state, BeamEvicted);
                 cellSet(pi, cellGet(pi) + 1)
             };
             cellSet(k, kv + 1)
@@ -4800,26 +4607,8 @@ pub def pinyinStreamTrimMemory(s: PinyinStream): Void = {
     }
 }
 
-pub def pinyinStreamLiveStateCount(s: PinyinStream): Int = {
-    let layers = cellGet(s.layers);
-    let cnt = cellNew(0);
-    let li = cellNew(0);
-    while (cellGet(li) < vecLen(layers)) {
-        let layer = vecGetOr(layers, cellGet(li), vecNew());
-        let pi = cellNew(0);
-        while (cellGet(pi) < vecLen(layer)) {
-            let p = vecGetOr(layer, cellGet(pi), dummyPath());
-            match cellGet(p.pathState) {
-                PathReady(_) -> cellSet(cnt, cellGet(cnt) + 1),
-                PathPendingChar { parent: _, tok: _ } -> cellSet(cnt, cellGet(cnt) + 1),
-                PathEvicted -> (),
-            };
-            cellSet(pi, cellGet(pi) + 1)
-        };
-        cellSet(li, cellGet(li) + 1)
-    };
-    cellGet(cnt)
-}
+pub def pinyinStreamLiveStateCount(s: PinyinStream): Int =
+    beamLiveStateCount(cellGet(s.layers))
 
 def computeInitSig(initialState: RwkvState): Int = {
     let scaleHash = strHash(floatToHex16(cellGet(initialState.p1Scale)));
@@ -4837,7 +4626,7 @@ def pinyinStreamRunIncremental(
     isT9: Bool,
     decoder: PinyinDecoder,
     initialState: RwkvState,
-): (Vec PinyinCandidate, Vec PinyinPath) = {
+): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) = {
     let n = vecLen(observations);
     if (n == 0) {
         pinyinStreamClear(s);
@@ -4981,7 +4770,7 @@ def pinyinStreamRunIncremental(
                         if (aligned > 0 && aligned < vecLen(layers)) {
                             let lay = vecGetOr(layers, aligned, vecNew());
                             if (!vecIsEmpty(lay) && !pinyinPathIsEvicted(vecGetOr(lay, 0, dummyPath()))) {
-                                let kept: Vec PinyinPath = vecNew();
+                                let kept: Vec (BeamPath PinyinBoundary) = vecNew();
                                 let pi = cellNew(0);
                                 while (cellGet(pi) < vecLen(lay)) {
                                     let p = vecGetOr(lay, cellGet(pi), dummyPath());
@@ -5002,14 +4791,14 @@ def pinyinStreamRunIncremental(
         vecTruncate(layerSigs, cellGet(keepLayers));
 
         if (vecIsEmpty(layers)) {
-            let rootLayer: Vec PinyinPath = vecWithCap(1);
+            let rootLayer: Vec (BeamPath PinyinBoundary) = vecWithCap(1);
             vecPush(
                 rootLayer,
-                MkPinyinPath {
+                MkBeamPath {
                     text: "",
                     score: 0.0,
                     boundaries: vecNew(),
-                    pathState: cellNew(PathReady(rwkvStateClone(initialState))),
+                    state: cellNew(BeamReady(rwkvStateClone(initialState))),
                     anyCorrected: false,
                 },
             );
@@ -5061,7 +4850,7 @@ def pinyinStreamRunIncremental(
                     let pi = cellNew(keepN);
                     while (cellGet(pi) < llen) {
                         let p = vecGetOr(lay, cellGet(pi), dummyPath());
-                        cellSet(p.pathState, PathEvicted);
+                        cellSet(p.state, BeamEvicted);
                         cellSet(pi, cellGet(pi) + 1)
                     }
                 } else ();
@@ -5129,7 +4918,7 @@ pub def pinyinStreamUpdateAndDecode(
     rawCode: String,
     decoder: PinyinDecoder,
     initialState: RwkvState,
-): (Vec PinyinCandidate, Vec PinyinPath) =
+): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) =
     pinyinStreamRunIncremental(s, observations, rawCode, vecNew(), false, decoder, initialState)
 
 /// T9 9-key Pinyin decode entry point reusing incremental layer caching & locked prefix syllables.
@@ -5140,7 +4929,7 @@ pub def pinyinStreamUpdateAndDecodeT9(
     t9LockedSyls: Vec (Int, String),
     decoder: PinyinDecoder,
     initialState: RwkvState,
-): (Vec PinyinCandidate, Vec PinyinPath) =
+): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) =
     pinyinStreamRunIncremental(s, observations, rawCode, t9LockedSyls, true, decoder, initialState)
 
 pub def decodePinyin(
@@ -5148,7 +4937,7 @@ pub def decodePinyin(
     rawCode: String,
     decoder: PinyinDecoder,
     initialState: RwkvState,
-): (Vec PinyinCandidate, Vec PinyinPath) = {
+): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) = {
     let stream = pinyinStreamNew();
     pinyinStreamUpdateAndDecode(stream, observations, rawCode, decoder, initialState)
 }
@@ -5160,7 +4949,7 @@ pub def decodePinyin(
 /// Compute 26-bit `validNextMask` and 26-key `nextKeyPriors` for Xiaohe Shuangpin touch-keyboard.
 pub def shuangpinNextKeyPriors(
     rawCode: String,
-    topPath: Option PinyinPath,
+    topPath: Option (BeamPath PinyinBoundary),
     dict: PinyinDictView,
     rwkvStartPriors: Option (Vec Float),
 ): (Int, Vec Int) = {
@@ -5346,7 +5135,7 @@ pub def t9SyllableOptions(
     observations: Vec KeyObs,
     t9LockedSyls: Vec (Int, String),
     dict: PinyinDictView,
-    topPaths: Vec PinyinPath,
+    topPaths: Vec (BeamPath PinyinBoundary),
 ): Vec String = {
     let n = vecLen(observations);
     if (n == 0) vecNew()

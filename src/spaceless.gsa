@@ -4,7 +4,6 @@
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
 use std.map.{StrMap, strMapNew, strMapGet, strMapInsert}
-use std.buf.{bufNew, bufPushStr, bufToString}
 use std.str.{intToStr, strStartsWith}
 use std.math.{log, pow}
 use util.{
@@ -19,8 +18,7 @@ use format.{
     bigramBoost, trigramBoost,
 }
 use english.{
-    EnDictView, lookupExact as enLookupExact, lookupWithMorphology, prefixInfo,
-    resolveEnglishDisplay,
+    EnDictView, lookupWithMorphology, prefixInfo,
 }
 use typo.{
     KeyObs, KeyLayout, CorrectionKind, Exact, TouchBoundary, NeighborKey, Transposition,
@@ -35,6 +33,16 @@ use neural.{
     neuralCharToToken, neuralStepToken, neuralScoreNextChar,
     neuralScorePhraseFast, neuralEstimateLatinLogp, neuralScoreAndStepLatin,
 }
+use beam_stream.{
+    BeamPathState, BeamReady, BeamEvicted,
+    BeamPath, MkBeamPath, beamDummyPath, beamPathReadyState, beamPathIsEvicted,
+    beamPushDedup, beamSortAndPrune, beamEvictOldStates, beamLiveStateCount,
+    beamBestReadyState, beamPopFrontLayer, beamJoinStrings,
+}
+use latin_edge.{
+    maxLatinEdgeLen, latinAllAsciiAlpha, latinHasAsciiUpper,
+    latinShouldSkipMidUpper, latinResolveKnownHit, latinLookupUpperAnchored,
+}
 
 // ============================================================================
 // Constants
@@ -42,7 +50,7 @@ use neural.{
 
 def beamWidth(): Int = 8
 def maxCodeLenCap(): Int = 5
-def maxEnLen(): Int = 24
+def maxEnLen(): Int = maxLatinEdgeLen()
 def retainedLayers(): Int = 24
 def fullStateAge(): Int = 5
 def top1StateAge(): Int = 16
@@ -84,15 +92,6 @@ pub data Segment {
     },
 }
 
-pub data SpacelessPath {
-    MkSpacelessPath {
-        text: String,
-        score: Float,
-        boundaries: Vec Boundary,
-        state: Cell (Option RwkvState),
-    },
-}
-
 pub data StablePrefix {
     MkStablePrefix {
         keys: Int,
@@ -103,7 +102,7 @@ pub data StablePrefix {
 
 pub data SpacelessStream {
     MkSpacelessStream {
-        layers: Cell (Vec (Vec SpacelessPath)),
+        layers: Cell (Vec (Vec (BeamPath Boundary))),
         first: Cell Int,
     },
 }
@@ -115,13 +114,7 @@ pub data SpacelessStream {
 def dummyBoundary(): Boundary =
     MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact }
 
-def dummyPath(): SpacelessPath =
-    MkSpacelessPath {
-        text: "",
-        score: 0.0,
-        boundaries: vecNew(),
-        state: cellNew(None),
-    }
+def dummyPath(): BeamPath Boundary = beamDummyPath()
 
 def isExactKind(k: CorrectionKind): Bool =
     match k {
@@ -141,46 +134,6 @@ def isTranspositionKind(k: CorrectionKind): Bool =
         _ -> false,
     }
 
-def isAsciiAlphaByte(b: Int): Bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
-def isAsciiUpperByte(b: Int): Bool = b >= 65 && b <= 90
-
-def isAllAsciiAlpha(s: String): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let ok = cellNew(true);
-    while (cellGet(i) < n && cellGet(ok)) {
-        if (!isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(ok)
-}
-
-def hasAnyAsciiUpper(s: String): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
-        if (isAsciiUpperByte(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(found)
-}
-
-def joinStrings(parts: Vec String, sep: String): String = {
-    let n = vecLen(parts);
-    if (n == 0) ""
-    else {
-        let b = bufNew();
-        let i = cellNew(0);
-        while (cellGet(i) < n) {
-            if (cellGet(i) > 0) bufPushStr(b, sep) else ();
-            bufPushStr(b, vecGetOr(parts, cellGet(i), ""));
-            cellSet(i, cellGet(i) + 1)
-        };
-        bufToString(b)
-    }
-}
-
 def cloneBoundaries(src: Vec Boundary): Vec Boundary = {
     let n = vecLen(src);
     let out = vecWithCap(n + 1);
@@ -193,27 +146,11 @@ def cloneBoundaries(src: Vec Boundary): Vec Boundary = {
     out
 }
 
-def popFrontLayer(layers: Vec (Vec SpacelessPath)): Void = {
-    let n = vecLen(layers);
-    if (n == 0) ()
-    else {
-        let emptyLayer: Vec SpacelessPath = vecNew();
-        let i = cellNew(0);
-        while (cellGet(i) + 1 < n) {
-            let cur = cellGet(i);
-            vecSet(layers, cur, vecGetOr(layers, cur + 1, emptyLayer));
-            cellSet(i, cur + 1)
-        };
-        let _ = vecPop(layers);
-        ()
-    }
-}
-
 // ============================================================================
-// SpacelessPath methods
+// SpacelessPath (BeamPath Boundary) methods
 // ============================================================================
 
-def pathBoundaryIndex(p: SpacelessPath, b: Boundary): Option Int = {
+def pathBoundaryIndex(p: BeamPath Boundary, b: Boundary): Option Int = {
     let lo = cellNew(0);
     let hi = cellNew(vecLen(p.boundaries));
     let d = dummyBoundary();
@@ -233,12 +170,12 @@ def pathBoundaryIndex(p: SpacelessPath, b: Boundary): Option Int = {
     cellGet(found)
 }
 
-pub def pathTailStart(p: SpacelessPath): Int = {
+pub def pathTailStart(p: BeamPath Boundary): Int = {
     let n = vecLen(p.boundaries);
     if (n >= 2) vecGetOr(p.boundaries, n - 2, dummyBoundary()).keys else 0
 }
 
-pub def pathSegments(p: SpacelessPath, keys: Int): Vec Segment = {
+pub def pathSegments(p: BeamPath Boundary, keys: Int): Vec Segment = {
     let out: Vec Segment = vecNew();
     let d = dummyBoundary();
     let start = cellNew(0);
@@ -262,7 +199,7 @@ pub def pathSegments(p: SpacelessPath, keys: Int): Vec Segment = {
     out
 }
 
-pub def pathCorrectionHint(p: SpacelessPath, keys: Int): String = {
+pub def pathCorrectionHint(p: BeamPath Boundary, keys: Int): String = {
     let parts: Vec String = vecNew();
     let d = dummyBoundary();
     let i = cellNew(0);
@@ -279,10 +216,10 @@ pub def pathCorrectionHint(p: SpacelessPath, keys: Int): String = {
             cellSet(done, true)
         }
     };
-    joinStrings(parts, "·")
+    beamJoinStrings(parts, "·")
 }
 
-pub def pathCodeSegments(p: SpacelessPath, code: String): Vec String = {
+pub def pathCodeSegments(p: BeamPath Boundary, code: String): Vec String = {
     let codeLen = strLen(code);
     let groups: Vec String = vecNew();
     let d = dummyBoundary();
@@ -307,7 +244,7 @@ pub def pathCodeSegments(p: SpacelessPath, code: String): Vec String = {
 }
 
 // ============================================================================
-// SpacelessStream lifecycle & queries
+// SpacelessStream lifecycle & queries (delegating to shared `beam_stream`)
 // ============================================================================
 
 pub def streamNew(): SpacelessStream =
@@ -321,68 +258,20 @@ pub def streamClear(s: SpacelessStream): Void = {
     cellSet(s.first, 0)
 }
 
-def streamEvictOldStates(s: SpacelessStream, fullAge: Int, top1Age: Int): Void = {
-    let layers = cellGet(s.layers);
-    let len = vecLen(layers);
-    let emptyLayer: Vec SpacelessPath = vecNew();
-    let dPath = dummyPath();
-    let idx = cellNew(0);
-    while (cellGet(idx) < len) {
-        let i = cellGet(idx);
-        let age = if (len > 1 + i) len - (1 + i) else 0;
-        let layer = vecGetOr(layers, i, emptyLayer);
-        if (age > top1Age) {
-            let j = cellNew(0);
-            while (cellGet(j) < vecLen(layer)) {
-                let p = vecGetOr(layer, cellGet(j), dPath);
-                cellSet(p.state, None);
-                cellSet(j, cellGet(j) + 1)
-            }
-        } else if (age > fullAge) {
-            let j = cellNew(1);
-            while (cellGet(j) < vecLen(layer)) {
-                let p = vecGetOr(layer, cellGet(j), dPath);
-                cellSet(p.state, None);
-                cellSet(j, cellGet(j) + 1)
-            }
-        } else ();
-        cellSet(idx, i + 1)
-    }
-}
-
 pub def streamTrimMemory(s: SpacelessStream): Void = {
     let layers = cellGet(s.layers);
     if (vecLen(layers) <= 1) {
         cellSet(s.layers, vecNew());
         cellSet(s.first, 0)
     } else {
-        streamEvictOldStates(s, 4, 8)
+        beamEvictOldStates(layers, 0, 4, 4, 8, 0)
     }
 }
 
-pub def streamLiveStateCount(s: SpacelessStream): Int = {
-    let layers = cellGet(s.layers);
-    let emptyLayer: Vec SpacelessPath = vecNew();
-    let dPath = dummyPath();
-    let cnt = cellNew(0);
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(layers)) {
-        let layer = vecGetOr(layers, cellGet(i), emptyLayer);
-        let j = cellNew(0);
-        while (cellGet(j) < vecLen(layer)) {
-            let p = vecGetOr(layer, cellGet(j), dPath);
-            match cellGet(p.state) {
-                Some(_) -> cellSet(cnt, cellGet(cnt) + 1),
-                None -> (),
-            };
-            cellSet(j, cellGet(j) + 1)
-        };
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(cnt)
-}
+pub def streamLiveStateCount(s: SpacelessStream): Int =
+    beamLiveStateCount(cellGet(s.layers))
 
-def streamLayer(s: SpacelessStream, pos: Int): Vec SpacelessPath = {
+def streamLayer(s: SpacelessStream, pos: Int): Vec (BeamPath Boundary) = {
     let first = cellGet(s.first);
     let layers = cellGet(s.layers);
     if (pos < first) {
@@ -393,36 +282,19 @@ def streamLayer(s: SpacelessStream, pos: Int): Vec SpacelessPath = {
     }
 }
 
-pub def streamPaths(s: SpacelessStream): Vec SpacelessPath = {
+pub def streamPaths(s: SpacelessStream): Vec (BeamPath Boundary) = {
     let layers = cellGet(s.layers);
     let n = vecLen(layers);
     if (n == 0) vecNew() else vecGetOr(layers, n - 1, vecNew())
 }
 
-pub def streamBestState(s: SpacelessStream): Option RwkvState = {
-    let layers = cellGet(s.layers);
-    let emptyLayer: Vec SpacelessPath = vecNew();
-    let dPath = dummyPath();
-    let i = cellNew(vecLen(layers) - 1);
-    let found: Cell (Option RwkvState) = cellNew(None);
-    while (cellGet(i) >= 0 && match cellGet(found) { None -> true, Some(_) -> false }) {
-        let layer = vecGetOr(layers, cellGet(i), emptyLayer);
-        if (vecLen(layer) > 0) {
-            let p = vecGetOr(layer, 0, dPath);
-            match cellGet(p.state) {
-                Some(st) -> cellSet(found, Some(st)),
-                None -> (),
-            }
-        } else ();
-        cellSet(i, cellGet(i) - 1)
-    };
-    cellGet(found)
-}
+pub def streamBestState(s: SpacelessStream): Option RwkvState =
+    beamBestReadyState(cellGet(s.layers))
 
 pub def streamPreview(s: SpacelessStream, code: String): String = {
     let layers = cellGet(s.layers);
     let first = cellGet(s.first);
-    let emptyLayer: Vec SpacelessPath = vecNew();
+    let emptyLayer: Vec (BeamPath Boundary) = vecNew();
     let dPath = dummyPath();
     let i = cellNew(vecLen(layers) - 1);
     let found: Cell (Option String) = cellNew(None);
@@ -445,7 +317,7 @@ pub def streamPreview(s: SpacelessStream, code: String): String = {
 
 pub def streamSegmentedCode(s: SpacelessStream, code: String): String = {
     let layers = cellGet(s.layers);
-    let emptyLayer: Vec SpacelessPath = vecNew();
+    let emptyLayer: Vec (BeamPath Boundary) = vecNew();
     let dPath = dummyPath();
     let i = cellNew(vecLen(layers) - 1);
     let found: Cell (Option String) = cellNew(None);
@@ -453,7 +325,7 @@ pub def streamSegmentedCode(s: SpacelessStream, code: String): String = {
         let layer = vecGetOr(layers, cellGet(i), emptyLayer);
         if (vecLen(layer) > 0) {
             let best = vecGetOr(layer, 0, dPath);
-            cellSet(found, Some(joinStrings(pathCodeSegments(best, code), "·")))
+            cellSet(found, Some(beamJoinStrings(pathCodeSegments(best, code), "·")))
         } else ();
         cellSet(i, cellGet(i) - 1)
     };
@@ -494,7 +366,7 @@ pub def streamTakeStablePrefix(
                     Some((w, _)) -> w >= 24000,
                     None -> false,
                 };
-                if (hasAnyAsciiUpper(slice) || userStoreHasEnglishPrefix(user, lower) || dictPref) {
+                if (latinHasAsciiUpper(slice) || userStoreHasEnglishPrefix(user, lower) || dictPref) {
                     cellSet(blockedByEnglish, true)
                 } else ()
             } else ();
@@ -582,16 +454,16 @@ pub def streamTakeStablePrefix(
 
                     let layers = cellGet(s.layers);
                     while (cellGet(s.first) < boundary.keys) {
-                        popFrontLayer(layers);
+                        beamPopFrontLayer(layers);
                         cellSet(s.first, cellGet(s.first) + 1)
                     };
                     cellSet(s.first, cellGet(s.first) - boundary.keys);
 
                     let li = cellNew(0);
-                    let emptyLayer: Vec SpacelessPath = vecNew();
+                    let emptyLayer: Vec (BeamPath Boundary) = vecNew();
                     while (cellGet(li) < vecLen(layers)) {
                         let layer = vecGetOr(layers, cellGet(li), emptyLayer);
-                        let keptPaths: Vec SpacelessPath = vecNew();
+                        let keptPaths: Vec (BeamPath Boundary) = vecNew();
                         let pi = cellNew(0);
                         while (cellGet(pi) < vecLen(layer)) {
                             let p = vecGetOr(layer, cellGet(pi), dPath);
@@ -610,11 +482,12 @@ pub def streamTakeStablePrefix(
                                         });
                                         cellSet(j, cellGet(j) + 1)
                                     };
-                                    vecPush(keptPaths, MkSpacelessPath {
+                                    vecPush(keptPaths, MkBeamPath {
                                         text: newText,
                                         score: p.score - scoreBase,
                                         boundaries: newBounds,
                                         state: p.state,
+                                        anyCorrected: p.anyCorrected,
                                     })
                                 },
                                 _ -> (),
@@ -642,7 +515,7 @@ pub def streamTakeStablePrefix(
 
 data BeamStep {
     MkBeamStep {
-        parent: SpacelessPath,
+        parent: BeamPath Boundary,
         parentPos: Int,
         parentIdx: Int,
         text: String,
@@ -709,7 +582,7 @@ def streamExtend(
     decoder: SpacelessDecoder,
     observations: Vec KeyObs,
     end: Int,
-): Vec SpacelessPath = {
+): Vec (BeamPath Boundary) = {
     let steps: Vec BeamStep = vecNew();
     let maxCodeLen = schemaMaxCodeLen(decoder.config.schema);
     let dummyObs = keyObsPhysical(97, intToI64(0));
@@ -876,7 +749,7 @@ def streamExtend(
                                 while (cellGet(pi) < vecLen(parents)) {
                                     let parentIdx = cellGet(pi);
                                     let parent = vecGetOr(parents, parentIdx, dPath);
-                                    match cellGet(parent.state) {
+                                    match beamPathReadyState(parent) {
                                         Some(parentState) -> {
                                             let contextualBias = cellNew(cellGet(bias));
                                             let (prev1Opt, prev2Opt) = lastTwoContextChars(parent.text, decoder.context);
@@ -976,7 +849,7 @@ def streamExtend(
             let parents = streamLayer(s, parentPos);
             if (!vecIsEmpty(parents)) {
                 let rawSlice = strSlice(decoder.rawCode, parentPos, end);
-                if (isAllAsciiAlpha(rawSlice)) {
+                if (latinAllAsciiAlpha(rawSlice)) {
                     let hasUpper = cellNew(false);
                     let oi = cellNew(parentPos);
                     while (cellGet(oi) < end && !cellGet(hasUpper)) {
@@ -985,96 +858,51 @@ def streamExtend(
                     };
                     let startsUpper = vecGetOr(observations, parentPos, dummyObs).isUpper;
                     let lower = strToLowerAscii(rawSlice);
-                    let skipMidUpper = if (cellGet(hasUpper) && !startsUpper) {
-                        let knownU = match userStoreLookupEnglishExact(decoder.user, lower) {
-                            Some(_) -> true,
-                            None -> false,
-                        };
-                        let knownD = match enLookupExact(decoder.english, lower) {
-                            Some(_) -> true,
-                            None -> false,
-                        };
-                        !knownU && !knownD
-                    } else {
-                        false
-                    };
-                    if (!skipMidUpper) {
-                        let userHit = userStoreLookupEnglishExact(decoder.user, lower);
-                        let dictHit = if (len >= 2 || startsUpper) {
-                            lookupWithMorphology(decoder.english, lower)
-                        } else {
-                            None
-                        };
+                    if (!latinShouldSkipMidUpper(decoder.english, decoder.user, lower, cellGet(hasUpper), startsUpper)) {
                         let latinCand: Option (String, Float) = if (startsUpper) {
-                            let isKnown = match (userHit, dictHit) {
-                                (None, None) -> false,
-                                _ -> true,
-                            };
+                            let (isKnown, _) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
                             let bonus = if (isKnown) 3.5 else 1.8;
                             if (isKnown || len >= 2 || end == strLen(decoder.rawCode)) {
                                 Some((rawSlice, 1.2 * intToFloat(len) + bonus))
                             } else {
                                 None
                             }
-                        } else if (len >= 2 && match (userHit, dictHit) { (None, None) -> false, _ -> true }) {
-                            let isUser = match userHit {
-                                Some(_) -> true,
-                                None -> false,
-                            };
-                            let weight = match userHit {
-                                Some((_, cnt)) -> {
-                                    let dictW = match dictHit {
-                                        Some(h) -> h.weight,
-                                        None -> 46000,
+                        } else if (len >= 2) {
+                            let userHit = userStoreLookupEnglishExact(decoder.user, lower);
+                            let dictHit = lookupWithMorphology(decoder.english, lower);
+                            match latinResolveKnownHit(rawSlice, userHit, dictHit, 46000, 52000, 1200) {
+                                None -> None,
+                                Some(hit) -> {
+                                    let wubiHasExact = if (len <= maxCodeLen) {
+                                        match packedFromAscii(lower) {
+                                            Some(c) -> !vecIsEmpty(lookupExact(decoder.dict, c, false)),
+                                            None -> false,
+                                        }
+                                    } else {
+                                        false
                                     };
-                                    minInt(maxInt(dictW, 52000) + minInt(cnt, 10) * 1200, 65535)
+                                    let coldAllowed = if (len > maxCodeLen) {
+                                        hit.weight >= 36000
+                                    } else {
+                                        len >= 3 && parentPos == 0 && !wubiHasExact && hit.weight >= 42000
+                                    };
+                                    if (!cellGet(hasUpper) && !hit.isUser && !coldAllowed) {
+                                        None
+                                    } else {
+                                        let wPrior = (intToFloat(hit.weight) / 65535.0) * 1.2
+                                            + if (hit.isUser) 1.35 + 0.45 * log(intToFloat(hit.userCnt) + 1.0) else 0.0;
+                                        let lenPrior = if (len > maxCodeLen) {
+                                            0.55 * intToFloat(len)
+                                        } else {
+                                            0.25 * intToFloat(len)
+                                        };
+                                        let switchCost = if (cellGet(hasUpper)) 0.0
+                                            else if (hit.isUser && len <= maxCodeLen && wubiHasExact) 2.55
+                                            else if (parentPos > 0 && !hit.isUser) 2.25
+                                            else 1.85;
+                                        Some((hit.display, lenPrior + wPrior - switchCost))
+                                    }
                                 },
-                                None -> match dictHit {
-                                    Some(h) -> h.weight,
-                                    None -> 0,
-                                },
-                            };
-                            let wubiHasExact = if (len <= maxCodeLen) {
-                                match packedFromAscii(lower) {
-                                    Some(c) -> !vecIsEmpty(lookupExact(decoder.dict, c, false)),
-                                    None -> false,
-                                }
-                            } else {
-                                false
-                            };
-                            let coldAllowed = if (len > maxCodeLen) {
-                                weight >= 36000
-                            } else {
-                                len >= 3 && parentPos == 0 && !wubiHasExact && weight >= 42000
-                            };
-                            if (!cellGet(hasUpper) && !isUser && !coldAllowed) {
-                                None
-                            } else {
-                                let uDisp = match userHit {
-                                    Some((d, _)) -> Some(d),
-                                    None -> None,
-                                };
-                                let dDisp = match dictHit {
-                                    Some(h) -> Some(h.display),
-                                    None -> None,
-                                };
-                                let display = resolveEnglishDisplay(rawSlice, uDisp, dDisp);
-                                let userCnt = match userHit {
-                                    Some((_, cnt)) -> cnt,
-                                    None -> 0,
-                                };
-                                let wPrior = (intToFloat(weight) / 65535.0) * 1.2
-                                    + if (isUser) 1.35 + 0.45 * log(intToFloat(userCnt) + 1.0) else 0.0;
-                                let lenPrior = if (len > maxCodeLen) {
-                                    0.55 * intToFloat(len)
-                                } else {
-                                    0.25 * intToFloat(len)
-                                };
-                                let switchCost = if (cellGet(hasUpper)) 0.0
-                                    else if (isUser && len <= maxCodeLen && wubiHasExact) 2.55
-                                    else if (parentPos > 0 && !isUser) 2.25
-                                    else 1.85;
-                                Some((display, lenPrior + wPrior - switchCost))
                             }
                         } else {
                             None
@@ -1088,7 +916,7 @@ def streamExtend(
                                 while (cellGet(pi) < vecLen(parents)) {
                                     let parentIdx = cellGet(pi);
                                     let parent = vecGetOr(parents, parentIdx, dPath);
-                                    match cellGet(parent.state) {
+                                    match beamPathReadyState(parent) {
                                         Some(parentState) -> {
                                             let est = neuralEstimateLatinLogp(decoder.model, parentState, display);
                                             vecPush(steps, MkBeamStep {
@@ -1136,7 +964,7 @@ def streamExtend(
     while (cellGet(ri) < refineLimit) {
         let step = vecGetOr(steps, cellGet(ri), dStep);
         if (!step.isLatin && step.nChars >= 2) {
-            match cellGet(step.parent.state) {
+            match beamPathReadyState(step.parent) {
                 Some(parentState) -> {
                     let cacheKey = intToStr(step.parentPos) + ":" + intToStr(step.parentIdx) + ":" + intToStr(step.firstCp);
                     let stateAfterC1 = match strMapGet(prefixCache, cacheKey) {
@@ -1173,12 +1001,12 @@ def streamExtend(
         if (eb > ea) 1 else if (eb < ea) -1 else 0
     });
 
-    // 4. Materialize top paths and deduplicate by text
-    let paths: Vec SpacelessPath = vecWithCap(refineLimit);
+    // 4. Materialize top paths and deduplicate by text via shared `beam_stream`
+    let paths: Vec (BeamPath Boundary) = vecWithCap(refineLimit);
     let ti = cellNew(0);
     while (cellGet(ti) < vecLen(topSteps)) {
         let step = vecGetOr(topSteps, cellGet(ti), dStep);
-        match cellGet(step.parent.state) {
+        match beamPathReadyState(step.parent) {
             Some(parentState) -> {
                 let score = cellNew(step.parent.score + step.bias);
                 let newState = if (step.isLatin) {
@@ -1216,42 +1044,21 @@ def streamExtend(
                     code: step.code,
                     correction: step.correction,
                 });
-                let newPath = MkSpacelessPath {
+                let newPath = MkBeamPath {
                     text: newText,
                     score: cellGet(score),
                     boundaries: newBounds,
-                    state: cellNew(Some(newState)),
+                    state: cellNew(BeamReady(newState)),
+                    anyCorrected: step.parent.anyCorrected || !isExactKind(step.correction),
                 };
-                // Deduplicate by text, keeping higher score
-                let foundIdx = cellNew(-1);
-                let pi = cellNew(0);
-                while (cellGet(pi) < vecLen(paths) && cellGet(foundIdx) < 0) {
-                    if (vecGetOr(paths, cellGet(pi), dPath).text == newText) {
-                        cellSet(foundIdx, cellGet(pi))
-                    } else ();
-                    cellSet(pi, cellGet(pi) + 1)
-                };
-                if (cellGet(foundIdx) >= 0) {
-                    let ex = vecGetOr(paths, cellGet(foundIdx), dPath);
-                    if (newPath.score > ex.score) {
-                        vecSet(paths, cellGet(foundIdx), newPath)
-                    } else ()
-                } else {
-                    vecPush(paths, newPath)
-                }
+                beamPushDedup(paths, newPath)
             },
             None -> (),
         };
         cellSet(ti, cellGet(ti) + 1)
     };
 
-    vecSortBy(paths, dPath, (a: SpacelessPath, b: SpacelessPath) -> {
-        if (b.score > a.score) 1 else if (b.score < a.score) -1 else 0
-    });
-    while (vecLen(paths) > beamWidth()) {
-        let _ = vecPop(paths);
-        ()
-    };
+    beamSortAndPrune(paths, beamWidth());
     paths
 }
 
@@ -1269,7 +1076,7 @@ pub def streamUpdate(
     };
 
     let dPath = dummyPath();
-    let emptyLayer: Vec SpacelessPath = vecNew();
+    let emptyLayer: Vec (BeamPath Boundary) = vecNew();
     let needTailRebuild = if (cellGet(s.first) == 0 && vecLen(layers) > 1 && cellGet(s.first) + vecLen(layers) <= obsLen) {
         let foundMissing = cellNew(false);
         let nLayers = vecLen(layers);
@@ -1280,10 +1087,7 @@ pub def streamUpdate(
             let j = cellNew(1);
             while (cellGet(j) < vecLen(layer) && !cellGet(foundMissing)) {
                 let p = vecGetOr(layer, cellGet(j), dPath);
-                match cellGet(p.state) {
-                    None -> cellSet(foundMissing, true),
-                    Some(_) -> (),
-                };
+                if (beamPathIsEvicted(p)) cellSet(foundMissing, true) else ();
                 cellSet(j, cellGet(j) + 1)
             };
             cellSet(i, cellGet(i) - 1)
@@ -1298,12 +1102,13 @@ pub def streamUpdate(
         || needTailRebuild) {
         cellSet(s.first, 0);
         vecClear(layers);
-        let rootLayer: Vec SpacelessPath = vecWithCap(1);
-        vecPush(rootLayer, MkSpacelessPath {
+        let rootLayer: Vec (BeamPath Boundary) = vecWithCap(1);
+        vecPush(rootLayer, MkBeamPath {
             text: "",
             score: 0.0,
             boundaries: vecNew(),
-            state: cellNew(Some(rwkvStateClone(initial))),
+            state: cellNew(BeamReady(rwkvStateClone(initial))),
+            anyCorrected: false,
         });
         vecPush(layers, rootLayer)
     } else ();
@@ -1314,10 +1119,10 @@ pub def streamUpdate(
         let next = streamExtend(s, decoder, observations, end);
         vecPush(layers, next);
         if (vecLen(layers) > retainedLayers()) {
-            popFrontLayer(layers);
+            beamPopFrontLayer(layers);
             cellSet(s.first, cellGet(s.first) + 1)
         } else ();
         cellSet(endCell, end + 1)
     };
-    streamEvictOldStates(s, fullStateAge(), top1StateAge())
+    beamEvictOldStates(layers, 0, fullStateAge(), fullStateAge(), top1StateAge(), 0)
 }
