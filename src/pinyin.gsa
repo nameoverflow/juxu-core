@@ -59,7 +59,7 @@ use neural.{
 }
 use beam_stream.{
     BeamPathState, BeamReady, BeamPendingChar, BeamEvicted,
-    BeamPath, MkBeamPath, beamDummyPath, beamPathReadyState, beamPathIsEvicted,
+    BeamPath, BeamBoundary, beamDummyPath, beamPathReadyState, beamPathIsEvicted,
     beamMaterializePathsBatch, beamMaterializeMultiLayersBatch,
     beamLiveStateCount,
 }
@@ -396,7 +396,16 @@ def dummyBoundary(): PinyinBoundary =
         correction: Exact,
     }
 
-def dummyPath(): BeamPath PinyinBoundary = beamDummyPath()
+pub type PinyinPath = BeamPath PinyinBoundary
+
+pub instance BeamBoundary PinyinBoundary {
+    def boundaryKeys(b: PinyinBoundary): Int = b.keys
+    def boundaryTextBytes(b: PinyinBoundary): Int = b.textBytes
+    def boundaryCorrection(b: PinyinBoundary): CorrectionKind = b.correction
+    def boundaryDummy(): PinyinBoundary = dummyBoundary()
+}
+
+def dummyPath(): PinyinPath = beamDummyPath()
 
 pub def pinyinPathReadyState(p: BeamPath PinyinBoundary): Option RwkvState =
     beamPathReadyState(p)
@@ -3188,7 +3197,7 @@ def extendPinyinLayer(
                     );
                     vecPush(
                         nextPaths,
-                        MkBeamPath {
+                        BeamPath {
                             text: fullText,
                             score: cellGet(scoreCell),
                             boundaries: boundaries,
@@ -3458,7 +3467,7 @@ def extendPinyinLayer(
                             );
                             vecPush(
                                 nextPaths,
-                                MkBeamPath {
+                                BeamPath {
                                     text: fullText,
                                     score: exactScore,
                                     boundaries: boundaries,
@@ -3633,7 +3642,7 @@ def extendPinyinLayer(
                                                         vecSet(
                                                             nextPaths,
                                                             cellGet(exIdx),
-                                                            MkBeamPath {
+                                                            BeamPath {
                                                                 text: fullText,
                                                                 score: totalScore,
                                                                 boundaries: boundaries,
@@ -3646,7 +3655,7 @@ def extendPinyinLayer(
                                                     strMapInsert(seenTexts, fullText, true);
                                                     vecPush(
                                                         nextPaths,
-                                                        MkBeamPath {
+                                                        BeamPath {
                                                             text: fullText,
                                                             score: totalScore,
                                                             boundaries: boundaries,
@@ -3798,7 +3807,7 @@ def extendPinyinLayer(
                                                         strMapInsert(seenTexts, fullText, true);
                                                         vecPush(
                                                             nextPaths,
-                                                            MkBeamPath {
+                                                            BeamPath {
                                                                 text: fullText,
                                                                 score: totalScore,
                                                                 boundaries: boundaries,
@@ -4794,7 +4803,7 @@ def pinyinStreamRunIncremental(
             let rootLayer: Vec (BeamPath PinyinBoundary) = vecWithCap(1);
             vecPush(
                 rootLayer,
-                MkBeamPath {
+                BeamPath {
                     text: "",
                     score: 0.0,
                     boundaries: vecNew(),

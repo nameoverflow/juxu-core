@@ -35,7 +35,9 @@ use neural.{
 }
 use beam_stream.{
     BeamPathState, BeamReady, BeamEvicted,
-    BeamPath, MkBeamPath, beamDummyPath, beamPathReadyState, beamPathIsEvicted,
+    BeamPath, EvictPolicy, BeamBoundary,
+    beamDummyPath, beamPathReadyState, beamPathIsEvicted,
+    beamBoundaryIndex, beamPathTailStart, beamLayerOffset, beamStreamPreview,
     beamPushDedup, beamSortAndPrune, beamEvictOldStates, beamLiveStateCount,
     beamBestReadyState, beamPopFrontLayer, beamJoinStrings,
 }
@@ -92,6 +94,15 @@ pub data Segment {
     },
 }
 
+pub type SpacelessPath = BeamPath Boundary
+
+pub instance BeamBoundary Boundary {
+    def boundaryKeys(b: Boundary): Int = b.keys
+    def boundaryTextBytes(b: Boundary): Int = b.textBytes
+    def boundaryCorrection(b: Boundary): CorrectionKind = b.correction
+    def boundaryDummy(): Boundary = dummyBoundary()
+}
+
 pub data StablePrefix {
     MkStablePrefix {
         keys: Int,
@@ -102,7 +113,7 @@ pub data StablePrefix {
 
 pub data SpacelessStream {
     MkSpacelessStream {
-        layers: Cell (Vec (Vec (BeamPath Boundary))),
+        layers: Cell (Vec (Vec SpacelessPath)),
         first: Cell Int,
     },
 }
@@ -114,7 +125,7 @@ pub data SpacelessStream {
 def dummyBoundary(): Boundary =
     MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact }
 
-def dummyPath(): BeamPath Boundary = beamDummyPath()
+def dummyPath(): SpacelessPath = beamDummyPath()
 
 def isExactKind(k: CorrectionKind): Bool =
     match k {
@@ -147,33 +158,14 @@ def cloneBoundaries(src: Vec Boundary): Vec Boundary = {
 }
 
 // ============================================================================
-// SpacelessPath (BeamPath Boundary) methods
+// SpacelessPath (`BeamPath Boundary`) methods via `BeamBoundary` concept
 // ============================================================================
 
-def pathBoundaryIndex(p: BeamPath Boundary, b: Boundary): Option Int = {
-    let lo = cellNew(0);
-    let hi = cellNew(vecLen(p.boundaries));
-    let d = dummyBoundary();
-    let found: Cell (Option Int) = cellNew(None);
-    while (cellGet(lo) < cellGet(hi) && match cellGet(found) { None -> true, Some(_) -> false }) {
-        let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2;
-        let cur = vecGetOr(p.boundaries, mid, d);
-        if (cur.keys == b.keys) {
-            if (cur.textBytes == b.textBytes) cellSet(found, Some(mid))
-            else cellSet(lo, cellGet(hi))
-        } else if (cur.keys < b.keys) {
-            cellSet(lo, mid + 1)
-        } else {
-            cellSet(hi, mid)
-        }
-    };
-    cellGet(found)
-}
+def pathBoundaryIndex(p: SpacelessPath, b: Boundary): Option Int =
+    beamBoundaryIndex(p, b.keys, b.textBytes)
 
-pub def pathTailStart(p: BeamPath Boundary): Int = {
-    let n = vecLen(p.boundaries);
-    if (n >= 2) vecGetOr(p.boundaries, n - 2, dummyBoundary()).keys else 0
-}
+pub def pathTailStart(p: SpacelessPath): Int =
+    beamPathTailStart(p)
 
 pub def pathSegments(p: BeamPath Boundary, keys: Int): Vec Segment = {
     let out: Vec Segment = vecNew();
@@ -264,25 +256,22 @@ pub def streamTrimMemory(s: SpacelessStream): Void = {
         cellSet(s.layers, vecNew());
         cellSet(s.first, 0)
     } else {
-        beamEvictOldStates(layers, 0, 4, 4, 8, 0)
+        beamEvictOldStates(layers, 0, EvictPolicy { fullAge: 4, top2Age: 4, top1Age: 8, checkpointStride: 0 })
     }
 }
 
 pub def streamLiveStateCount(s: SpacelessStream): Int =
     beamLiveStateCount(cellGet(s.layers))
 
-def streamLayer(s: SpacelessStream, pos: Int): Vec (BeamPath Boundary) = {
-    let first = cellGet(s.first);
+def streamLayer(s: SpacelessStream, pos: Int): Vec SpacelessPath = {
     let layers = cellGet(s.layers);
-    if (pos < first) {
-        vecNew()
-    } else {
-        let index = pos - first;
-        if (index < vecLen(layers)) vecGetOr(layers, index, vecNew()) else vecNew()
+    match beamLayerOffset(pos, cellGet(s.first), vecLen(layers)) {
+        Some(idx) -> vecGetOr(layers, idx, vecNew()),
+        None -> vecNew(),
     }
 }
 
-pub def streamPaths(s: SpacelessStream): Vec (BeamPath Boundary) = {
+pub def streamPaths(s: SpacelessStream): Vec SpacelessPath = {
     let layers = cellGet(s.layers);
     let n = vecLen(layers);
     if (n == 0) vecNew() else vecGetOr(layers, n - 1, vecNew())
@@ -291,29 +280,8 @@ pub def streamPaths(s: SpacelessStream): Vec (BeamPath Boundary) = {
 pub def streamBestState(s: SpacelessStream): Option RwkvState =
     beamBestReadyState(cellGet(s.layers))
 
-pub def streamPreview(s: SpacelessStream, code: String): String = {
-    let layers = cellGet(s.layers);
-    let first = cellGet(s.first);
-    let emptyLayer: Vec (BeamPath Boundary) = vecNew();
-    let dPath = dummyPath();
-    let i = cellNew(vecLen(layers) - 1);
-    let found: Cell (Option String) = cellNew(None);
-    while (cellGet(i) >= 0 && match cellGet(found) { None -> true, Some(_) -> false }) {
-        let idx = cellGet(i);
-        let layer = vecGetOr(layers, idx, emptyLayer);
-        if (vecLen(layer) > 0) {
-            let best = vecGetOr(layer, 0, dPath);
-            let tailStart = first + idx;
-            let tail = if (tailStart < strLen(code)) strSlice(code, tailStart, strLen(code)) else "";
-            cellSet(found, Some(best.text + tail))
-        } else ();
-        cellSet(i, idx - 1)
-    };
-    match cellGet(found) {
-        Some(t) -> t,
-        None -> code,
-    }
-}
+pub def streamPreview(s: SpacelessStream, code: String): String =
+    beamStreamPreview(cellGet(s.layers), cellGet(s.first), code)
 
 pub def streamSegmentedCode(s: SpacelessStream, code: String): String = {
     let layers = cellGet(s.layers);
@@ -482,7 +450,7 @@ pub def streamTakeStablePrefix(
                                         });
                                         cellSet(j, cellGet(j) + 1)
                                     };
-                                    vecPush(keptPaths, MkBeamPath {
+                                    vecPush(keptPaths, BeamPath {
                                         text: newText,
                                         score: p.score - scoreBase,
                                         boundaries: newBounds,
@@ -1044,7 +1012,7 @@ def streamExtend(
                     code: step.code,
                     correction: step.correction,
                 });
-                let newPath = MkBeamPath {
+                let newPath = BeamPath {
                     text: newText,
                     score: cellGet(score),
                     boundaries: newBounds,
@@ -1103,7 +1071,7 @@ pub def streamUpdate(
         cellSet(s.first, 0);
         vecClear(layers);
         let rootLayer: Vec (BeamPath Boundary) = vecWithCap(1);
-        vecPush(rootLayer, MkBeamPath {
+        vecPush(rootLayer, BeamPath {
             text: "",
             score: 0.0,
             boundaries: vecNew(),
@@ -1124,5 +1092,10 @@ pub def streamUpdate(
         } else ();
         cellSet(endCell, end + 1)
     };
-    beamEvictOldStates(layers, 0, fullStateAge(), fullStateAge(), top1StateAge(), 0)
+    beamEvictOldStates(layers, 0, EvictPolicy {
+        fullAge: fullStateAge(),
+        top2Age: fullStateAge(),
+        top1Age: top1StateAge(),
+        checkpointStride: 0,
+    })
 }

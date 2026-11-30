@@ -1,19 +1,20 @@
 // Generic incremental neural beam search primitives shared across decoding instances
 // (`pinyin` syllable-lattice decoder and `spaceless` shape-code decoder).
 //
-// Both decoders share the same core structure:
-//   observations -> provider-specific lattice/segment edges -> layered `BeamPath b` ->
-//   RWKV-7 batched state materialization, deduplication, pruning, and windowed eviction.
+// Idiomatic Geisha design:
+// - Single-constructor record shorthands (`BeamPath`, `EvictPolicy`) for zero-`Mk*` ergonomics
+//   and transparent value unboxing on small structs.
+// - Open `concept BeamBoundary b` with instances for `PinyinBoundary` and shape-code `Boundary`.
+// - SMT-verified (`verified def`) eviction & window-indexing kernels proved by `geisha verify`.
 
 use std.option.{Option, Some, None}
-use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet}
+use std.vec.{Vec, vecNew, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet}
 use std.buf.{bufNew, bufPushStr, bufToString}
 use util.{minInt, vecSortBy}
+use typo.{CorrectionKind}
 use neural.{NeuralView, RwkvState, rwkvStateEmpty, rwkvStateClone, neuralStepTokensBatch}
 
 /// Lifecycle state of a beam path's RWKV-7 hidden state.
-/// Supports lazy single-token materialization (`BeamPendingChar`) so decoders can
-/// batch `neuralStepTokensBatch` across surviving paths instead of stepping dead branches.
 pub data BeamPathState {
     BeamReady(RwkvState),
     BeamPendingChar {
@@ -23,20 +24,34 @@ pub data BeamPathState {
     BeamEvicted,
 }
 
-/// A generic beam hypothesis parameterized by its schema-specific segment boundary metadata `b`
-/// (e.g. `PinyinBoundary` for phonetic decoding, `Boundary` for shape-code decoding).
+/// Generic beam hypothesis parameterized by its schema-specific segment boundary `b`.
 pub data BeamPath b {
-    MkBeamPath {
-        text: String,
-        score: Float,
-        boundaries: Vec b,
-        state: Cell BeamPathState,
-        anyCorrected: Bool,
-    },
+    text: String,
+    score: Float,
+    boundaries: Vec b,
+    state: Cell BeamPathState,
+    anyCorrected: Bool,
+}
+
+/// Windowed RWKV-7 state retention policy (unboxed 32-byte value).
+pub data EvictPolicy {
+    fullAge: Int,
+    top2Age: Int,
+    top1Age: Int,
+    checkpointStride: Int,
+}
+
+/// Open concept implemented by schema-specific segment boundary types
+/// (`PinyinBoundary` for phonetic decoding, `Boundary` for shape-code decoding).
+pub concept BeamBoundary b {
+    boundaryKeys: b -> Int
+    boundaryTextBytes: b -> Int
+    boundaryCorrection: b -> CorrectionKind
+    boundaryDummy: Void -> b
 }
 
 pub def beamDummyPath(): BeamPath b =
-    MkBeamPath {
+    BeamPath {
         text: "",
         score: -1.0e12,
         boundaries: vecNew(),
@@ -62,6 +77,82 @@ pub def beamPathIsLive(p: BeamPath b): Bool =
         BeamPendingChar { parent: _, tok: _ } -> true,
         BeamEvicted -> false,
     }
+
+/// Binary-search a path's sorted boundaries for `(targetKeys, targetBytes)`.
+pub def beamBoundaryIndex(p: BeamPath b, targetKeys: Int, targetBytes: Int): Option Int = {
+    let lo = cellNew(0);
+    let hi = cellNew(vecLen(p.boundaries));
+    let d = boundaryDummy();
+    let found: Cell (Option Int) = cellNew(None);
+    while (cellGet(lo) < cellGet(hi) && match cellGet(found) { None -> true, Some(_) -> false }) {
+        let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2;
+        let cur = vecGetOr(p.boundaries, mid, d);
+        let ck = boundaryKeys(cur);
+        if (ck == targetKeys) {
+            if (boundaryTextBytes(cur) == targetBytes) cellSet(found, Some(mid))
+            else cellSet(lo, cellGet(hi))
+        } else if (ck < targetKeys) {
+            cellSet(lo, mid + 1)
+        } else {
+            cellSet(hi, mid)
+        }
+    };
+    cellGet(found)
+}
+
+/// Key offset where the final segment of `p` begins (`0` if `p` has <= 1 segment).
+pub def beamPathTailStart(p: BeamPath b): Int = {
+    let n = vecLen(p.boundaries);
+    if (n >= 2) boundaryKeys(vecGetOr(p.boundaries, n - 2, boundaryDummy())) else 0
+}
+
+// ============================================================================
+// Z3-verified pure indexing & eviction kernels (`geisha verify`)
+// ============================================================================
+
+/// Compute how many top paths to retain in `layerIdx` given `lastIdx`, `layerLen`, and `policy`.
+/// Statically proved: `0 <= res <= layerLen` and modulo-by-zero impossible.
+pub verified def evictKeepCount(
+    policy: EvictPolicy,
+    layerIdx: Int,
+    lastIdx: Int,
+    layerLen: Int,
+): Int
+    requires layerIdx >= 0 && lastIdx >= 0 && layerLen >= 0 && policy.checkpointStride >= 0
+    ensures res -> res >= 0 && res <= layerLen
+= {
+    let age = if (lastIdx > layerIdx) lastIdx - layerIdx else 0;
+    if (age <= policy.fullAge) {
+        layerLen
+    } else if (age <= policy.top2Age) {
+        if (2 < layerLen) 2 else layerLen
+    } else if (age <= policy.top1Age
+        || (policy.checkpointStride > 0 && layerIdx % policy.checkpointStride == 0)
+    ) {
+        if (1 < layerLen) 1 else layerLen
+    } else {
+        0
+    }
+}
+
+/// Map an absolute key position `pos` into a sliding-window layer index `[0, nLayers)`.
+pub verified def beamLayerOffset(pos: Int, first: Int, nLayers: Int): Option Int
+    requires first >= 0 && nLayers >= 0
+    ensures res -> match res {
+        Some(idx) -> idx >= 0 && idx < nLayers,
+        None -> true,
+    }
+=
+    if (pos < first) {
+        None
+    } else {
+        let idx = pos - first;
+        if (idx < nLayers) Some(idx) else None
+    }
+
+// ============================================================================
+// Batched RWKV-7 materialization, dedup, pruning, and layer eviction
+// ============================================================================
 
 /// Materialize up to `limit` pending single-token states in a single layer via batched NEON step.
 pub def beamMaterializePathsBatch(
@@ -220,18 +311,11 @@ pub def beamSortAndPrune(paths: Vec (BeamPath b), width: Int): Void = {
     }
 }
 
-/// Evict RWKV-7 states from older layers according to age windows.
-/// - `age <= fullAge`: keep all states
-/// - `age <= top2Age`: keep top 2 states (if `top2Age > fullAge`)
-/// - `age <= top1Age` (or `checkpointStride > 0 && idx % checkpointStride == 0`): keep top 1 state
-/// - older: evict all states (`startIdx` lets callers protect layer 0 if desired)
+/// Evict RWKV-7 states from older layers according to `policy`.
 pub def beamEvictOldStates(
     layers: Vec (Vec (BeamPath b)),
     startIdx: Int,
-    fullAge: Int,
-    top2Age: Int,
-    top1Age: Int,
-    checkpointStride: Int,
+    policy: EvictPolicy,
 ): Void = {
     let nLayers = vecLen(layers);
     if (nLayers <= startIdx) ()
@@ -242,14 +326,9 @@ pub def beamEvictOldStates(
         let idx = cellNew(startIdx);
         while (cellGet(idx) < nLayers) {
             let i = cellGet(idx);
-            let age = if (lastIdx > i) lastIdx - i else 0;
             let layer = vecGetOr(layers, i, emptyLayer);
             let llen = vecLen(layer);
-            let keep =
-                if (age <= fullAge) llen
-                else if (age <= top2Age) minInt(2, llen)
-                else if (age <= top1Age || (checkpointStride > 0 && i % checkpointStride == 0)) minInt(1, llen)
-                else 0;
+            let keep = evictKeepCount(policy, i, lastIdx, llen);
             let j = cellNew(keep);
             while (cellGet(j) < llen) {
                 let p = vecGetOr(layer, cellGet(j), dPath);
@@ -298,6 +377,29 @@ pub def beamBestReadyState(layers: Vec (Vec (BeamPath b))): Option RwkvState = {
         cellSet(i, cellGet(i) - 1)
     };
     cellGet(found)
+}
+
+/// Preview the latest non-empty layer's top-1 text plus any unconsumed code suffix.
+pub def beamStreamPreview(layers: Vec (Vec (BeamPath b)), first: Int, code: String): String = {
+    let emptyLayer: Vec (BeamPath b) = vecNew();
+    let dPath: BeamPath b = beamDummyPath();
+    let i = cellNew(vecLen(layers) - 1);
+    let found: Cell (Option String) = cellNew(None);
+    while (cellGet(i) >= 0 && match cellGet(found) { None -> true, Some(_) -> false }) {
+        let idx = cellGet(i);
+        let layer = vecGetOr(layers, idx, emptyLayer);
+        if (vecLen(layer) > 0) {
+            let best = vecGetOr(layer, 0, dPath);
+            let tailStart = first + idx;
+            let tail = if (tailStart < strLen(code)) strSlice(code, tailStart, strLen(code)) else "";
+            cellSet(found, Some(best.text + tail))
+        } else ();
+        cellSet(i, idx - 1)
+    };
+    match cellGet(found) {
+        Some(t) -> t,
+        None -> code,
+    }
 }
 
 /// Shift out the oldest layer from a sliding-window layer vector.

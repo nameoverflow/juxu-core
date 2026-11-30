@@ -117,18 +117,18 @@ use fixed_decode.{
     buildZModeCandidates, buildWildcardCandidates, buildStandardAndTypoCandidates,
 }
 use beam_stream.{
-    BeamPath, BeamPathState, BeamEvicted, beamDummyPath, beamPathReadyState, beamJoinStrings,
+    beamDummyPath, beamPathReadyState, beamJoinStrings,
 }
 use spaceless.{
     SpacelessDecoder, MkSpacelessDecoder, Boundary, Segment, MkSegment,
-    StablePrefix, SpacelessStream,
+    SpacelessPath, StablePrefix, SpacelessStream,
     pathTailStart, pathSegments, pathCorrectionHint, pathCodeSegments,
     streamNew, streamClear, streamTrimMemory, streamLiveStateCount,
     streamPaths, streamBestState, streamPreview, streamSegmentedCode,
     streamTakeStablePrefix, streamUpdate,
 }
 use pinyin.{
-    PinyinBoundary, MkPinyinBoundary,
+    PinyinBoundary, MkPinyinBoundary, PinyinPath,
     PinyinCandidate, MkPinyinCandidate,
     PinyinDecoder, MkPinyinDecoder, PinyinStream,
     pinyinPathSegmentedCode, pinyinPathRawSegmentedCode,
@@ -630,7 +630,7 @@ pub data JuxuEngine {
         stream: Cell SpacelessStream,
         pinyinStream: PinyinStream,
         pinyinCandidates: Vec PinyinCandidate,
-        pinyinPaths: Vec (BeamPath PinyinBoundary),
+        pinyinPaths: Vec PinyinPath,
         t9LockedSyls: Vec (Int, String),
         pinyinPartialAcc: Cell String,
         committedStreamCodes: Vec String,
@@ -822,56 +822,76 @@ def engineIsZPinyinStream(eng: JuxuEngine): Bool =
         }
     }
 
+data ActiveDecodeView {
+    ViewFixed,
+    ViewSpaceless(SpacelessStream),
+    ViewPinyin {
+        stream: PinyinStream,
+        paths: Vec PinyinPath,
+    },
+}
+
+def engineActiveDecodeView(eng: JuxuEngine): ActiveDecodeView =
+    if (engineIsPinyinMode(eng)) {
+        ViewPinyin { stream: eng.pinyinStream, paths: eng.pinyinPaths }
+    } else if (engineUsesSpaceless(eng)) {
+        ViewSpaceless(cellGet(eng.stream))
+    } else {
+        ViewFixed
+    }
+
 pub def enginePreedit(eng: JuxuEngine): String = {
     let raw = cellGet(eng.rawCode);
-    if (engineIsPinyinMode(eng)) {
-        if (vecLen(eng.pinyinPaths) > 0) {
-            vecGetOr(eng.pinyinPaths, 0, beamDummyPath()).text
-        } else raw
-    } else if (engineUsesSpaceless(eng)) {
-        let ordered = spacelessOrderedPaths(eng);
-        if (vecLen(ordered) > 0) {
-            vecGetOr(ordered, 0, beamDummyPath()).text
-        } else {
-            streamPreview(cellGet(eng.stream), raw)
-        }
-    } else if (schemaIsCangjie(cellGet(eng.config).schema)) {
-        if (cellGet(eng.config).zOmnipotent && strStartsWith(raw, "z")) raw
-        else cangjieRadicalsStr(raw)
-    } else raw
+    match engineActiveDecodeView(eng) {
+        ViewPinyin { stream: _, paths } ->
+            if (vecLen(paths) > 0) vecGetOr(paths, 0, beamDummyPath()).text else raw,
+        ViewSpaceless(st) -> {
+            let ordered = spacelessOrderedPaths(eng);
+            if (vecLen(ordered) > 0) vecGetOr(ordered, 0, beamDummyPath()).text
+            else streamPreview(st, raw)
+        },
+        ViewFixed ->
+            if (schemaIsCangjie(cellGet(eng.config).schema)) {
+                if (cellGet(eng.config).zOmnipotent && strStartsWith(raw, "z")) raw
+                else cangjieRadicalsStr(raw)
+            } else raw,
+    }
 }
 
 pub def engineSegmentedCode(eng: JuxuEngine): String = {
     let raw = cellGet(eng.rawCode);
-    if (engineIsPinyinMode(eng) && engineIsComposing(eng)) {
-        if (vecLen(eng.pinyinPaths) > 0) {
-            let p = vecGetOr(eng.pinyinPaths, 0, beamDummyPath());
-            if (schemaIsShuangpin(cellGet(eng.config).schema)) pinyinPathRawSegmentedCode(p, raw)
-            else pinyinPathSegmentedCode(p, raw)
-        } else raw
-    } else if (!engineUsesSpaceless(eng) || !engineIsComposing(eng)) {
+    if (!engineIsComposing(eng)) {
         ""
-    } else {
-        let ordered = spacelessOrderedPaths(eng);
-        let pending = if (vecLen(ordered) > 0) {
-            beamJoinStrings(pathCodeSegments(vecGetOr(ordered, 0, beamDummyPath()), raw), "·")
-        } else {
-            streamSegmentedCode(cellGet(eng.stream), raw)
-        };
-        let cn = vecLen(eng.committedStreamCodes);
-        if (cn == 0) pending
-        else {
-            let b = bufNew();
-            let i = cellNew(0);
-            while (cellGet(i) < cn) {
-                if (cellGet(i) > 0) bufPushStr(b, "·") else ();
-                bufPushStr(b, vecGetOr(eng.committedStreamCodes, cellGet(i), ""));
-                cellSet(i, cellGet(i) + 1)
+    } else match engineActiveDecodeView(eng) {
+        ViewPinyin { stream: _, paths } ->
+            if (vecLen(paths) > 0) {
+                let p = vecGetOr(paths, 0, beamDummyPath());
+                if (schemaIsShuangpin(cellGet(eng.config).schema)) pinyinPathRawSegmentedCode(p, raw)
+                else pinyinPathSegmentedCode(p, raw)
+            } else raw,
+        ViewSpaceless(st) -> {
+            let ordered = spacelessOrderedPaths(eng);
+            let pending = if (vecLen(ordered) > 0) {
+                beamJoinStrings(pathCodeSegments(vecGetOr(ordered, 0, beamDummyPath()), raw), "·")
+            } else {
+                streamSegmentedCode(st, raw)
             };
-            bufPushStr(b, " │ ");
-            bufPushStr(b, pending);
-            bufToString(b)
-        }
+            let cn = vecLen(eng.committedStreamCodes);
+            if (cn == 0) pending
+            else {
+                let b = bufNew();
+                let i = cellNew(0);
+                while (cellGet(i) < cn) {
+                    if (cellGet(i) > 0) bufPushStr(b, "·") else ();
+                    bufPushStr(b, vecGetOr(eng.committedStreamCodes, cellGet(i), ""));
+                    cellSet(i, cellGet(i) + 1)
+                };
+                bufPushStr(b, " │ ");
+                bufPushStr(b, pending);
+                bufToString(b)
+            }
+        },
+        ViewFixed -> "",
     }
 }
 
@@ -2484,10 +2504,10 @@ def commitCandidate(
                     vecGetOr(eng.spacelessCandidateStarts, absIdx, None)
                 } else None;
                 let paths = streamPaths(cellGet(eng.stream));
-                let dummyPath: BeamPath Boundary = beamDummyPath();
+                let dummyPath: SpacelessPath = beamDummyPath();
                 let segsOpt: Option (Vec Segment) = if (packedIsEmpty(cand.matchedCode)) {
                     let pi = cellNew(0);
-                    let found: Cell (Option (BeamPath Boundary)) = cellNew(None);
+                    let found: Cell (Option SpacelessPath) = cellNew(None);
                     while (cellGet(pi) < vecLen(paths) && match cellGet(found) { None -> true, Some(_) -> false }) {
                         let p = vecGetOr(paths, cellGet(pi), dummyPath);
                         if (p.text == cand.text) cellSet(found, Some(p)) else ();
@@ -3259,13 +3279,13 @@ def updateSpaceless(eng: JuxuEngine): Void =
 // prefer a direct 1-segment exact match (e.g. `tmh`="币", `rpv`="按") for display/selection
 // unless the multi-segment split wins by an overwhelming margin (e.g. rare/OOV char).
 // The underlying stream beam is left untouched so further keys extend normally.
-def spacelessOrderedPaths(eng: JuxuEngine): Vec (BeamPath Boundary) = {
+def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
     let rawPaths = streamPaths(cellGet(eng.stream));
     let raw = cellGet(eng.rawCode);
     let rawLen = strLen(raw);
     let schemaMaxLen = schemaMaxCodeLen(cellGet(eng.config).schema);
-    let dummyPath: BeamPath Boundary = beamDummyPath();
-    let paths: Vec (BeamPath Boundary) = vecWithCap(vecLen(rawPaths));
+    let dummyPath: SpacelessPath = beamDummyPath();
+    let paths: Vec SpacelessPath = vecWithCap(vecLen(rawPaths));
     let rpi = cellNew(0);
     while (cellGet(rpi) < vecLen(rawPaths)) {
         vecPush(paths, vecGetOr(rawPaths, cellGet(rpi), dummyPath));
@@ -3308,7 +3328,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
     let raw = cellGet(eng.rawCode);
     let rawLen = strLen(raw);
     let cfg = cellGet(eng.config);
-    let dummyPath: BeamPath Boundary = beamDummyPath();
+    let dummyPath: SpacelessPath = beamDummyPath();
 
     let scores: Vec Float = vecWithCap(vecLen(paths));
     let pi = cellNew(0);
@@ -3754,7 +3774,7 @@ def rebuildPinyinCandidates(eng: JuxuEngine): Void = {
                 });
                 cellSet(ci, cellGet(ci) + 1)
             };
-            let dummyPath: BeamPath PinyinBoundary = beamDummyPath();
+            let dummyPath: PinyinPath = beamDummyPath();
             let pi = cellNew(0);
             while (cellGet(pi) < vecLen(paths)) {
                 vecPush(eng.pinyinPaths, vecGetOr(paths, cellGet(pi), dummyPath));

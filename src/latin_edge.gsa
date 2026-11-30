@@ -1,9 +1,8 @@
 // Shared mixed Chinese-English (Latin) edge utilities used by both `pinyin` and `spaceless`.
 // Unifies ASCII/casing classification, mid-word uppercase gating, and known-word dictionary +
-// 1-shot user English resolution so both decoding instances share identical casing & lexicon rules.
+// 1-shot user English resolution, with SMT-verified (`verified def`) scan & weight kernels.
 
 use std.option.{Option, Some, None}
-use util.{minInt, maxInt}
 use english.{
     EnDictView, EnMorphHit,
     lookupExact as enLookupExact,
@@ -21,48 +20,80 @@ pub def isLatinAsciiAlpha(b: Int): Bool = isLatinAsciiLower(b) || isLatinAsciiUp
 pub def isLatinVowelByte(b: Int): Bool =
     b == 97 || b == 101 || b == 105 || b == 111 || b == 117 || b == 121 // a e i o u y
 
-pub def latinAllAsciiAlpha(s: String): Bool = {
+pub verified def latinAllAsciiAlpha(s: String): Bool = {
     let n = strLen(s);
     let i = cellNew(0);
     let ok = cellNew(true);
-    while (cellGet(i) < n && cellGet(ok)) {
+    while (cellGet(i) < n && cellGet(ok))
+        invariant cellGet(i) >= 0 && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
         if (!isLatinAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(ok)
 }
 
-pub def latinHasAsciiUpper(s: String): Bool = {
+pub verified def latinHasAsciiUpper(s: String): Bool = {
     let n = strLen(s);
     let i = cellNew(0);
     let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
+    while (cellGet(i) < n && !cellGet(found))
+        invariant cellGet(i) >= 0 && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
         if (isLatinAsciiUpper(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
 }
 
-pub def latinHasAsciiAlpha(s: String): Bool = {
+pub verified def latinHasAsciiAlpha(s: String): Bool = {
     let n = strLen(s);
     let i = cellNew(0);
     let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
+    while (cellGet(i) < n && !cellGet(found))
+        invariant cellGet(i) >= 0 && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
         if (isLatinAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
 }
 
-pub def latinHasVowel(s: String): Bool = {
+pub verified def latinHasVowel(s: String): Bool = {
     let n = strLen(s);
     let i = cellNew(0);
     let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
+    while (cellGet(i) < n && !cellGet(found))
+        invariant cellGet(i) >= 0 && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
         if (isLatinVowelByte(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
+}
+
+/// Calibrate a user-learned English word weight into `[0, 65535]`.
+pub verified def latinCalibrateUserWeight(
+    dictW: Int,
+    userBaseW: Int,
+    cnt: Int,
+    step: Int,
+): Int
+    requires dictW >= 0 && userBaseW >= 0 && userBaseW <= 65535 && cnt >= 0 && step >= 0 && step <= 2000
+    ensures res -> res >= 0 && res <= 65535
+= {
+    let base = if (dictW > userBaseW) {
+        if (dictW > 65535) 65535 else dictW
+    } else {
+        userBaseW
+    };
+    let cappedCnt = if (cnt > 10) 10 else cnt;
+    let raw = base + cappedCnt * step;
+    if (raw > 65535) 65535 else raw
 }
 
 /// Reject spans that contain an internal uppercase letter unless `lower` is already a known
@@ -90,13 +121,11 @@ pub def latinShouldSkipMidUpper(
 
 /// Resolved English lexicon lookup combining `UserStore` (1-shot personal English) and `EnDictView`.
 pub data LatinLexiconHit {
-    MkLatinLexiconHit {
-        display: String,
-        weight: Int,
-        isUser: Bool,
-        userCnt: Int,
-        hasDictHit: Bool,
-    },
+    display: String,
+    weight: Int,
+    isUser: Bool,
+    userCnt: Int,
+    hasDictHit: Bool,
 }
 
 /// Combine user English hit and dictionary hit into a unified display string and calibrated weight.
@@ -119,7 +148,9 @@ pub def latinResolveKnownHit(
                     Some(h) -> h.weight,
                     None -> userFallbackDictW,
                 };
-                minInt(maxInt(dictW, userBaseW) + minInt(cnt, 10) * userCountStep, 65535)
+                let safeCnt = if (cnt < 0) 0 else cnt;
+                let safeDictW = if (dictW < 0) 0 else dictW;
+                latinCalibrateUserWeight(safeDictW, userBaseW, safeCnt, userCountStep)
             },
             None -> match dictHit {
                 Some(h) -> h.weight,
@@ -133,7 +164,7 @@ pub def latinResolveKnownHit(
         let uDisp = match userHit { Some((d, _)) -> Some(d), None -> None };
         let dDisp = match dictHit { Some(h) -> Some(h.display), None -> None };
         let display = resolveEnglishDisplay(rawSlice, uDisp, dDisp);
-        Some(MkLatinLexiconHit {
+        Some(LatinLexiconHit {
             display: display,
             weight: weight,
             isUser: isUser,
@@ -159,7 +190,7 @@ pub def latinLookupUpperAnchored(
         },
     };
     let weight = match userHit {
-        Some((_, c)) -> minInt(52000 + minInt(c, 10) * 1000, 65535),
+        Some((_, c)) -> latinCalibrateUserWeight(0, 52000, if (c < 0) 0 else c, 1000),
         None -> match dictHit {
             Some(dh) -> dh.weight,
             None -> 28000,
