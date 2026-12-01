@@ -6,8 +6,8 @@ use std.map.{Map, mapNew, mapContains, mapInsert}
 use std.str.{intToStr, strStartsWith}
 use std.math.{exp, log, floor}
 use util.{
-    utf8Next, utf8CharCount, codepointToString,
-    clampFloat, maxFloat, minFloat, minInt, maxInt,
+    utf8Next, utf8CharCount, codepointToString, negInf, strContainsByte, vecInsertAt,
+    clampFloat, maxFloat, minFloat, minInt, maxInt, markSeenStr,
 }
 use code.{PackedCode, MkPackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedAsString, isCjkIdeograph}
 use config.{JuxuConfig}
@@ -18,9 +18,7 @@ use format.{
     dictEntryIsSingleChar,
 }
 use typo.{KeyObs, softmaxConfidences}
-use user_data.{
-    UserStore, userStoreLookupExact, userStoreLookupPrefix, userStoreContextBoost,
-}
+use user_data.{UserStore, userStoreLookupExact, userStoreLookupPrefix, userStoreContextBoost}
 use neural.{
     NeuralView, RwkvState, NeuralContextTracker,
     rwkvStateClone, neuralCharToToken, neuralStepToken,
@@ -33,110 +31,49 @@ use json_out.{Candidate, MkCandidate, badgeTypoCorrected}
 // Shared LM weights & candidate types (used by `fixed_decode` and `engine`)
 // ============================================================================
 
-/// Calibrated weights combining spatial keystroke log-likelihood, lexical prior,
-/// corpus N-gram context, and `Micro-RWKV-7` neural state log-probability.
 pub data LmWeights {
     MkLmWeights {
-        spatialScale: Float,
-        dictPriorScale: Float,
-        corpusUnigramScale: Float,
-        internalBigramScale: Float,
-        bigramScale: Float,
-        trigramScale: Float,
-        crossTrigramScale: Float,
-        phraseBonus: Float,
-        neuralScale: Float,
+        spatialScale: Float, dictPriorScale: Float, corpusUnigramScale: Float,
+        internalBigramScale: Float, bigramScale: Float, trigramScale: Float,
+        crossTrigramScale: Float, phraseBonus: Float, neuralScale: Float,
     },
 }
 
 pub def defaultLmWeightsNgram(): LmWeights =
     MkLmWeights {
-        spatialScale: 2.35,
-        dictPriorScale: 0.45,
-        corpusUnigramScale: 0.58,
-        internalBigramScale: 0.35,
-        bigramScale: 0.95,
-        trigramScale: 1.00,
-        crossTrigramScale: 0.65,
-        phraseBonus: 0.65,
-        neuralScale: 0.0,
+        spatialScale: 2.35, dictPriorScale: 0.45, corpusUnigramScale: 0.58,
+        internalBigramScale: 0.35, bigramScale: 0.95, trigramScale: 1.00,
+        crossTrigramScale: 0.65, phraseBonus: 0.65, neuralScale: 0.0,
     }
 
 pub def defaultLmWeightsNeural(): LmWeights =
     MkLmWeights {
-        spatialScale: 2.94,
-        dictPriorScale: 0.30,
-        corpusUnigramScale: 0.22,
-        internalBigramScale: 0.28,
-        bigramScale: 0.65,
-        trigramScale: 0.65,
-        crossTrigramScale: 0.45,
-        phraseBonus: 0.65,
-        neuralScale: 0.68,
+        spatialScale: 2.94, dictPriorScale: 0.30, corpusUnigramScale: 0.22,
+        internalBigramScale: 0.28, bigramScale: 0.65, trigramScale: 0.65,
+        crossTrigramScale: 0.45, phraseBonus: 0.65, neuralScale: 0.68,
     }
 
-/// Engine-internal candidate carrying `matchedCode` in addition to JSON fields.
 pub data DecodeCandidate {
     MkDecodeCandidate {
-        text: String,
-        matchedCode: PackedCode,
-        comment: String,
-        badge: Int,
-        confidence: Float,
-        isExact: Bool,
+        text: String, matchedCode: PackedCode, comment: String,
+        badge: Int, confidence: Float, isExact: Bool,
     },
 }
 
 pub def emptyDecodeCandidate(): DecodeCandidate =
-    MkDecodeCandidate {
-        text: "",
-        matchedCode: packedEmpty(),
-        comment: "",
-        badge: 0,
-        confidence: 0.0,
-        isExact: false,
-    }
+    MkDecodeCandidate { text: "", matchedCode: packedEmpty(), comment: "", badge: 0, confidence: 0.0, isExact: false }
 
 pub def decodeCandidateToJson(c: DecodeCandidate): Candidate =
-    MkCandidate {
-        text: c.text,
-        comment: c.comment,
-        badge: c.badge,
-        confidence: c.confidence,
-        isExact: c.isExact,
-    }
+    MkCandidate { text: c.text, comment: c.comment, badge: c.badge, confidence: c.confidence, isExact: c.isExact }
 
 pub def decodeCandidatesToJsonVec(cands: Vec DecodeCandidate): Vec Candidate = {
-    let n = vecLen(cands);
-    let out = vecWithCap(n);
-    let dummy = emptyDecodeCandidate();
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        vecPush(out, decodeCandidateToJson(vecGetOr(cands, cellGet(i), dummy)));
-        cellSet(i, cellGet(i) + 1)
-    };
+    let n = vecLen(cands); let out = vecWithCap(n); let dummy = emptyDecodeCandidate(); let i = cellNew(0);
+    while (cellGet(i) < n) { vecPush(out, decodeCandidateToJson(vecGetOr(cands, cellGet(i), dummy))); cellSet(i, cellGet(i) + 1) };
     out
 }
 
-pub data ExactMeta {
-    MkExactMeta {
-        text: String,
-        dictWeight: Int64,
-        isSingle: Bool,
-        isUser: Bool,
-    },
-}
-
-pub data FuzzyMeta {
-    MkFuzzyMeta {
-        text: String,
-        dictWeight: Int64,
-        isSingle: Bool,
-        codeLen: Int,
-        spatialLogp: Float,
-        boundarySlip: Bool,
-    },
-}
+pub data ExactMeta { MkExactMeta { text: String, dictWeight: Int64, isSingle: Bool, isUser: Bool } }
+pub data FuzzyMeta { MkFuzzyMeta { text: String, dictWeight: Int64, isSingle: Bool, codeLen: Int, spatialLogp: Float, boundarySlip: Bool } }
 
 pub data MissedSpaceState {
     MkMissedSpaceState {
@@ -147,182 +84,117 @@ pub data MissedSpaceState {
 }
 
 pub def missedSpaceStateNew(): MissedSpaceState =
-    MkMissedSpaceState {
-        holdFourthForSplit: cellNew(false),
-        pendingEmptySplit: cellNew(None),
-        topTypoSpatialLogp: cellNew(None),
-    }
+    MkMissedSpaceState { holdFourthForSplit: cellNew(false), pendingEmptySplit: cellNew(None), topTypoSpatialLogp: cellNew(None) }
 
 pub def missedSpaceStateReset(st: MissedSpaceState): Void = {
-    cellSet(st.holdFourthForSplit, false);
-    cellSet(st.pendingEmptySplit, None);
-    cellSet(st.topTypoSpatialLogp, None)
+    cellSet(st.holdFourthForSplit, false); cellSet(st.pendingEmptySplit, None); cellSet(st.topTypoSpatialLogp, None)
 }
 
 pub data MissedSpaceEnv {
     MkMissedSpaceEnv {
-        dict: DictView,
-        aux: Option AuxView,
-        neuralView: Option NeuralView,
-        neuralTracker: NeuralContextTracker,
-        config: JuxuConfig,
-        user: UserStore,
-        lmWeights: LmWeights,
-        recentContext: Vec Int,
-        lastCommitted: String,
+        dict: DictView, aux: Option AuxView, neuralView: Option NeuralView,
+        neuralTracker: NeuralContextTracker, config: JuxuConfig, user: UserStore,
+        lmWeights: LmWeights, recentContext: Vec Int, lastCommitted: String,
     },
 }
 
 pub data FifthKeySplitResult {
     NoSplit,
-    SplitCommit {
-        commitText: String,
-        newRawCode: String,
-        newObservations: Vec KeyObs,
-    },
+    SplitCommit { commitText: String, newRawCode: String, newObservations: Vec KeyObs },
 }
 
 // ============================================================================
-// Internal numeric & Vec helpers
+// Shared helpers
 // ============================================================================
 
-def negInf(): Float = -1.0e30
-def isFiniteScore(x: Float): Bool = x > -1.0e20
+pub def isFiniteScore(x: Float): Bool = x > -1.0e20
 
-def fmtPct0(conf: Float): String = {
+pub def fmtPct0(conf: Float): String = {
     let pct = conf * 100.0;
-    let rounded = if (pct >= 0.0) floor(pct + 0.5) else 0.0 - floor(0.5 - pct);
-    intToStr(floatToInt(rounded))
+    intToStr(floatToInt(if (pct >= 0.0) floor(pct + 0.5) else 0.0 - floor(0.5 - pct)))
 }
 
 def logsumexpPair(a: Float, b: Float): Float =
-    if (!isFiniteScore(a)) b
-    else if (!isFiniteScore(b)) a
-    else {
-        let m = maxFloat(a, b);
-        m + log(exp(a - m) + exp(b - m))
-    }
+    if (!isFiniteScore(a)) b else if (!isFiniteScore(b)) a
+    else { let m = maxFloat(a, b); m + log(exp(a - m) + exp(b - m)) }
 
-def hasSecondChar(s: String): Bool = {
-    let n = strLen(s);
-    if (n == 0) false
-    else {
-        let (_, next) = utf8Next(s, 0);
-        next < n
-    }
-}
+pub def hasSecondChar(s: String): Bool =
+    if (strLen(s) == 0) false else { let (_, next) = utf8Next(s, 0); next < strLen(s) }
 
-def strContainsByte(s: String, target: Int): Bool = {
-    let n = strLen(s);
-    let i = cellNew(0);
-    let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
-        if (strByteAt(s, cellGet(i)) == target) cellSet(found, true);
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(found)
-}
-
-def candidatesContainsText(cands: Vec DecodeCandidate, text: String): Bool = {
-    let n = vecLen(cands);
-    let dummy = emptyDecodeCandidate();
-    let i = cellNew(0);
-    let found = cellNew(false);
-    while (cellGet(i) < n && !cellGet(found)) {
+pub def candidatesContainsText(cands: Vec DecodeCandidate, text: String): Bool = {
+    let dummy = emptyDecodeCandidate(); let i = cellNew(0); let found = cellNew(false);
+    while (cellGet(i) < vecLen(cands) && !cellGet(found)) {
         if (vecGetOr(cands, cellGet(i), dummy).text == text) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
 }
 
-def vecInsertCandidate(v: Vec DecodeCandidate, idx: Int, item: DecodeCandidate): Void = {
-    let n = vecLen(v);
-    let pos = if (idx < 0) 0 else if (idx > n) n else idx;
-    let dummy = emptyDecodeCandidate();
-    vecPush(v, item);
-    let i = cellNew(n);
-    while (cellGet(i) > pos) {
-        let cur = cellGet(i);
-        vecSet(v, cur, vecGetOr(v, cur - 1, dummy));
-        cellSet(i, cur - 1)
-    };
-    vecSet(v, pos, item)
-}
+pub def vecInsertCandidate(v: Vec DecodeCandidate, idx: Int, item: DecodeCandidate): Void =
+    vecInsertAt(v, idx, item, emptyDecodeCandidate())
 
 def vecRemoveCandidate(v: Vec DecodeCandidate, idx: Int): DecodeCandidate = {
-    let n = vecLen(v);
-    let dummy = emptyDecodeCandidate();
-    let item = vecGetOr(v, idx, dummy);
-    let i = cellNew(idx);
-    while (cellGet(i) + 1 < n) {
-        let cur = cellGet(i);
-        vecSet(v, cur, vecGetOr(v, cur + 1, dummy));
-        cellSet(i, cur + 1)
-    };
-    let _ = vecPop(v);
-    item
+    let n = vecLen(v); let dummy = emptyDecodeCandidate(); let item = vecGetOr(v, idx, dummy); let i = cellNew(idx);
+    while (cellGet(i) + 1 < n) { vecSet(v, cellGet(i), vecGetOr(v, cellGet(i) + 1, dummy)); cellSet(i, cellGet(i) + 1) };
+    let _ = vecPop(v); item
 }
 
 def stepRwkvText(nv: NeuralView, base: RwkvState, text: String): RwkvState = {
-    let st = rwkvStateClone(base);
-    let n = strLen(text);
-    let pos = cellNew(0);
+    let st = rwkvStateClone(base); let n = strLen(text); let pos = cellNew(0);
     while (cellGet(pos) < n) {
         let (cp, next) = utf8Next(text, cellGet(pos));
-        if (isCjkIdeograph(cp)) {
-            let tok = neuralCharToToken(nv, cp);
-            neuralStepToken(nv, tok, st)
-        };
+        if (isCjkIdeograph(cp)) neuralStepToken(nv, neuralCharToToken(nv, cp), st);
         cellSet(pos, next)
     };
     st
 }
 
 def ctxPushText(recentContext: Vec Int, text: String): Vec Int = {
-    let rcLen = vecLen(recentContext);
-    let out = vecWithCap(rcLen + 4);
-    let i = cellNew(0);
-    while (cellGet(i) < rcLen) {
-        vecPush(out, vecGetOr(recentContext, cellGet(i), 0));
-        cellSet(i, cellGet(i) + 1)
-    };
-    let n = strLen(text);
-    let pos = cellNew(0);
+    let rcLen = vecLen(recentContext); let out = vecWithCap(rcLen + 4); let i = cellNew(0);
+    while (cellGet(i) < rcLen) { vecPush(out, vecGetOr(recentContext, cellGet(i), 0)); cellSet(i, cellGet(i) + 1) };
+    let n = strLen(text); let pos = cellNew(0);
     while (cellGet(pos) < n) {
         let (cp, next) = utf8Next(text, cellGet(pos));
-        if (isCjkIdeograph(cp)) {
-            vecPush(out, cp)
-        } else {
-            vecClear(out)
-        };
+        if (isCjkIdeograph(cp)) vecPush(out, cp) else vecClear(out);
         cellSet(pos, next)
     };
     let total = vecLen(out);
     if (total > 8) {
-        let d = total - 8;
-        let trimmed = vecWithCap(8);
-        let j = cellNew(d);
-        while (cellGet(j) < total) {
-            vecPush(trimmed, vecGetOr(out, cellGet(j), 0));
-            cellSet(j, cellGet(j) + 1)
-        };
+        let trimmed = vecWithCap(8); let j = cellNew(total - 8);
+        while (cellGet(j) < total) { vecPush(trimmed, vecGetOr(out, cellGet(j), 0)); cellSet(j, cellGet(j) + 1) };
         trimmed
-    } else {
-        out
-    }
+    } else out
 }
 
-def makeSplitCandidate(rawCode: String, cut: Int, text: String, conf: Float): DecodeCandidate = {
-    let leftS = strSlice(rawCode, 0, cut);
-    let rightS = strSlice(rawCode, cut, strLen(rawCode));
-    MkDecodeCandidate {
-        text: text,
-        matchedCode: packedEmpty(),
-        comment: "⎵" + leftS + "+" + rightS + " " + fmtPct0(conf) + "%",
-        badge: badgeTypoCorrected(),
-        confidence: conf,
-        isExact: false,
+def stepAndCtx(nv: Option NeuralView, activeSt: Option RwkvState, recentContext: Vec Int, text: String): (Option RwkvState, Vec Int) = (
+    match (nv, activeSt) { (Some(v), Some(st0)) -> Some(stepRwkvText(v, st0, text)), _ -> None },
+    ctxPushText(recentContext, text),
+)
+
+def charCodeStartsWithByte(dict: DictView, cp: Int, keyByte: Int): Bool =
+    match charMeta(dict, cp) {
+        None -> false,
+        Some(meta) -> {
+            let s0 = packedAsString(meta.shortestCode); let f0 = packedAsString(meta.fullCode);
+            (strLen(s0) > 0 && strByteAt(s0, 0) == keyByte) || (strLen(f0) > 0 && strByteAt(f0, 0) == keyByte)
+        },
     }
+
+def makeSplitCandidate(rawCode: String, cut: Int, text: String, conf: Float): DecodeCandidate =
+    MkDecodeCandidate {
+        text: text, matchedCode: packedEmpty(),
+        comment: "⎵" + strSlice(rawCode, 0, cut) + "+" + strSlice(rawCode, cut, strLen(rawCode)) + " " + fmtPct0(conf) + "%",
+        badge: badgeTypoCorrected(), confidence: conf, isExact: false,
+    }
+
+def softmaxPairFirst(a: Float, b: Float): Float = {
+    let scores = vecWithCap(2); vecPush(scores, a); vecPush(scores, b);
+    vecGetOr(softmaxConfidences(scores), 0, 0.5)
+}
+
+def updateBestTriple(cell: Cell (Option (Int, String, Float)), cut: Int, text: String, score: Float): Void = {
+    let better = match cellGet(cell) { None -> true, Some((_, _, prev)) -> score > prev };
+    if (better) cellSet(cell, Some((cut, text, score)))
 }
 
 // ============================================================================
@@ -330,39 +202,22 @@ def makeSplitCandidate(rawCode: String, cut: Int, text: String, conf: Float): De
 // ============================================================================
 
 pub def computeContextBoost(
-    user: UserStore,
-    aux: Option AuxView,
-    lastCommitted: String,
-    recentContext: Vec Int,
-    candText: String,
-    w: LmWeights,
+    user: UserStore, aux: Option AuxView, lastCommitted: String, recentContext: Vec Int, candText: String, w: LmWeights,
 ): Float = {
     let boost = userStoreContextBoost(user, lastCommitted, candText);
     match aux {
         None -> boost,
         Some(auxV) -> {
             let rcLen = vecLen(recentContext);
-            if (rcLen == 0 || strLen(candText) == 0) {
-                boost
-            } else {
+            if (rcLen == 0 || strLen(candText) == 0) boost
+            else {
                 let p1 = vecGetOr(recentContext, rcLen - 1, 0);
                 let (c0, pos1) = utf8Next(candText, 0);
                 let bg = bigramBoost(auxV, p1, c0);
-                if (!auxHasUnigrams(auxV)) {
-                    boost + 1.35 * bg
-                } else {
-                    let tg1 = if (rcLen >= 2) {
-                        let p2 = vecGetOr(recentContext, rcLen - 2, 0);
-                        trigramBoost(auxV, p2, p1, c0)
-                    } else {
-                        0.0
-                    };
-                    let tgCross = if (pos1 < strLen(candText)) {
-                        let (c1, _) = utf8Next(candText, pos1);
-                        trigramBoost(auxV, p1, c0, c1)
-                    } else {
-                        0.0
-                    };
+                if (!auxHasUnigrams(auxV)) boost + 1.35 * bg
+                else {
+                    let tg1 = if (rcLen >= 2) trigramBoost(auxV, vecGetOr(recentContext, rcLen - 2, 0), p1, c0) else 0.0;
+                    let tgCross = if (pos1 < strLen(candText)) { let (c1, _) = utf8Next(candText, pos1); trigramBoost(auxV, p1, c0, c1) } else 0.0;
                     boost + w.bigramScale * bg + w.trigramScale * tg1 + w.crossTrigramScale * tgCross
                 }
             }
@@ -370,138 +225,67 @@ pub def computeContextBoost(
     }
 }
 
-/// Return the #1 primary candidate `(text, weight, isSingleChar)` that pressing Space
-/// would commit for a short code `code` (`len = 1..=3`).
-pub def primaryExactForCode(
-    dict: DictView,
-    user: UserStore,
-    config: JuxuConfig,
-    code: PackedCode,
-): Option (String, Int64, Bool) = {
+pub def primaryExactForCode(dict: DictView, user: UserStore, config: JuxuConfig, code: PackedCode): Option (String, Int64, Bool) = {
     let dictHits = lookupExact(dict, code, false);
     if (vecLen(dictHits) > 0) {
-        let dummyEntry = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
-        let d0 = vecGetOr(dictHits, 0, dummyEntry);
+        let d0 = vecGetOr(dictHits, 0, MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() });
         let d0Single = dictEntryIsSingleChar(d0);
-        if (d0Single && !config.dynamicCharFreq) {
-            Some((d0.text, d0.weight, true))
-        } else if (config.dynamicWordFreq) {
+        if (d0Single && !config.dynamicCharFreq) Some((d0.text, d0.weight, true))
+        else if (config.dynamicWordFreq) {
             let uHits = userStoreLookupExact(user, code);
-            if (vecLen(uHits) > 0) {
-                let (utext, _, _) = vecGetOr(uHits, 0, ("", 0, intToI64(0)));
-                Some((utext, intToI64(50000000), utf8CharCount(utext) == 1))
-            } else {
-                Some((d0.text, d0.weight, d0Single))
-            }
-        } else {
-            Some((d0.text, d0.weight, d0Single))
-        }
+            if (vecLen(uHits) > 0) { let (utext, _, _) = vecGetOr(uHits, 0, ("", 0, 0i64)); Some((utext, 50000000i64, utf8CharCount(utext) == 1)) }
+            else Some((d0.text, d0.weight, d0Single))
+        } else Some((d0.text, d0.weight, d0Single))
     } else {
         let uHits = userStoreLookupExact(user, code);
-        if (vecLen(uHits) > 0) {
-            let (utext, _, _) = vecGetOr(uHits, 0, ("", 0, intToI64(0)));
-            Some((utext, intToI64(50000000), utf8CharCount(utext) == 1))
-        } else {
-            None
-        }
+        if (vecLen(uHits) > 0) { let (utext, _, _) = vecGetOr(uHits, 0, ("", 0, 0i64)); Some((utext, 50000000i64, utf8CharCount(utext) == 1)) }
+        else None
     }
 }
 
-/// Unified RWKV-7 + Neural Cache LM phrase log-probability (in nats), shared by standard-mode
-/// exact/typo ranking and missed-space split decoding.
 pub def neuralCachePhraseLogp(
-    nv: NeuralView,
-    state: RwkvState,
-    _ctxChars: Vec Int,
-    text: String,
-    exactUnroll: Bool,
-    _config: JuxuConfig,
-    _user: UserStore,
-): Float = {
-    let raw = if (exactUnroll && hasSecondChar(text)) {
-        neuralScorePhraseExact(nv, state, text)
-    } else {
-        neuralScorePhraseFast(nv, state, text)
-    };
-    clampFloat(raw, -13.5, -0.02)
-}
+    nv: NeuralView, state: RwkvState, _ctxChars: Vec Int, text: String, exactUnroll: Bool, _config: JuxuConfig, _user: UserStore,
+): Float =
+    clampFloat(if (exactUnroll && hasSecondChar(text)) neuralScorePhraseExact(nv, state, text) else neuralScorePhraseFast(nv, state, text), -13.5, -0.02)
 
-/// Calibrated log-probability proxy (in nats) for committing `text` after `(state, ctxChars, lastComm)`.
 pub def lmWordLogp(
-    env: MissedSpaceEnv,
-    nv: Option NeuralView,
-    state: Option RwkvState,
-    ctxChars: Vec Int,
-    lastComm: String,
-    text: String,
-    dictWeight: Int64,
-    exactUnroll: Bool,
+    env: MissedSpaceEnv, nv: Option NeuralView, state: Option RwkvState, ctxChars: Vec Int,
+    lastComm: String, text: String, dictWeight: Int64, exactUnroll: Bool,
 ): Float = {
     let ctxNg = computeContextBoost(env.user, env.aux, lastComm, ctxChars, text, env.lmWeights);
     match (nv, state) {
         (Some(nvRef), Some(st)) -> {
-            let rwkvLp = cellNew(neuralCachePhraseLogp(
-                nvRef, st, ctxChars, text, exactUnroll, env.config, env.user,
-            ));
+            let rwkvLp = cellNew(neuralCachePhraseLogp(nvRef, st, ctxChars, text, exactUnroll, env.config, env.user));
             if (strLen(text) > 0) {
                 let (c1, nextPos) = utf8Next(text, 0);
                 if (nextPos < strLen(text)) {
-                    let lp1 = neuralCachePhraseLogp(
-                        nvRef, st, ctxChars, codepointToString(c1), false, env.config, env.user,
-                    );
+                    let lp1 = neuralCachePhraseLogp(nvRef, st, ctxChars, codepointToString(c1), false, env.config, env.user);
                     if (cellGet(rwkvLp) > lp1) cellSet(rwkvLp, lp1)
                 }
             };
-            let dictAdj = if (dictWeight > intToI64(0)) {
-                0.08 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 14.0, -3.5, 0.8)
-            } else {
-                0.0
-            };
+            let dictAdj = if (dictWeight > 0i64) 0.08 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 14.0, -3.5, 0.8) else 0.0;
             cellGet(rwkvLp) + 0.22 * minFloat(ctxNg, 7.0) + dictAdj
         },
-        _ -> {
-            let hasUni = match env.aux {
-                Some(a) -> auxHasUnigrams(a),
-                None -> false,
-            };
-            if (hasUni) {
-                let uniSum = cellNew(0.0);
-                let cnt = cellNew(0);
-                let pos = cellNew(0);
-                let nBytes = strLen(text);
+        _ -> match env.aux {
+            Some(a) if (auxHasUnigrams(a)) -> {
+                let uniSum = cellNew(0.0); let cnt = cellNew(0); let pos = cellNew(0); let nBytes = strLen(text);
                 while (cellGet(pos) < nBytes && cellGet(cnt) < 4) {
                     let (ch, next) = utf8Next(text, cellGet(pos));
-                    let u = match env.aux {
-                        Some(a) -> match unigramPrior(a, ch) {
-                            Some(v) -> v - 14.0,
-                            None -> -8.5,
-                        },
-                        None -> -8.5,
-                    };
-                    cellSet(uniSum, cellGet(uniSum) + u);
-                    cellSet(cnt, cellGet(cnt) + 1);
-                    cellSet(pos, next)
+                    cellSet(uniSum, cellGet(uniSum) + match unigramPrior(a, ch) { Some(v) -> v - 14.0, None -> -8.5 });
+                    cellSet(cnt, cellGet(cnt) + 1); cellSet(pos, next)
                 };
                 let meanUni = if (cellGet(cnt) > 0) cellGet(uniSum) / intToFloat(cellGet(cnt)) else -9.0;
                 let dictAdj = 0.30 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 16.0, -4.5, 1.5);
                 meanUni + 0.50 * minFloat(ctxNg, 8.0) + dictAdj
-            } else {
-                let wtScore = -6.2 + 0.45 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 12.0, -5.0, 6.0);
-                wtScore + 0.50 * minFloat(ctxNg, 8.0)
-            }
+            },
+            _ -> -6.2 + 0.45 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 12.0, -5.0, 6.0) + 0.50 * minFloat(ctxNg, 8.0),
         },
     }
 }
 
-/// Log-probability (in nats) that the next word after `(state, ctxChars, lastComm)` matches
-/// prefix `rightStr` (`len = 1..=4`).
 pub def lmPrefixLogp(
-    env: MissedSpaceEnv,
-    nv: Option NeuralView,
-    state: Option RwkvState,
-    ctxChars: Vec Int,
-    lastComm: String,
-    rightStr: String,
+    env: MissedSpaceEnv, nv: Option NeuralView, state: Option RwkvState,
+    ctxChars: Vec Int, lastComm: String, rightStr: String,
 ): Option (Float, Option (String, Float)) = {
     let dict = env.dict;
     match packedFromAscii(rightStr) {
@@ -510,39 +294,19 @@ pub def lmPrefixLogp(
             let rlen = strLen(rightStr);
             let exactC2 = match primaryExactForCode(dict, env.user, env.config, rightCode) {
                 None -> None,
-                Some((t, wt, _)) -> {
-                    let lp = lmWordLogp(env, nv, state, ctxChars, lastComm, t, wt, true);
-                    Some((t, lp))
-                },
+                Some((t, wt, _)) -> Some((t, lmWordLogp(env, nv, state, ctxChars, lastComm, t, wt, true))),
             };
             if (rlen == 1) {
                 let keyByte = strByteAt(rightStr, 0);
-                if (keyByte < 97 || keyByte > 122) {
-                    None
-                } else {
-                    let c2Lp = match exactC2 {
-                        Some((_, lp)) -> lp,
-                        None -> -13.5,
-                    };
+                if (keyByte < 97 || keyByte > 122) None
+                else {
+                    let c2Lp = match exactC2 { Some((_, lp)) -> lp, None -> -13.5 };
                     let prefLp = match (nv, state) {
                         (Some(nvRef), Some(st)) -> {
-                            let acc = cellNew(negInf());
-                            let tops = neuralTopNextChars(nvRef, st, 32);
-                            let ti = cellNew(0);
+                            let acc = cellNew(negInf()); let tops = neuralTopNextChars(nvRef, st, 32); let ti = cellNew(0);
                             while (cellGet(ti) < vecLen(tops)) {
                                 let (ch, lp) = vecGetOr(tops, cellGet(ti), (0, -13.5));
-                                match charMeta(dict, ch) {
-                                    Some(meta) -> {
-                                        let s0 = packedAsString(meta.shortestCode);
-                                        let f0 = packedAsString(meta.fullCode);
-                                        let sMatch = strLen(s0) > 0 && strByteAt(s0, 0) == keyByte;
-                                        let fMatch = strLen(f0) > 0 && strByteAt(f0, 0) == keyByte;
-                                        if (sMatch || fMatch) {
-                                            cellSet(acc, logsumexpPair(cellGet(acc), clampFloat(lp, -13.5, -0.05)))
-                                        }
-                                    },
-                                    None -> (),
-                                };
+                                if (charCodeStartsWithByte(dict, ch, keyByte)) cellSet(acc, logsumexpPair(cellGet(acc), clampFloat(lp, -13.5, -0.05)));
                                 cellSet(ti, cellGet(ti) + 1)
                             };
                             clampFloat(maxFloat(cellGet(acc), c2Lp), -4.2, -0.05)
@@ -550,36 +314,19 @@ pub def lmPrefixLogp(
                         _ -> {
                             let best = cellNew(c2Lp);
                             match env.aux {
-                                Some(auxV) -> {
-                                    let rcLen = vecLen(ctxChars);
-                                    if (rcLen > 0) {
-                                        let p1 = vecGetOr(ctxChars, rcLen - 1, 0);
-                                        let bgs = bigramsAfter(auxV, p1);
-                                        let lim = minInt(vecLen(bgs), 24);
-                                        let bi = cellNew(0);
-                                        while (cellGet(bi) < lim) {
-                                            let hit = vecGetOr(bgs, cellGet(bi), MkNextCharBoost { cp: 0, boost: 0.0 });
-                                            match charMeta(dict, hit.cp) {
-                                                Some(meta) -> {
-                                                    let s0 = packedAsString(meta.shortestCode);
-                                                    let f0 = packedAsString(meta.fullCode);
-                                                    let sMatch = strLen(s0) > 0 && strByteAt(s0, 0) == keyByte;
-                                                    let fMatch = strLen(f0) > 0 && strByteAt(f0, 0) == keyByte;
-                                                    if (sMatch || fMatch) {
-                                                        let u = match unigramPrior(auxV, hit.cp) {
-                                                            Some(v) -> v - 14.0,
-                                                            None -> -7.5,
-                                                        };
-                                                        cellSet(best, maxFloat(cellGet(best), minFloat(u + 0.5 * hit.boost, -0.5)))
-                                                    }
-                                                },
-                                                None -> (),
-                                            };
-                                            cellSet(bi, cellGet(bi) + 1)
-                                        }
+                                Some(auxV) if (vecLen(ctxChars) > 0) -> {
+                                    let bgs = bigramsAfter(auxV, vecGetOr(ctxChars, vecLen(ctxChars) - 1, 0));
+                                    let lim = minInt(vecLen(bgs), 24); let bi = cellNew(0);
+                                    while (cellGet(bi) < lim) {
+                                        let hit = vecGetOr(bgs, cellGet(bi), MkNextCharBoost { cp: 0, boost: 0.0 });
+                                        if (charCodeStartsWithByte(dict, hit.cp, keyByte)) {
+                                            let u = match unigramPrior(auxV, hit.cp) { Some(v) -> v - 14.0, None -> -7.5 };
+                                            cellSet(best, maxFloat(cellGet(best), minFloat(u + 0.5 * hit.boost, -0.5)))
+                                        };
+                                        cellSet(bi, cellGet(bi) + 1)
                                     }
                                 },
-                                None -> (),
+                                _ -> (),
                             };
                             minFloat(cellGet(best), -0.05)
                         },
@@ -588,103 +335,40 @@ pub def lmPrefixLogp(
                 }
             } else {
                 let uExactAll = userStoreLookupExact(env.user, rightCode);
-                let hasUser = !vecIsEmpty(uExactAll)
-                    || (rlen < 4 && !vecIsEmpty(userStoreLookupPrefix(env.user, rightCode, 1)));
-                let hasDict = if (rlen == 4) {
-                    hasExact(dict, rightCode, false)
-                } else {
-                    hasPrefixOrExact(dict, rightCode, false)
-                };
-                if (!hasUser && !hasDict) {
-                    None
-                } else {
-                    let seen: Map String Bool = mapNew();
-                    let lse = cellNew(negInf());
-                    let dummyEntry = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
-
-                    let uLim = minInt(vecLen(uExactAll), 2);
-                    let ui = cellNew(0);
-                    while (cellGet(ui) < uLim) {
-                        let (utext, _, _) = vecGetOr(uExactAll, cellGet(ui), ("", 0, intToI64(0)));
-                        if (!mapContains(seen, utext)) {
-                            mapInsert(seen, utext, true);
-                            let lp = lmWordLogp(
-                                env, nv, state, ctxChars, lastComm, utext, intToI64(50000000), rlen == 4,
-                            );
-                            cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                        };
-                        cellSet(ui, cellGet(ui) + 1)
+                let hasUser = !vecIsEmpty(uExactAll) || (rlen < 4 && !vecIsEmpty(userStoreLookupPrefix(env.user, rightCode, 1)));
+                let hasDict = if (rlen == 4) hasExact(dict, rightCode, false) else hasPrefixOrExact(dict, rightCode, false);
+                if (!hasUser && !hasDict) None
+                else {
+                    let seen: Map String Bool = mapNew(); let lse = cellNew(negInf());
+                    let dummyEntry = MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() };
+                    let addLse = (t: String, wt: Int64, unroll: Bool) -> if (markSeenStr(seen, t)) {
+                        cellSet(lse, logsumexpPair(cellGet(lse), lmWordLogp(env, nv, state, ctxChars, lastComm, t, wt, unroll)))
                     };
-
+                    let uLim = minInt(vecLen(uExactAll), 2); let ui = cellNew(0);
+                    while (cellGet(ui) < uLim) { let (ut, _, _) = vecGetOr(uExactAll, cellGet(ui), ("", 0, 0i64)); addLse(ut, 50000000i64, rlen == 4); cellSet(ui, cellGet(ui) + 1) };
                     if (rlen < 4) {
-                        let uPref = userStoreLookupPrefix(env.user, rightCode, 3);
-                        let upi = cellNew(0);
-                        while (cellGet(upi) < vecLen(uPref)) {
-                            let (_, utext, _) = vecGetOr(uPref, cellGet(upi), (packedEmpty(), "", 0));
-                            if (!mapContains(seen, utext)) {
-                                mapInsert(seen, utext, true);
-                                let lp = lmWordLogp(
-                                    env, nv, state, ctxChars, lastComm, utext, intToI64(50000000), false,
-                                );
-                                cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                            };
-                            cellSet(upi, cellGet(upi) + 1)
-                        }
+                        let uPref = userStoreLookupPrefix(env.user, rightCode, 3); let upi = cellNew(0);
+                        while (cellGet(upi) < vecLen(uPref)) { let (_, ut, _) = vecGetOr(uPref, cellGet(upi), (packedEmpty(), "", 0)); addLse(ut, 50000000i64, false); cellSet(upi, cellGet(upi) + 1) }
                     };
-
-                    let dExact = lookupExact(dict, rightCode, false);
-                    let dLim = minInt(vecLen(dExact), 4);
-                    let di = cellNew(0);
-                    while (cellGet(di) < dLim) {
-                        let e = vecGetOr(dExact, cellGet(di), dummyEntry);
-                        if (!mapContains(seen, e.text)) {
-                            mapInsert(seen, e.text, true);
-                            let lp = lmWordLogp(
-                                env, nv, state, ctxChars, lastComm, e.text, e.weight, rlen == 4,
-                            );
-                            cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                        };
-                        cellSet(di, cellGet(di) + 1)
-                    };
-
+                    let dExact = lookupExact(dict, rightCode, false); let dLim = minInt(vecLen(dExact), 4); let di = cellNew(0);
+                    while (cellGet(di) < dLim) { let e = vecGetOr(dExact, cellGet(di), dummyEntry); addLse(e.text, e.weight, rlen == 4); cellSet(di, cellGet(di) + 1) };
                     if (rlen < 4) {
-                        let dPref = topPrefixEntries(dict, rightCode, 14, false);
-                        let dpi = cellNew(0);
-                        while (cellGet(dpi) < vecLen(dPref)) {
-                            let e = vecGetOr(dPref, cellGet(dpi), dummyEntry);
-                            if (!mapContains(seen, e.text)) {
-                                mapInsert(seen, e.text, true);
-                                let lp = lmWordLogp(
-                                    env, nv, state, ctxChars, lastComm, e.text, e.weight, false,
-                                );
-                                cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                            };
-                            cellSet(dpi, cellGet(dpi) + 1)
-                        };
-
+                        let dPref = topPrefixEntries(dict, rightCode, 14, false); let dpi = cellNew(0);
+                        while (cellGet(dpi) < vecLen(dPref)) { let e = vecGetOr(dPref, cellGet(dpi), dummyEntry); addLse(e.text, e.weight, false); cellSet(dpi, cellGet(dpi) + 1) };
                         match (nv, state) {
                             (Some(nvRef), Some(st)) -> {
-                                let tops = neuralTopNextChars(nvRef, st, 16);
-                                let ti = cellNew(0);
+                                let tops = neuralTopNextChars(nvRef, st, 16); let ti = cellNew(0);
                                 while (cellGet(ti) < vecLen(tops)) {
                                     let (ch, rawLp) = vecGetOr(tops, cellGet(ti), (0, -13.5));
                                     match charMeta(dict, ch) {
-                                        Some(meta) -> {
-                                            let s0 = packedAsString(meta.shortestCode);
-                                            let f0 = packedAsString(meta.fullCode);
-                                            if (strStartsWith(s0, rightStr) || strStartsWith(f0, rightStr)) {
-                                                let s = codepointToString(ch);
-                                                if (!mapContains(seen, s)) {
-                                                    mapInsert(seen, s, true);
-                                                    let ctxNg = computeContextBoost(
-                                                        env.user, env.aux, lastComm, ctxChars, s, env.lmWeights,
-                                                    );
-                                                    let lp = clampFloat(rawLp, -13.5, -0.02) + 0.22 * minFloat(ctxNg, 7.0);
-                                                    cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                                                }
+                                        Some(meta) if (strStartsWith(packedAsString(meta.shortestCode), rightStr) || strStartsWith(packedAsString(meta.fullCode), rightStr)) -> {
+                                            let s = codepointToString(ch);
+                                            if (markSeenStr(seen, s)) {
+                                                let ctxNg = computeContextBoost(env.user, env.aux, lastComm, ctxChars, s, env.lmWeights);
+                                                cellSet(lse, logsumexpPair(cellGet(lse), clampFloat(rawLp, -13.5, -0.02) + 0.22 * minFloat(ctxNg, 7.0)))
                                             }
                                         },
-                                        None -> (),
+                                        _ -> (),
                                     };
                                     cellSet(ti, cellGet(ti) + 1)
                                 }
@@ -692,10 +376,8 @@ pub def lmPrefixLogp(
                             _ -> (),
                         }
                     };
-
                     let finalLse = cellGet(lse);
-                    if (!isFiniteScore(finalLse)) None
-                    else Some((minFloat(finalLse, -0.05), exactC2))
+                    if (!isFiniteScore(finalLse)) None else Some((minFloat(finalLse, -0.05), exactC2))
                 }
             }
         },
@@ -706,298 +388,126 @@ pub def lmPrefixLogp(
 // Missed-space evaluation on rebuild (3-key dead code & 4-key code)
 // ============================================================================
 
-def softmaxPairFirst(a: Float, b: Float): Float = {
-    let scores = vecWithCap(2);
-    vecPush(scores, a);
-    vecPush(scores, b);
-    let probs = softmaxConfidences(scores);
-    vecGetOr(probs, 0, 0.5)
-}
-
 pub def evaluateMissedSpaceOnRebuild(
-    env: MissedSpaceEnv,
-    rawCode: String,
-    exactCode: PackedCode,
-    hasDirectExact: Bool,
-    bestExactMeta: Option ExactMeta,
-    topFuzzyMeta: Option FuzzyMeta,
-    candidates: Vec DecodeCandidate,
-    msState: MissedSpaceState,
+    env: MissedSpaceEnv, rawCode: String, exactCode: PackedCode, hasDirectExact: Bool,
+    bestExactMeta: Option ExactMeta, topFuzzyMeta: Option FuzzyMeta,
+    candidates: Vec DecodeCandidate, msState: MissedSpaceState,
 ): Void = {
     let len = strLen(rawCode);
-    if ((len != 3 && len != 4) || strContainsByte(rawCode, 122)) {
-        ()
-    } else {
+    if ((len != 3 && len != 4) || strContainsByte(rawCode, 122)) ()
+    else {
         let nv = if (neuralTrackerIsReady(env.neuralTracker)) env.neuralView else None;
-        let activeSt = match nv {
-            Some(_) -> Some(neuralTrackerActiveState(env.neuralTracker)),
-            None -> None,
+        let activeSt = match nv { Some(_) -> Some(neuralTrackerActiveState(env.neuralTracker)), None -> None };
+        let fuzzyTypoNats = (scale: Float) -> match topFuzzyMeta {
+            Some(fm) -> lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, fm.text, fm.dictWeight, true) + scale * fm.spatialLogp,
+            None -> negInf(),
         };
 
         if (len == 3) {
-            // Case 1: Dead 3-letter code
-            if (hasDirectExact
-                || hasPrefixOrExact(env.dict, exactCode, false)
-                || !vecIsEmpty(userStoreLookupPrefix(env.user, exactCode, 1))) {
-                ()
-            } else {
-                let typoNats = match topFuzzyMeta {
-                    Some(fm) ->
-                        lmWordLogp(
-                            env, nv, activeSt, env.recentContext, env.lastCommitted,
-                            fm.text, fm.dictWeight, true,
-                        ) + 1.35 * fm.spatialLogp,
-                    None -> negInf(),
-                };
-
+            if (!hasDirectExact && !hasPrefixOrExact(env.dict, exactCode, false) && vecIsEmpty(userStoreLookupPrefix(env.user, exactCode, 1))) {
+                let typoNats = fuzzyTypoNats(1.35);
                 let bestPair: Cell (Option (Int, String, Float)) = cellNew(None);
-                let cuts = vecWithCap(2);
-                vecPush(cuts, 2);
-                vecPush(cuts, 1);
-                let ci = cellNew(0);
-                while (cellGet(ci) < vecLen(cuts)) {
-                    let cut = vecGetOr(cuts, cellGet(ci), 2);
-                    let leftStr = strSlice(rawCode, 0, cut);
-                    let rightStr = strSlice(rawCode, cut, len);
-                    match (packedFromAscii(leftStr), packedFromAscii(rightStr)) {
-                        (Some(leftCode), Some(rightCode)) -> {
-                            match (
-                                primaryExactForCode(env.dict, env.user, env.config, leftCode),
-                                primaryExactForCode(env.dict, env.user, env.config, rightCode),
-                            ) {
-                                (Some((c1, wt1, _)), Some((c2, wt2, _))) -> {
-                                    let lp1 = lmWordLogp(
-                                        env, nv, activeSt, env.recentContext, env.lastCommitted,
-                                        c1, wt1, true,
-                                    );
-                                    let st1 = match (nv, activeSt) {
-                                        (Some(v), Some(st0)) -> Some(stepRwkvText(v, st0, c1)),
-                                        _ -> None,
-                                    };
-                                    let ctx1 = ctxPushText(env.recentContext, c1);
-                                    let lp2 = lmWordLogp(env, nv, st1, ctx1, c1, c2, wt2, true);
-                                    let pairNats = lp1 + lp2 - 1.8;
-                                    let better = match cellGet(bestPair) {
-                                        None -> true,
-                                        Some((_, _, prevNats)) -> pairNats > prevNats,
-                                    };
-                                    if (better) {
-                                        cellSet(bestPair, Some((cut, c1 + c2, pairNats)))
-                                    }
-                                },
-                                _ -> (),
-                            }
+                let cutCell = cellNew(2);
+                while (cellGet(cutCell) >= 1) {
+                    let cut = cellGet(cutCell);
+                    match (packedFromAscii(strSlice(rawCode, 0, cut)), packedFromAscii(strSlice(rawCode, cut, len))) {
+                        (Some(leftCode), Some(rightCode)) -> match (
+                            primaryExactForCode(env.dict, env.user, env.config, leftCode),
+                            primaryExactForCode(env.dict, env.user, env.config, rightCode),
+                        ) {
+                            (Some((c1, wt1, _)), Some((c2, wt2, _))) -> {
+                                let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
+                                let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
+                                let lp2 = lmWordLogp(env, nv, st1, ctx1, c1, c2, wt2, true);
+                                updateBestTriple(bestPair, cut, c1 + c2, lp1 + lp2 - 1.8)
+                            },
+                            _ -> (),
                         },
                         _ -> (),
                     };
-                    cellSet(ci, cellGet(ci) + 1)
+                    cellSet(cutCell, cut - 1)
                 };
-
                 match cellGet(bestPair) {
-                    Some((cut, combined, pairNats)) -> {
-                        if (pairNats >= -13.5 && !candidatesContainsText(candidates, combined)) {
-                            let conf = if (isFiniteScore(typoNats)) {
-                                softmaxPairFirst(pairNats, typoNats)
-                            } else {
-                                0.92
-                            };
-                            let cand = makeSplitCandidate(rawCode, cut, combined, conf);
-                            if (!isFiniteScore(typoNats) || pairNats >= typoNats + 0.8) {
-                                vecInsertCandidate(candidates, 0, cand)
-                            } else if (pairNats >= typoNats - 1.5) {
-                                let pos = minInt(vecLen(candidates), 1);
-                                vecInsertCandidate(candidates, pos, cand)
-                            }
-                        }
+                    Some((cut, combined, pairNats)) if (pairNats >= -13.5 && !candidatesContainsText(candidates, combined)) -> {
+                        let conf = if (isFiniteScore(typoNats)) softmaxPairFirst(pairNats, typoNats) else 0.92;
+                        let cand = makeSplitCandidate(rawCode, cut, combined, conf);
+                        if (!isFiniteScore(typoNats) || pairNats >= typoNats + 0.8) vecInsertCandidate(candidates, 0, cand)
+                        else if (pairNats >= typoNats - 1.5) vecInsertCandidate(candidates, minInt(vecLen(candidates), 1), cand)
                     },
-                    None -> (),
+                    _ -> (),
                 }
             }
         } else {
-            // Case 2: Standard 4-letter code (`len == 4`)
-            let fastPathExactNats = -4.2;
-            let spatialNatsScale = 1.65;
-            let minEmptySplitNats = -13.5;
-            let emptySplitTypoMargin = 1.5;
-            let holdFourthMargin = -0.3;
-            let pairPromoteMargin = 2.6;
-            let pairSuggestMargin = -0.8;
-
-            match topFuzzyMeta {
-                Some(fm) -> cellSet(msState.topTypoSpatialLogp, Some(fm.spatialLogp)),
-                None -> (),
-            };
-
+            match topFuzzyMeta { Some(fm) -> cellSet(msState.topTypoSpatialLogp, Some(fm.spatialLogp)), None -> () };
             let skipFast = cellNew(false);
             let exactNats = match bestExactMeta {
-                Some(em) -> {
-                    if (em.isUser) {
-                        cellSet(skipFast, true);
-                        negInf()
-                    } else {
-                        let sc = lmWordLogp(
-                            env, nv, activeSt, env.recentContext, env.lastCommitted,
-                            em.text, em.dictWeight, true,
-                        );
-                        if (sc >= fastPathExactNats) {
-                            cellSet(skipFast, true);
-                            sc
-                        } else {
-                            sc
-                        }
-                    }
+                Some(em) -> if (em.isUser) { cellSet(skipFast, true); negInf() } else {
+                    let sc = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, em.text, em.dictWeight, true);
+                    if (sc >= -4.2) cellSet(skipFast, true);
+                    sc
                 },
                 None -> negInf(),
             };
-
-            if (cellGet(skipFast)) {
-                ()
-            } else {
+            if (!cellGet(skipFast)) {
                 let bestSplit: Cell (Option (Int, String, Float)) = cellNew(None);
                 let bestPair: Cell (Option (Int, String, Float)) = cellNew(None);
-
-                let cuts = vecWithCap(3);
-                vecPush(cuts, 3);
-                vecPush(cuts, 2);
-                vecPush(cuts, 1);
-                let ci = cellNew(0);
-                while (cellGet(ci) < vecLen(cuts)) {
-                    let cut = vecGetOr(cuts, cellGet(ci), 3);
-                    let leftStr = strSlice(rawCode, 0, cut);
-                    let rightStr = strSlice(rawCode, cut, len);
-                    match packedFromAscii(leftStr) {
-                        Some(leftCode) -> {
-                            match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
-                                Some((c1, wt1, _)) -> {
-                                    let lp1 = lmWordLogp(
-                                        env, nv, activeSt, env.recentContext, env.lastCommitted,
-                                        c1, wt1, true,
-                                    );
-                                    if (lp1 >= -11.0) {
-                                        let st1 = match (nv, activeSt) {
-                                            (Some(v), Some(st0)) -> Some(stepRwkvText(v, st0, c1)),
-                                            _ -> None,
-                                        };
-                                        let ctx1 = ctxPushText(env.recentContext, c1);
-                                        match lmPrefixLogp(env, nv, st1, ctx1, c1, rightStr) {
-                                            Some((prefLp, exactC2)) -> {
-                                                let missPrior =
-                                                    if (cut == 3) -1.5
-                                                    else if (cut == 2) -1.8
-                                                    else -2.1;
-                                                let splitNats = lp1 + prefLp + missPrior;
-                                                match exactC2 {
-                                                    Some((c2, lp2)) -> {
-                                                        let comb = c1 + c2;
-                                                        let pairNats = lp1 + lp2 + missPrior;
-                                                        let betterP = match cellGet(bestPair) {
-                                                            None -> true,
-                                                            Some((_, _, prevP)) -> pairNats > prevP,
-                                                        };
-                                                        if (betterP) {
-                                                            cellSet(bestPair, Some((cut, comb, pairNats)))
-                                                        }
-                                                    },
-                                                    None -> (),
-                                                };
-                                                let betterS = match cellGet(bestSplit) {
-                                                    None -> true,
-                                                    Some((_, _, prevS)) -> splitNats > prevS,
-                                                };
-                                                if (betterS) {
-                                                    cellSet(bestSplit, Some((cut, c1, splitNats)))
-                                                }
-                                            },
-                                            None -> (),
-                                        }
+                let cutCell = cellNew(3);
+                while (cellGet(cutCell) >= 1) {
+                    let cut = cellGet(cutCell);
+                    match packedFromAscii(strSlice(rawCode, 0, cut)) {
+                        Some(leftCode) -> match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
+                            Some((c1, wt1, _)) -> {
+                                let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
+                                if (lp1 >= -11.0) {
+                                    let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
+                                    match lmPrefixLogp(env, nv, st1, ctx1, c1, strSlice(rawCode, cut, len)) {
+                                        Some((prefLp, exactC2)) -> {
+                                            let missPrior = if (cut == 3) -1.5 else if (cut == 2) -1.8 else -2.1;
+                                            match exactC2 { Some((c2, lp2)) -> updateBestTriple(bestPair, cut, c1 + c2, lp1 + lp2 + missPrior), None -> () };
+                                            updateBestTriple(bestSplit, cut, c1, lp1 + prefLp + missPrior)
+                                        },
+                                        None -> (),
                                     }
-                                },
-                                None -> (),
-                            }
+                                }
+                            },
+                            None -> (),
                         },
                         None -> (),
                     };
-                    cellSet(ci, cellGet(ci) + 1)
+                    cellSet(cutCell, cut - 1)
                 };
-
                 match cellGet(bestSplit) {
                     None -> (),
-                    Some((bsCut, bsC1, bsSplitNats)) -> {
-                        if (!hasDirectExact) {
-                            let typoNats = match topFuzzyMeta {
-                                Some(fm) ->
-                                    lmWordLogp(
-                                        env, nv, activeSt, env.recentContext, env.lastCommitted,
-                                        fm.text, fm.dictWeight, true,
-                                    ) + spatialNatsScale * fm.spatialLogp,
-                                None -> negInf(),
-                            };
-                            let strongBoundaryTypo = match topFuzzyMeta {
-                                Some(fm) -> fm.boundarySlip && fm.spatialLogp >= -1.25,
-                                None -> false,
-                            };
-                            let reqMargin = if (strongBoundaryTypo) {
-                                emptySplitTypoMargin + 1.8
-                            } else {
-                                emptySplitTypoMargin
-                            };
-                            let splitWins = bsSplitNats >= minEmptySplitNats
-                                && (!isFiniteScore(typoNats) || bsSplitNats >= typoNats + reqMargin);
-                            if (splitWins) {
-                                cellSet(msState.pendingEmptySplit, Some((bsCut, bsC1)));
-                                match cellGet(bestPair) {
-                                    Some((pcut, ptext, pnats)) -> {
-                                        if (!candidatesContainsText(candidates, ptext)) {
-                                            let conf = if (isFiniteScore(typoNats)) {
-                                                softmaxPairFirst(maxFloat(pnats, bsSplitNats), typoNats)
-                                            } else {
-                                                0.94
-                                            };
-                                            vecInsertCandidate(candidates, 0, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                        }
-                                    },
-                                    None -> (),
-                                }
-                            } else {
-                                match cellGet(bestPair) {
-                                    Some((pcut, ptext, pnats)) -> {
-                                        if (pnats >= typoNats - 1.5
-                                            && pnats >= minEmptySplitNats
-                                            && !candidatesContainsText(candidates, ptext)) {
-                                            let conf = softmaxPairFirst(pnats, typoNats);
-                                            let pos = minInt(vecLen(candidates), 1);
-                                            vecInsertCandidate(candidates, pos, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                        }
-                                    },
-                                    None -> (),
-                                }
+                    Some((bsCut, bsC1, bsSplitNats)) -> if (!hasDirectExact) {
+                        let typoNats = fuzzyTypoNats(1.65);
+                        let reqMargin = match topFuzzyMeta { Some(fm) if (fm.boundarySlip && fm.spatialLogp >= -1.25) -> 3.3, _ -> 1.5 };
+                        let splitWins = bsSplitNats >= -13.5 && (!isFiniteScore(typoNats) || bsSplitNats >= typoNats + reqMargin);
+                        if (splitWins) {
+                            cellSet(msState.pendingEmptySplit, Some((bsCut, bsC1)));
+                            match cellGet(bestPair) {
+                                Some((pcut, ptext, pnats)) if (!candidatesContainsText(candidates, ptext)) -> {
+                                    let conf = if (isFiniteScore(typoNats)) softmaxPairFirst(maxFloat(pnats, bsSplitNats), typoNats) else 0.94;
+                                    vecInsertCandidate(candidates, 0, makeSplitCandidate(rawCode, pcut, ptext, conf))
+                                },
+                                _ -> (),
                             }
-                        } else {
-                            let dummy = emptyDecodeCandidate();
-                            let hasPromotedTypo = vecLen(candidates) > 0 && !vecGetOr(candidates, 0, dummy).isExact;
-                            if (hasPromotedTypo) {
-                                ()
-                            } else {
-                                if (bsSplitNats >= exactNats + holdFourthMargin) {
-                                    cellSet(msState.holdFourthForSplit, true)
-                                };
-                                match cellGet(bestPair) {
-                                    Some((pcut, ptext, pnats)) -> {
-                                        if (!candidatesContainsText(candidates, ptext)) {
-                                            if (pnats >= exactNats + pairPromoteMargin) {
-                                                cellSet(msState.holdFourthForSplit, true);
-                                                let conf = softmaxPairFirst(pnats, exactNats);
-                                                vecInsertCandidate(candidates, 0, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                            } else if (pnats >= exactNats + pairSuggestMargin) {
-                                                let conf = softmaxPairFirst(pnats, exactNats);
-                                                let pos = minInt(vecLen(candidates), 1);
-                                                vecInsertCandidate(candidates, pos, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                            }
-                                        }
-                                    },
-                                    None -> (),
+                        } else match cellGet(bestPair) {
+                            Some((pcut, ptext, pnats)) if (pnats >= typoNats - 1.5 && pnats >= -13.5 && !candidatesContainsText(candidates, ptext)) ->
+                                vecInsertCandidate(candidates, minInt(vecLen(candidates), 1), makeSplitCandidate(rawCode, pcut, ptext, softmaxPairFirst(pnats, typoNats))),
+                            _ -> (),
+                        }
+                    } else if (vecLen(candidates) == 0 || vecGetOr(candidates, 0, emptyDecodeCandidate()).isExact) {
+                        if (bsSplitNats >= exactNats - 0.3) cellSet(msState.holdFourthForSplit, true);
+                        match cellGet(bestPair) {
+                            Some((pcut, ptext, pnats)) if (!candidatesContainsText(candidates, ptext)) -> {
+                                if (pnats >= exactNats + 2.6) {
+                                    cellSet(msState.holdFourthForSplit, true);
+                                    vecInsertCandidate(candidates, 0, makeSplitCandidate(rawCode, pcut, ptext, softmaxPairFirst(pnats, exactNats)))
+                                } else if (pnats >= exactNats - 0.8) {
+                                    vecInsertCandidate(candidates, minInt(vecLen(candidates), 1), makeSplitCandidate(rawCode, pcut, ptext, softmaxPairFirst(pnats, exactNats)))
                                 }
-                            }
+                            },
+                            _ -> (),
                         }
                     },
                 }
@@ -1010,257 +520,128 @@ pub def evaluateMissedSpaceOnRebuild(
 // Key-#5 Joint Language-Model Disambiguation
 // ============================================================================
 
-/// Key-#5 Joint Language-Model Disambiguation (`abcd | e` vs `abc | de` vs `ab | cde` vs `a | bcde`).
-/// When a split wins, returns `SplitCommit { commitText, newRawCode, newObservations }`.
-/// Otherwise may reorder `candidates` to restore the exact candidate to index 0 and returns `NoSplit`.
 pub def tryResolveFifthKeySplit(
-    env: MissedSpaceEnv,
-    rawCode: String,
-    observations: Vec KeyObs,
-    obs5: KeyObs,
-    candidates: Vec DecodeCandidate,
-    msState: MissedSpaceState,
-): FifthKeySplitResult = {
-    if (!env.config.typo.enabled
-        || !env.config.typo.missedSpaceCorrection
-        || strLen(rawCode) != 4
-        || vecLen(observations) != 4
-        || strContainsByte(rawCode, 122)
-        || obs5.ch < 97
-        || obs5.ch > 121) {
-        NoSplit
-    } else {
-        match packedFromAscii(rawCode) {
-            None -> NoSplit,
-            Some(exactCode) -> {
-                if (!vecIsEmpty(userStoreLookupExact(env.user, exactCode))) {
-                    NoSplit
-                } else {
-                    let nv = if (neuralTrackerIsReady(env.neuralTracker)) env.neuralView else None;
-                    let activeSt = match nv {
-                        Some(_) -> Some(neuralTrackerActiveState(env.neuralTracker)),
-                        None -> None,
+    env: MissedSpaceEnv, rawCode: String, observations: Vec KeyObs, obs5: KeyObs,
+    candidates: Vec DecodeCandidate, msState: MissedSpaceState,
+): FifthKeySplitResult =
+    if (!env.config.typo.enabled || !env.config.typo.missedSpaceCorrection
+        || strLen(rawCode) != 4 || vecLen(observations) != 4
+        || strContainsByte(rawCode, 122) || obs5.ch < 97 || obs5.ch > 121) NoSplit
+    else match packedFromAscii(rawCode) {
+        None -> NoSplit,
+        Some(exactCode) -> if (!vecIsEmpty(userStoreLookupExact(env.user, exactCode))) NoSplit else {
+            let nv = if (neuralTrackerIsReady(env.neuralTracker)) env.neuralView else None;
+            let activeSt = match nv { Some(_) -> Some(neuralTrackerActiveState(env.neuralTracker)), None -> None };
+            let dummyCand = emptyDecodeCandidate();
+            let exactCand: Cell (Option DecodeCandidate) = cellNew(None); let ci = cellNew(0);
+            while (cellGet(ci) < vecLen(candidates) && match cellGet(exactCand) { None -> true, Some(_) -> false }) {
+                let c = vecGetOr(candidates, cellGet(ci), dummyCand);
+                if (c.isExact) cellSet(exactCand, Some(c));
+                cellSet(ci, cellGet(ci) + 1)
+            };
+            let exactWt = match cellGet(exactCand) {
+                None -> 50000i64,
+                Some(ec) -> {
+                    let dHits = lookupExact(env.dict, exactCode, false);
+                    let dummyE = MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() };
+                    let foundWt = cellNew(50000i64); let found = cellNew(false); let di = cellNew(0);
+                    while (cellGet(di) < vecLen(dHits) && !cellGet(found)) {
+                        let e = vecGetOr(dHits, cellGet(di), dummyE);
+                        if (e.text == ec.text) { cellSet(foundWt, e.weight); cellSet(found, true) };
+                        cellSet(di, cellGet(di) + 1)
                     };
-
-                    let dummyCand = emptyDecodeCandidate();
-                    let exactCand: Cell (Option DecodeCandidate) = cellNew(None);
-                    let ci = cellNew(0);
-                    while (cellGet(ci) < vecLen(candidates) && match cellGet(exactCand) { None -> true, Some(_) -> false }) {
-                        let c = vecGetOr(candidates, cellGet(ci), dummyCand);
-                        if (c.isExact) cellSet(exactCand, Some(c));
-                        cellSet(ci, cellGet(ci) + 1)
-                    };
-
-                    let exactWt = match cellGet(exactCand) {
-                        None -> intToI64(50000),
-                        Some(ec) -> {
-                            let dHits = lookupExact(env.dict, exactCode, false);
-                            let dummyE = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
-                            let foundWt = cellNew(intToI64(50000));
-                            let found = cellNew(false);
-                            let di = cellNew(0);
-                            while (cellGet(di) < vecLen(dHits) && !cellGet(found)) {
-                                let e = vecGetOr(dHits, cellGet(di), dummyE);
-                                if (e.text == ec.text) {
-                                    cellSet(foundWt, e.weight);
-                                    cellSet(found, true)
-                                };
-                                cellSet(di, cellGet(di) + 1)
-                            };
-                            cellGet(foundWt)
-                        },
-                    };
-
-                    let exactLp = match cellGet(exactCand) {
-                        None -> negInf(),
-                        Some(ec) -> lmWordLogp(
-                            env, nv, activeSt, env.recentContext, env.lastCommitted,
-                            ec.text, exactWt, true,
-                        ),
-                    };
-
-                    if (!cellGet(msState.holdFourthForSplit) && exactLp >= -4.8) {
-                        NoSplit
-                    } else {
-                        let k5Str = rawCode + codepointToString(obs5.ch);
-                        let k5Last = strSlice(k5Str, 4, 5);
-
-                        let score4 = cellNew(match cellGet(exactCand) {
-                            None -> negInf(),
-                            Some(ec) -> {
-                                let stX = match (nv, activeSt) {
-                                    (Some(v), Some(st0)) -> Some(stepRwkvText(v, st0, ec.text)),
-                                    _ -> None,
-                                };
-                                let ctxX = ctxPushText(env.recentContext, ec.text);
-                                let prefE = match lmPrefixLogp(env, nv, stX, ctxX, ec.text, k5Last) {
-                                    Some((p, _)) -> p,
-                                    None -> -4.0,
-                                };
-                                exactLp + prefE
-                            },
-                        });
-
-                        let pair4BetterThanExact = cellNew(false);
-                        if (vecLen(candidates) > 0) {
-                            let first = vecGetOr(candidates, 0, dummyCand);
-                            if (!first.isExact) {
-                                let firstLp = if (packedIsEmpty(first.matchedCode)) {
-                                    match (nv, activeSt) {
-                                        (Some(nvRef), Some(st0)) -> {
-                                            let tmp = rwkvStateClone(st0);
-                                            let sumLp = cellNew(0.0);
-                                            let pos = cellNew(0);
-                                            let fn = strLen(first.text);
-                                            while (cellGet(pos) < fn) {
-                                                let (ch, next) = utf8Next(first.text, cellGet(pos));
-                                                if (isCjkIdeograph(ch)) {
-                                                    cellSet(sumLp, cellGet(sumLp) + clampFloat(neuralScoreNextChar(nvRef, tmp, ch), -13.5, -0.02));
-                                                    neuralStepToken(nvRef, neuralCharToToken(nvRef, ch), tmp)
-                                                };
-                                                cellSet(pos, next)
-                                            };
-                                            cellGet(sumLp)
-                                        },
-                                        _ -> lmWordLogp(
-                                            env, nv, activeSt, env.recentContext, env.lastCommitted,
-                                            first.text, intToI64(50000), true,
-                                        ) * 1.5,
-                                    }
-                                } else {
-                                    lmWordLogp(
-                                        env, nv, activeSt, env.recentContext, env.lastCommitted,
-                                        first.text, intToI64(50000), true,
-                                    )
-                                };
-                                let stF = match (nv, activeSt) {
-                                    (Some(v), Some(st0)) -> Some(stepRwkvText(v, st0, first.text)),
-                                    _ -> None,
-                                };
-                                let ctxF = ctxPushText(env.recentContext, first.text);
-                                let prefE = match lmPrefixLogp(env, nv, stF, ctxF, first.text, k5Last) {
-                                    Some((p, _)) -> p,
-                                    None -> -4.0,
-                                };
-                                let priorPen = if (packedIsEmpty(first.matchedCode)) {
-                                    -1.8
-                                } else {
-                                    let sp = match cellGet(msState.topTypoSpatialLogp) {
-                                        Some(v) -> v,
-                                        None -> -3.2,
+                    cellGet(foundWt)
+                },
+            };
+            let exactLp = match cellGet(exactCand) {
+                None -> negInf(),
+                Some(ec) -> lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, ec.text, exactWt, true),
+            };
+            if (!cellGet(msState.holdFourthForSplit) && exactLp >= -4.8) NoSplit
+            else {
+                let k5Str = rawCode + codepointToString(obs5.ch);
+                let k5Last = strSlice(k5Str, 4, 5);
+                let nextPrefE = (text: String) -> {
+                    let (stX, ctxX) = stepAndCtx(nv, activeSt, env.recentContext, text);
+                    match lmPrefixLogp(env, nv, stX, ctxX, text, k5Last) { Some((p, _)) -> p, None -> -4.0 }
+                };
+                let score4 = cellNew(match cellGet(exactCand) { None -> negInf(), Some(ec) -> exactLp + nextPrefE(ec.text) });
+                let pair4BetterThanExact = cellNew(false);
+                if (vecLen(candidates) > 0) {
+                    let first = vecGetOr(candidates, 0, dummyCand);
+                    if (!first.isExact) {
+                        let firstLp = if (packedIsEmpty(first.matchedCode)) {
+                            match (nv, activeSt) {
+                                (Some(nvRef), Some(st0)) -> {
+                                    let tmp = rwkvStateClone(st0); let sumLp = cellNew(0.0); let pos = cellNew(0); let fn = strLen(first.text);
+                                    while (cellGet(pos) < fn) {
+                                        let (ch, next) = utf8Next(first.text, cellGet(pos));
+                                        if (isCjkIdeograph(ch)) {
+                                            cellSet(sumLp, cellGet(sumLp) + clampFloat(neuralScoreNextChar(nvRef, tmp, ch), -13.5, -0.02));
+                                            neuralStepToken(nvRef, neuralCharToToken(nvRef, ch), tmp)
+                                        };
+                                        cellSet(pos, next)
                                     };
-                                    1.65 * sp
-                                };
-                                let sFirst = firstLp + prefE + priorPen;
-                                if (sFirst > cellGet(score4)) {
-                                    cellSet(score4, sFirst);
-                                    cellSet(pair4BetterThanExact, true)
-                                }
-                            }
-                        };
-
-                        let bestSplit5: Cell (Option (Int, String, Float)) = cellNew(None);
-                        let cuts = vecWithCap(3);
-                        vecPush(cuts, 3);
-                        vecPush(cuts, 2);
-                        vecPush(cuts, 1);
-                        let cutIdx = cellNew(0);
-                        while (cellGet(cutIdx) < vecLen(cuts)) {
-                            let cut = vecGetOr(cuts, cellGet(cutIdx), 3);
-                            let leftStr = strSlice(k5Str, 0, cut);
-                            let rightStr = strSlice(k5Str, cut, 5);
-                            match packedFromAscii(leftStr) {
-                                Some(leftCode) -> {
-                                    match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
-                                        Some((c1, wt1, _)) -> {
-                                            let lp1 = lmWordLogp(
-                                                env, nv, activeSt, env.recentContext, env.lastCommitted,
-                                                c1, wt1, true,
-                                            );
-                                            if (lp1 >= -11.0) {
-                                                let st1 = match (nv, activeSt) {
-                                                    (Some(v), Some(st0)) -> Some(stepRwkvText(v, st0, c1)),
-                                                    _ -> None,
-                                                };
-                                                let ctx1 = ctxPushText(env.recentContext, c1);
-                                                match lmPrefixLogp(env, nv, st1, ctx1, c1, rightStr) {
-                                                    Some((prefLp, _)) -> {
-                                                        let missPrior =
-                                                            if (cut == 3) -1.8
-                                                            else if (cut == 2) -2.0
-                                                            else -2.2;
-                                                        let sc = lp1 + prefLp + missPrior;
-                                                        let better = match cellGet(bestSplit5) {
-                                                            None -> true,
-                                                            Some((_, _, prevSc)) -> sc > prevSc,
-                                                        };
-                                                        if (better) {
-                                                            cellSet(bestSplit5, Some((cut, c1, sc)))
-                                                        }
-                                                    },
-                                                    None -> (),
-                                                }
-                                            }
-                                        },
-                                        None -> (),
-                                    }
+                                    cellGet(sumLp)
                                 },
-                                None -> (),
-                            };
-                            cellSet(cutIdx, cellGet(cutIdx) + 1)
-                        };
-
-                        let reqSplit5Margin = match cellGet(exactCand) {
-                            Some(_) -> 1.4,
-                            None -> 0.4,
-                        };
-                        match cellGet(bestSplit5) {
-                            Some((cut, c1Text, splitSc)) if (splitSc >= cellGet(score4) + reqSplit5Margin) -> {
-                                let newCode = strSlice(k5Str, cut, 5);
-                                let newObs = vecWithCap(5 - cut);
-                                let oi = cellNew(cut);
-                                while (cellGet(oi) < 4) {
-                                    vecPush(newObs, vecGetOr(observations, cellGet(oi), obs5));
-                                    cellSet(oi, cellGet(oi) + 1)
-                                };
-                                vecPush(newObs, obs5);
-                                cellSet(msState.holdFourthForSplit, false);
-                                cellSet(msState.pendingEmptySplit, None);
-                                SplitCommit {
-                                    commitText: c1Text,
-                                    newRawCode: newCode,
-                                    newObservations: newObs,
-                                }
-                            },
-                            _ -> {
-                                if (!cellGet(pair4BetterThanExact)) {
-                                    match cellGet(exactCand) {
-                                        Some(ec) -> {
-                                            if (vecLen(candidates) > 0 && !vecGetOr(candidates, 0, dummyCand).isExact) {
-                                                let foundIdx = cellNew(-1);
-                                                let k = cellNew(0);
-                                                while (cellGet(k) < vecLen(candidates) && cellGet(foundIdx) < 0) {
-                                                    let c = vecGetOr(candidates, cellGet(k), dummyCand);
-                                                    if (c.isExact && c.text == ec.text) {
-                                                        cellSet(foundIdx, cellGet(k))
-                                                    };
-                                                    cellSet(k, cellGet(k) + 1)
-                                                };
-                                                if (cellGet(foundIdx) >= 0) {
-                                                    let item = vecRemoveCandidate(candidates, cellGet(foundIdx));
-                                                    vecInsertCandidate(candidates, 0, item)
-                                                }
-                                            }
+                                _ -> lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, first.text, 50000i64, true) * 1.5,
+                            }
+                        } else lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, first.text, 50000i64, true);
+                        let priorPen = if (packedIsEmpty(first.matchedCode)) -1.8 else 1.65 * match cellGet(msState.topTypoSpatialLogp) { Some(v) -> v, None -> -3.2 };
+                        let sFirst = firstLp + nextPrefE(first.text) + priorPen;
+                        if (sFirst > cellGet(score4)) { cellSet(score4, sFirst); cellSet(pair4BetterThanExact, true) }
+                    }
+                };
+                let bestSplit5: Cell (Option (Int, String, Float)) = cellNew(None);
+                let cutCell = cellNew(3);
+                while (cellGet(cutCell) >= 1) {
+                    let cut = cellGet(cutCell);
+                    match packedFromAscii(strSlice(k5Str, 0, cut)) {
+                        Some(leftCode) -> match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
+                            Some((c1, wt1, _)) -> {
+                                let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
+                                if (lp1 >= -11.0) {
+                                    let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
+                                    match lmPrefixLogp(env, nv, st1, ctx1, c1, strSlice(k5Str, cut, 5)) {
+                                        Some((prefLp, _)) -> {
+                                            let missPrior = if (cut == 3) -1.8 else if (cut == 2) -2.0 else -2.2;
+                                            updateBestTriple(bestSplit5, cut, c1, lp1 + prefLp + missPrior)
                                         },
                                         None -> (),
                                     }
-                                };
-                                NoSplit
+                                }
                             },
-                        }
-                    }
+                            None -> (),
+                        },
+                        None -> (),
+                    };
+                    cellSet(cutCell, cut - 1)
+                };
+                let reqMargin = match cellGet(exactCand) { Some(_) -> 1.4, None -> 0.4 };
+                match cellGet(bestSplit5) {
+                    Some((cut, c1Text, splitSc)) if (splitSc >= cellGet(score4) + reqMargin) -> {
+                        let newObs = vecWithCap(5 - cut); let oi = cellNew(cut);
+                        while (cellGet(oi) < 4) { vecPush(newObs, vecGetOr(observations, cellGet(oi), obs5)); cellSet(oi, cellGet(oi) + 1) };
+                        vecPush(newObs, obs5);
+                        cellSet(msState.holdFourthForSplit, false); cellSet(msState.pendingEmptySplit, None);
+                        SplitCommit { commitText: c1Text, newRawCode: strSlice(k5Str, cut, 5), newObservations: newObs }
+                    },
+                    _ -> {
+                        if (!cellGet(pair4BetterThanExact)) match cellGet(exactCand) {
+                            Some(ec) if (vecLen(candidates) > 0 && !vecGetOr(candidates, 0, dummyCand).isExact) -> {
+                                let foundIdx = cellNew(-1); let k = cellNew(0);
+                                while (cellGet(k) < vecLen(candidates) && cellGet(foundIdx) < 0) {
+                                    let c = vecGetOr(candidates, cellGet(k), dummyCand);
+                                    if (c.isExact && c.text == ec.text) cellSet(foundIdx, cellGet(k));
+                                    cellSet(k, cellGet(k) + 1)
+                                };
+                                if (cellGet(foundIdx) >= 0) vecInsertCandidate(candidates, 0, vecRemoveCandidate(candidates, cellGet(foundIdx)))
+                            },
+                            _ -> (),
+                        };
+                        NoSplit
+                    },
                 }
             }
-        }
+        },
     }
-}
