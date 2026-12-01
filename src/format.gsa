@@ -98,9 +98,17 @@ def entryAt(d: DictView, idx: Int, code: PackedCode): Option DictEntryRef =
         else Some(MkDictEntryRef { text: ptrSliceToString(ptrOffset(d.ptr, d.stringsOff + strOff), strLen), weight: readU32AsI64(d.ptr, off + 4), flags: ptrReadU16Le(d.ptr, off + 10), code: code })
     }
 
-def entryFlagsAt(d: DictView, idx: Int): Int =
-    if (d.isV3) ((ptrReadU32Le(d.ptr, d.entriesOff + idx * 8) >>> 28) & 15)
-    else ptrReadU16Le(d.ptr, d.entriesOff + idx * 12 + 10)
+def entryIsValidNonRare(d: DictView, idx: Int): Bool =
+    if (idx < 0 || idx >= d.entryCount) false
+    else if (d.isV3) {
+        let p = ptrReadU32Le(d.ptr, d.entriesOff + idx * 8);
+        let strOff = p & 2097151; let strLen = (p >>> 21) & 127;
+        strOff >= 0 && strOff + strLen <= d.stringsLen && (((p >>> 28) & 15) & 2) == 0
+    } else {
+        let off = d.entriesOff + idx * 12;
+        let strOff = ptrReadU32Le(d.ptr, off); let strLen = ptrReadU16Le(d.ptr, off + 8);
+        strOff >= 0 && strOff + strLen <= d.stringsLen && (ptrReadU16Le(d.ptr, off + 10) & 2) == 0
+    }
 
 def lowerBoundBucket(d: DictView, target: PackedCode): Int = {
     let lo = cellNew(0); let hi = cellNew(d.bucketCount);
@@ -116,7 +124,7 @@ def bucketHasNonRare(d: DictView, _c: PackedCode, start: Int, count: Int): Bool 
     let found = cellNew(false); let i = cellNew(start); let end = start + count;
     while (cellGet(i) < end && !cellGet(found)) {
         let idx = cellGet(i);
-        if (idx >= 0 && idx < d.entryCount && (entryFlagsAt(d, idx) & 2) == 0) cellSet(found, true);
+        if (entryIsValidNonRare(d, idx)) cellSet(found, true);
         cellSet(i, idx + 1)
     };
     cellGet(found)

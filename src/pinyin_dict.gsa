@@ -10,7 +10,8 @@ use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{strStartsWith}
 use std.math.{log}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt, vecSortBy, matchMagic8, letterToT9Digit, syllableToT9Digits}
+use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt, vecSortBy, matchMagic8}
+pub use util.{letterToT9Digit, syllableToT9Digits}
 
 def sortCharSylPairs(v: Vec CharSylPair, _lo: Int, _hi: Int): Void =
     vecSortBy(v, MkCharSylPair { cp: 0, sid: 0 }, (a: CharSylPair, b: CharSylPair) ->
