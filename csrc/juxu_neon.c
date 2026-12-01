@@ -449,6 +449,12 @@ void juxu_row_i8_to_f32(const int8_t *src_q, const uint16_t *src_sc, float *dst,
     }
 }
 
+void *juxu_empty_buf(void)
+{
+    static uint8_t s_empty_buf[1] = {0};
+    return (void *)s_empty_buf;
+}
+
 int32_t juxu_fmt_f64(double v, int32_t decimals, char *buf, int32_t cap)
 {
     if (!buf || cap <= 0) return 0;

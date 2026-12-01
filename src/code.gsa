@@ -179,6 +179,19 @@ pub def stem2IsValid(s: Stem2): Bool = {
     f >= 1 && f <= 25 && sc >= 1 && sc <= 25
 }
 
+def stemDigit(b: Int): Int =
+    if (b >= 97 && b <= 121) b - 96 else if (b >= 65 && b <= 89) b - 64 else 0
+
+pub def stem2FromAscii(s: String): Option Stem2 = {
+    let n = strLen(s);
+    if (n <= 0) None
+    else {
+        let d0 = stemDigit(strByteAt(s, 0));
+        let d1 = if (n >= 2) stemDigit(strByteAt(s, 1)) else d0;
+        if (d0 == 0 || d1 == 0) None else Some(MkStem2 { raw: (d0 << 8) | d1 })
+    }
+}
+
 pub def composePhraseCode(stems: Vec Stem2): Option PackedCode = {
     let n = vecLen(stems);
     if (n < 2) None

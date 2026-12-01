@@ -140,56 +140,87 @@ pub def strTrim(s: String): String = {
 
 def isWsByte(b: Int): Bool = b == 32 || b == 9 || b == 10 || b == 13
 
-def sortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
-    if (hi - lo <= 16) {
-        // Insertion sort (stable & fast on small partitions)
-        let i = cellNew(lo + 1);
-        while (cellGet(i) <= hi) {
-            let key = vecGetOr(v, cellGet(i), dummy);
-            let j = cellNew(cellGet(i) - 1);
-            let moving = cellNew(true);
-            while (cellGet(j) >= lo && cellGet(moving)) {
-                let cur = vecGetOr(v, cellGet(j), dummy);
-                if (cmp(cur, key) > 0) {
-                    vecSet(v, cellGet(j) + 1, cur);
-                    cellSet(j, cellGet(j) - 1)
-                } else {
-                    cellSet(moving, false)
-                }
-            };
-            vecSet(v, cellGet(j) + 1, key);
-            cellSet(i, cellGet(i) + 1)
-        }
-    } else {
-        let mid = lo + (hi - lo) / 2;
-        let pivot = vecGetOr(v, mid, dummy);
-        let l = cellNew(lo);
-        let r = cellNew(hi);
-        while (cellGet(l) <= cellGet(r)) {
-            while (cmp(vecGetOr(v, cellGet(l), dummy), pivot) < 0) {
-                cellSet(l, cellGet(l) + 1)
-            };
-            while (cmp(vecGetOr(v, cellGet(r), dummy), pivot) > 0) {
-                cellSet(r, cellGet(r) - 1)
-            };
-            let lv = cellGet(l);
-            let rv = cellGet(r);
-            if (lv <= rv) {
-                let tmp = vecGetOr(v, lv, dummy);
-                vecSet(v, lv, vecGetOr(v, rv, dummy));
-                vecSet(v, rv, tmp);
-                cellSet(l, lv + 1);
-                cellSet(r, rv - 1)
+def insertionSortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void = {
+    let i = cellNew(lo + 1);
+    while (cellGet(i) <= hi) {
+        let key = vecGetOr(v, cellGet(i), dummy);
+        let j = cellNew(cellGet(i) - 1);
+        let moving = cellNew(true);
+        while (cellGet(j) >= lo && cellGet(moving)) {
+            let cur = vecGetOr(v, cellGet(j), dummy);
+            if (cmp(cur, key) > 0) {
+                vecSet(v, cellGet(j) + 1, cur);
+                cellSet(j, cellGet(j) - 1)
+            } else {
+                cellSet(moving, false)
             }
         };
-        if (lo < cellGet(r)) sortRange(v, dummy, cmp, lo, cellGet(r));
-        if (cellGet(l) < hi) sortRange(v, dummy, cmp, cellGet(l), hi)
+        vecSet(v, cellGet(j) + 1, key);
+        cellSet(i, cellGet(i) + 1)
+    }
+}
+
+def mergeSortRange(v: Vec t, tmp: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
+    if (hi - lo <= 16) insertionSortRange(v, dummy, cmp, lo, hi)
+    else {
+        let mid = lo + (hi - lo) / 2;
+        mergeSortRange(v, tmp, dummy, cmp, lo, mid);
+        mergeSortRange(v, tmp, dummy, cmp, mid + 1, hi);
+        if (cmp(vecGetOr(v, mid, dummy), vecGetOr(v, mid + 1, dummy)) > 0) {
+            let i = cellNew(lo);
+            let j = cellNew(mid + 1);
+            let k = cellNew(lo);
+            while (cellGet(i) <= mid && cellGet(j) <= hi) {
+                let a = vecGetOr(v, cellGet(i), dummy);
+                let b = vecGetOr(v, cellGet(j), dummy);
+                if (cmp(a, b) <= 0) {
+                    vecSet(tmp, cellGet(k), a);
+                    cellSet(i, cellGet(i) + 1)
+                } else {
+                    vecSet(tmp, cellGet(k), b);
+                    cellSet(j, cellGet(j) + 1)
+                };
+                cellSet(k, cellGet(k) + 1)
+            };
+            while (cellGet(i) <= mid) {
+                vecSet(tmp, cellGet(k), vecGetOr(v, cellGet(i), dummy));
+                cellSet(i, cellGet(i) + 1);
+                cellSet(k, cellGet(k) + 1)
+            };
+            while (cellGet(j) <= hi) {
+                vecSet(tmp, cellGet(k), vecGetOr(v, cellGet(j), dummy));
+                cellSet(j, cellGet(j) + 1);
+                cellSet(k, cellGet(k) + 1)
+            };
+            let c = cellNew(lo);
+            while (cellGet(c) <= hi) {
+                vecSet(v, cellGet(c), vecGetOr(tmp, cellGet(c), dummy));
+                cellSet(c, cellGet(c) + 1)
+            }
+        }
     }
 
-/// In-place stable insertion sort for small slices and quicksort for larger `Vec t`.
+/// Stable sort for `Vec t`: in-place insertion sort for small slices (`n <= 26`)
+/// and single-buffer top-down merge sort for larger slices.
 /// `cmp(a, b)` returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
-pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void =
-    if (vecLen(v) > 1) sortRange(v, dummy, cmp, 0, vecLen(v) - 1)
+pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
+    let n = vecLen(v);
+    if (n > 1) {
+        if (n <= 26) insertionSortRange(v, dummy, cmp, 0, n - 1)
+        else {
+            let tmp: Vec t = vecWithCap(n);
+            let i = cellNew(0);
+            while (cellGet(i) < n) { vecPush(tmp, dummy); cellSet(i, cellGet(i) + 1) };
+            mergeSortRange(v, tmp, dummy, cmp, 0, n - 1)
+        }
+    }
+}
+
+/// Convert a non-negative `Int64` (such as an unsigned 32-bit dict weight) to `Float`
+/// without signed 32-bit overflow.
+pub def u32I64ToFloat(v: Int64): Float =
+    if (v <= 0i64) 0.0
+    else intToFloat(i64ToInt(v >>> 30)) * 1073741824.0 + intToFloat(i64ToInt(v & 1073741823i64))
 
 pub def negInf(): Float = -1000000000.0
 pub def isAsciiLowerByte(b: Int): Bool = b >= 97 && b <= 122

@@ -2353,20 +2353,22 @@ def extendPinyinLayer(
                     };
 
                     // Batch `c1` RWKV transitions across all rescued `(c1, c2)` pairs in a SINGLE weight pass
+                    let dRescue = dummyRescueCand();
                     let activeRescues: Vec (RescueCand, String) = vecWithCap(12);
                     let rbi = cellNew(0);
                     while (cellGet(rbi) < vecLen(rescues)) {
-                        let r = vecGetOr(rescues, cellGet(rbi), dummyRescueCand());
+                        let r = vecGetOr(rescues, cellGet(rbi), dRescue);
                         let fb = bufNew(); bufPushStr(fb, r.gp.text); bufPushCodepoint(fb, r.c1); bufPushCodepoint(fb, r.c2);
                         let fullText = bufToString(fb);
                         if (!mapContains(seenTexts, fullText)) { mapInsert(seenTexts, fullText, true); vecPush(activeRescues, (r, fullText)) };
                         cellSet(rbi, cellGet(rbi) + 1)
                     };
                     if (!vecIsEmpty(activeRescues)) {
+                        let dActive = (dRescue, "");
                         let batch: Vec (Int, RwkvState, Bool) = vecWithCap(vecLen(activeRescues));
                         let ai = cellNew(0);
                         while (cellGet(ai) < vecLen(activeRescues)) {
-                            let (r, _) = vecGetOr(activeRescues, cellGet(ai), (dummyRescueCand(), ""));
+                            let (r, _) = vecGetOr(activeRescues, cellGet(ai), dActive);
                             vecPush(batch, (neuralCharToToken(nv, r.c1), rwkvStateClone(r.gpSt), false));
                             cellSet(ai, cellGet(ai) + 1)
                         };
@@ -2374,7 +2376,7 @@ def extendPinyinLayer(
                         let dummyBatch = (0, rwkvStateEmpty(), false);
                         let bi = cellNew(0);
                         while (cellGet(bi) < vecLen(activeRescues)) {
-                            let (r, fullText) = vecGetOr(activeRescues, cellGet(bi), (dummyRescueCand(), ""));
+                            let (r, fullText) = vecGetOr(activeRescues, cellGet(bi), dActive);
                             let (_, stAfterC1, _) = vecGetOr(batch, cellGet(bi), dummyBatch);
                             let sylScore1 = 1.8 * r.e1.spatialLogp + r.e1.kindCost;
                             let sylScore2 = 1.8 * r.e2.spatialLogp + r.e2.kindCost;
@@ -3283,6 +3285,14 @@ pub def pinyinStreamUpdateAndDecodeT9(
     initialState: RwkvState,
 ): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) =
     pinyinStreamRunIncremental(s, observations, rawCode, t9LockedSyls, true, decoder, initialState)
+
+pub def decodePinyin(
+    observations: Vec KeyObs,
+    rawCode: String,
+    decoder: PinyinDecoder,
+    initialState: RwkvState,
+): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) =
+    pinyinStreamUpdateAndDecode(pinyinStreamNew(), observations, rawCode, decoder, initialState)
 
 def normalizeKeyPriors(mask: Int, scores: MutArray Float, count: Int, zeroMaxFallback: Int): Vec Int = {
     let maxS = cellNew(0.0); let i = cellNew(0);

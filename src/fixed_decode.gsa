@@ -9,7 +9,7 @@ use std.math.{log}
 use util.{
     utf8Next, utf8CharCount, codepointToString, strToLowerAscii, negInf,
     clampFloat, maxFloat, minFloat, minInt, vecSortBy, markSeenStr,
-    strAllAsciiAlpha, hasUpperAscii, strContainsByte,
+    strAllAsciiAlpha, hasUpperAscii, strContainsByte, u32I64ToFloat,
 }
 use code.{
     PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString,
@@ -102,7 +102,7 @@ pub def computeCandidatePrior(
     aux: Option AuxView, dictWeight: Int64, candText: String, isSingleChar: Bool, codeLen: Int, w: LmWeights,
 ): Float = {
     let phraseBonus = if (!isSingleChar && codeLen == 4) w.phraseBonus else 0.0;
-    let dwFloat = intToFloat(i64ToInt(dictWeight));
+    let dwFloat = u32I64ToFloat(dictWeight);
     match aux {
         Some(auxV) if (auxHasUnigrams(auxV)) -> {
             let dictPrior = w.dictPriorScale * log(dwFloat + 50.0);
@@ -267,9 +267,9 @@ pub def buildZModeCandidates(
                             let codeDesc = if (strLen(hit.pinyin) == 0) baseDesc else baseDesc + " (" + hit.pinyin + ")";
                             let sc = if (useNeural) match neuralView {
                                 Some(nv) -> (if (neuralCharToToken(nv, hit.cp) <= 1) -16.0 else neuralScoreNextChar(nv, neuralTrackerActiveState(neuralTracker), hit.cp))
-                                    + (if (hit.exact) 12.0 else 0.0) + 0.15 * log(intToFloat(i64ToInt(hit.weight)) + 1.0),
-                                None -> intToFloat(i64ToInt(hit.weight)),
-                            } else intToFloat(i64ToInt(hit.weight)) + if (hit.exact) 1.0e9 else 0.0;
+                                    + (if (hit.exact) 12.0 else 0.0) + 0.15 * log(u32I64ToFloat(hit.weight) + 1.0),
+                                None -> u32I64ToFloat(hit.weight),
+                            } else u32I64ToFloat(hit.weight) + if (hit.exact) 1.0e9 else 0.0;
                             vecPush(scored, (mkCand(s, meta.fullCode, codeDesc, badgePinyinLookup(), 1.0, true), sc))
                         },
                         None -> (),
@@ -406,7 +406,7 @@ pub def buildStandardAndTypoCandidates(
                     let allowDyn = if (isSingle) env.config.dynamicCharFreq else env.config.dynamicWordFreq;
                     let (bucket, ord) = if (cellGet(demoted)) (2, 10000.0 - intToFloat(rank))
                         else if (rank == 0 && !allowDyn) (0, 10000000.0)
-                        else if (allowDyn) (1, 900000.0 + log(intToFloat(i64ToInt(entry.weight)) + 50.0) * 900.0 - intToFloat(rank) * 1200.0 + (ctx + nFast * 0.5) * 1800.0 + userStoreUnigramBoost(env.user, entry.text) * 1200.0)
+                        else if (allowDyn) (1, 900000.0 + log(u32I64ToFloat(entry.weight) + 50.0) * 900.0 - intToFloat(rank) * 1200.0 + (ctx + nFast * 0.5) * 1800.0 + userStoreUnigramBoost(env.user, entry.text) * 1200.0)
                         else (1, 900000.0 - intToFloat(rank) * 1500.0);
                     vecPush(exactItems, MkExactItem {
                         text: entry.text, code: exactCode, comment: cellGet(comment), badge: cellGet(badge),
@@ -434,7 +434,7 @@ pub def buildStandardAndTypoCandidates(
                 while (cellGet(dpi) < vecLen(dPrefs)) {
                     let e = vecGetOr(dPrefs, cellGet(dpi), dummyEntry);
                     if (markSeenStr(exactSeen, e.text)) {
-                        let dwF = intToFloat(i64ToInt(e.weight)); let bs = 0.45 * log(dwF + 50.0);
+                        let dwF = u32I64ToFloat(e.weight); let bs = 0.45 * log(dwF + 50.0);
                         vecPush(exactItems, MkExactItem {
                             text: e.text, code: e.code, comment: completionHint(env.config.showCompletionHint, e.code, exactLen),
                             badge: badgeNone(), sortBucket: prefBucket, orderScore: dwF * 0.0001,

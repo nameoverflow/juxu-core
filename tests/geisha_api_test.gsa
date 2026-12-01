@@ -5,6 +5,10 @@ use std.result.{Result, Ok, Err}
 use std.vec.{vecLen, vecGetOr}
 use std.str.{intToStr}
 use sys.proc.{exit}
+use util.{u32I64ToFloat, codepointToString}
+use config.{configFromTomlStr, configFromJsonStr}
+use format.{auxOpenMmap, lookupPinyin, MkPinyinReverseHit}
+use typo.{keyLayoutDefault, touchProfileNew, keyObsTouch, keyChoicesForObs, MkKeyChoice}
 use juxu_core.{
     JuxuEngine, JuxuError, EmptyPath, formatError,
     InputSchema, Pinyin, Wubi86, Wubi98,
@@ -20,6 +24,7 @@ use juxu_core.{
     step, typeAscii, clear,
     setContext, predictNext,
     addUserPhrase, removeUserPhrase, listUserPhrases,
+    importUserDataTsv, exportUserDataTsv,
     trimMemory, snapshotToJson,
 }
 
@@ -195,7 +200,48 @@ def main(): Void = {
     let sYou = typeAscii(eng, "you", intToI64(5600), intToI64(50));
     assertTrue(vecGetOr(sYou.pageCandidates, 1, emptyCandidate()).badge != 6, "you rank2 must not be emoji");
 
-    // 9. Clear & trimMemory
+    // 10. Regression tests (Astra review fixes)
+    // 10a. Stable sort tie-breaking on aux lookupPinyin("ba", 200)
+    match auxOpenMmap(dictRoot + "/wubi_aux.wbaux") {
+        Ok(auxV) -> {
+            let baHits = lookupPinyin(auxV, "ba", 200);
+            assertTrue(vecLen(baHits) > 68, "lookupPinyin(ba, 200) has >68 hits");
+            let dummyHit = MkPinyinReverseHit { cp: 0, weight: 0i64, pinyin: "", exact: false };
+            assertEqStr(codepointToString(vecGetOr(baHits, 66, dummyHit).cp), "坺", "ba index 66 (rank 67) stable tie == 坺");
+        },
+        Err(e) -> fail("auxOpenMmap failed: " + e),
+    };
+    // 10b. QWERTY touch tie-breaking at (0.5, 0.0) -> q, w, a
+    let choices05 = keyChoicesForObs(keyObsTouch(113, 0.5, 0.0, 0i64), keyLayoutDefault(), touchProfileNew(), false, false);
+    assertTrue(vecLen(choices05) >= 3, "keyChoicesForObs(0.5, 0.0) has >=3 choices");
+    let dummyChoice = MkKeyChoice { key: 0, relLogp: 0.0, isPressed: false, isBoundary: false };
+    assertTrue(vecGetOr(choices05, 0, dummyChoice).key == 17, "touch (0.5,0) choice0 == q (17)");
+    assertTrue(vecGetOr(choices05, 1, dummyChoice).key == 23, "touch (0.5,0) choice1 == w (23)");
+    assertTrue(vecGetOr(choices05, 2, dummyChoice).key == 1, "touch (0.5,0) choice2 == a (1)");
+    // 10c. Config cross-format boolean alias isolation
+    let cfgTomlBleed = configFromTomlStr("[general]\nsmartPunctuation = false\n");
+    assertTrue(cfgTomlBleed.smartPunctuation, "TOML must ignore camelCase smartPunctuation");
+    let cfgJsonBleed = configFromJsonStr("{\"smart_punctuation\": false}");
+    assertTrue(cfgJsonBleed.smartPunctuation, "JSON must ignore snake_case smart_punctuation");
+    // 10d. Unsigned u32 weight >= 2^31 must not overflow to negative / NaN JSON
+    assertTrue(u32I64ToFloat(3088047558i64) > 3000000000.0, "u32I64ToFloat(3088047558) > 3e9");
+    applyConfig(eng, Toml, "[general]\nschema = \"wubi98\"\nspaceless = false\n");
+    clear(eng);
+    setContext(eng, "");
+    let sTrwu = typeAscii(eng, "trwu", intToI64(6000), intToI64(50));
+    let trwuJson = snapshotToJson(eng, sTrwu);
+    assertTrue(!strContains(trwuJson, "nan") && !strContains(trwuJson, "NaN"), "wubi98 trwu JSON has no NaN");
+    // 10e. PersonalContinuations TSV export/import roundtrip (CONT_SEQ/CONT_MODEL/CONT_UNI/CONT)
+    let sampleContTsv = "CONT_SEQ\t42\nCONT_MODEL\t1234\nCONT_UNI\t42\t3.0000\t4e2d:42:3.0000\nCONT\t4e2d\t42\t2.0000\t6587:2.0000\n";
+    let engRt = engineNew();
+    importUserDataTsv(engRt, sampleContTsv);
+    let exportedRt = exportUserDataTsv(engRt);
+    assertTrue(strContains(exportedRt, "CONT_SEQ\t42"), "roundtrip preserves CONT_SEQ");
+    assertTrue(strContains(exportedRt, "CONT_MODEL\t1234"), "roundtrip preserves CONT_MODEL");
+    assertTrue(strContains(exportedRt, "CONT_UNI\t42"), "roundtrip preserves CONT_UNI");
+    assertTrue(strContains(exportedRt, "CONT\t4e2d\t42"), "roundtrip preserves CONT row");
+
+    // 11. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
     printLn("geisha_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")

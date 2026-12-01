@@ -424,39 +424,74 @@ def configBuilderFinish(cb: ConfigBuilder): JuxuConfig = {
     }
 }
 
-def boolFieldSlot(key: String, sec: String): Int =
-    if (key == "fourth_code_auto_commit" || key == "fourthCodeAutoCommit") 0
-    else if (key == "fifth_code_push_commit" || key == "fifthCodePushCommit") 1
-    else if (key == "shortest_code_first" || key == "shortestCodeFirst") 2
-    else if (key == "strict_shortcode" || key == "strictShortcode") 3
+def tomlBoolFieldSlot(key: String, sec: String): Int =
+    if (key == "fourth_code_auto_commit") 0
+    else if (key == "fifth_code_push_commit") 1
+    else if (key == "shortest_code_first") 2
+    else if (key == "strict_shortcode") 3
     else if (key == "spaceless") 4
-    else if (key == "show_shortcode_hint" || key == "showShortcodeHint") 5
-    else if (key == "show_completion_hint" || key == "showCompletionHint") 6
-    else if (key == "dynamic_word_freq" || key == "dynamicWordFreq") 7
-    else if (key == "dynamic_char_freq" || key == "dynamicCharFreq") 8
-    else if (key == "auto_phrase" || key == "autoPhrase") 9
-    else if (key == "z_omnipotent" || key == "zOmnipotent") 10
-    else if (key == "semicolon_quote_select" || key == "semicolonQuoteSelect") 11
-    else if (key == "smart_punctuation" || key == "smartPunctuation") 12
-    else if (key == "auto_space_zh_en" || key == "autoSpaceZhEn") 13
-    else if (key == "auto_space_digits" || key == "autoSpaceDigits") 14
-    else if (key == "clipboard_suggestion" || key == "clipboardSuggestion") 15
-    else if (key == "cangjie_keycap_radicals" || key == "cangjieKeycapRadicals") 16
-    else if (key == "wubi_keycap_radicals" || key == "wubiKeycapRadicals") 17
-    else if (key == "key_swipe_up_input" || key == "keySwipeUpInput") 18
-    else if (key == "space_comma_key" || key == "spaceCommaKey") 19
-    else if (key == "key_long_press_alternates" || key == "keyLongPressAlternates") 20
-    else if (key == "backspace_swipe_clear" || key == "backspaceSwipeClear") 21
-    else if (key == "keyboard_hold_cursor" || key == "keyboardHoldCursor") 22
-    else if (key == "enable_rare_charset" || key == "enableRareCharset") 23
-    else if (key == "pinyin_initial_abbr" || key == "pinyinInitialAbbr") 24
-    else if (key == "pinyin_t9_layout" || key == "pinyinT9Layout") 25
-    else if (key == "eval_logging" || key == "evalLogging") 26
-    else if (key == "emoji_candidates" || key == "emojiCandidates") 27
-    else if ((sec == "typo_correction" && key == "enabled") || key == "typo_enabled" || key == "typoEnabled") 28
-    else if (key == "touch_hitbox_adapt" || key == "touchHitboxAdapt") 29
-    else if (key == "suppress_auto_commit_on_correction" || key == "suppressAutoCommitOnCorrection") 30
-    else if (key == "missed_space_correction" || key == "missedSpaceCorrection") 31
+    else if (key == "show_shortcode_hint") 5
+    else if (key == "show_completion_hint") 6
+    else if (key == "dynamic_word_freq") 7
+    else if (key == "dynamic_char_freq") 8
+    else if (key == "auto_phrase") 9
+    else if (key == "z_omnipotent") 10
+    else if (key == "semicolon_quote_select") 11
+    else if (key == "smart_punctuation") 12
+    else if (key == "auto_space_zh_en") 13
+    else if (key == "auto_space_digits") 14
+    else if (key == "clipboard_suggestion") 15
+    else if (key == "cangjie_keycap_radicals") 16
+    else if (key == "wubi_keycap_radicals") 17
+    else if (key == "key_swipe_up_input") 18
+    else if (key == "space_comma_key") 19
+    else if (key == "key_long_press_alternates") 20
+    else if (key == "backspace_swipe_clear") 21
+    else if (key == "keyboard_hold_cursor") 22
+    else if (key == "enable_rare_charset") 23
+    else if (key == "pinyin_initial_abbr") 24
+    else if (key == "pinyin_t9_layout") 25
+    else if (key == "eval_logging") 26
+    else if (key == "emoji_candidates") 27
+    else if ((sec == "typo_correction" && key == "enabled") || key == "typo_enabled") 28
+    else if (key == "touch_hitbox_adapt") 29
+    else if (key == "suppress_auto_commit_on_correction") 30
+    else if (key == "missed_space_correction") 31
+    else -1
+
+def jsonBoolFieldSlot(key: String): Int =
+    if (key == "fourthCodeAutoCommit") 0
+    else if (key == "fifthCodePushCommit") 1
+    else if (key == "shortestCodeFirst") 2
+    else if (key == "strictShortcode") 3
+    else if (key == "spaceless") 4
+    else if (key == "showShortcodeHint") 5
+    else if (key == "showCompletionHint") 6
+    else if (key == "dynamicWordFreq") 7
+    else if (key == "dynamicCharFreq") 8
+    else if (key == "autoPhrase") 9
+    else if (key == "zOmnipotent") 10
+    else if (key == "semicolonQuoteSelect") 11
+    else if (key == "smartPunctuation") 12
+    else if (key == "autoSpaceZhEn") 13
+    else if (key == "autoSpaceDigits") 14
+    else if (key == "clipboardSuggestion") 15
+    else if (key == "cangjieKeycapRadicals") 16
+    else if (key == "wubiKeycapRadicals") 17
+    else if (key == "keySwipeUpInput") 18
+    else if (key == "spaceCommaKey") 19
+    else if (key == "keyLongPressAlternates") 20
+    else if (key == "backspaceSwipeClear") 21
+    else if (key == "keyboardHoldCursor") 22
+    else if (key == "enableRareCharset") 23
+    else if (key == "pinyinInitialAbbr") 24
+    else if (key == "pinyinT9Layout") 25
+    else if (key == "evalLogging") 26
+    else if (key == "emojiCandidates") 27
+    else if (key == "typoEnabled") 28
+    else if (key == "touchHitboxAdapt") 29
+    else if (key == "suppressAutoCommitOnCorrection") 30
+    else if (key == "missedSpaceCorrection") 31
     else -1
 
 def trimMatchingChar(s: String, target: Int): String = {
@@ -508,7 +543,7 @@ pub def configFromTomlStr(src: String): JuxuConfig = {
                 Some(eq) -> {
                     let key = strTrim(strSlice(line, 0, eq));
                     let val = trimMatchingChar(trimMatchingChar(strTrim(strSlice(line, eq + 1, lineLen)), 34), 39);
-                    let slot = boolFieldSlot(key, cellGet(section));
+                    let slot = tomlBoolFieldSlot(key, cellGet(section));
                     if (slot >= 0) arraySet(cb.bools, slot, parseTomlBool(val))
                     else if (key == "schema") cellSet(cb.schema, schemaFromStrTag(val))
                     else if (key == "page_size") applyIntRange(cb.pageSize, val, 3, 9, 255)
@@ -634,7 +669,7 @@ pub def configFromJsonStr(json: String): JuxuConfig = {
                             } else match parseJsonRawTokenAt(json, n, idx) {
                                 None -> cellSet(running, false),
                                 Some(tok) -> {
-                                    let slot = boolFieldSlot(key, "");
+                                    let slot = jsonBoolFieldSlot(key);
                                     if (slot >= 0) {
                                         if (tok == "true") arraySet(cb.bools, slot, true)
                                         else if (tok == "false") arraySet(cb.bools, slot, false)

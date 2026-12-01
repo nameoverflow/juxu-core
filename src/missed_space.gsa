@@ -7,7 +7,7 @@ use std.str.{intToStr, strStartsWith}
 use std.math.{exp, log, floor}
 use util.{
     utf8Next, utf8CharCount, codepointToString, negInf, strContainsByte, vecInsertAt,
-    clampFloat, maxFloat, minFloat, minInt, maxInt, markSeenStr,
+    clampFloat, maxFloat, minFloat, minInt, maxInt, markSeenStr, u32I64ToFloat,
 }
 use code.{PackedCode, MkPackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedAsString, isCjkIdeograph}
 use config.{JuxuConfig}
@@ -280,7 +280,7 @@ pub def lmWordLogp(
                     if (cellGet(rwkvLp) > lp1) cellSet(rwkvLp, lp1)
                 }
             };
-            let dictAdj = if (dictWeight > 0i64) 0.08 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 14.0, -3.5, 0.8) else 0.0;
+            let dictAdj = if (dictWeight > 0i64) 0.08 * clampFloat(log(u32I64ToFloat(dictWeight) + 50.0) - 14.0, -3.5, 0.8) else 0.0;
             cellGet(rwkvLp) + 0.22 * minFloat(ctxNg, 7.0) + dictAdj
         },
         _ -> match env.aux {
@@ -292,10 +292,10 @@ pub def lmWordLogp(
                     cellSet(cnt, cellGet(cnt) + 1); cellSet(pos, next)
                 };
                 let meanUni = if (cellGet(cnt) > 0) cellGet(uniSum) / intToFloat(cellGet(cnt)) else -9.0;
-                let dictAdj = 0.30 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 16.0, -4.5, 1.5);
+                let dictAdj = 0.30 * clampFloat(log(u32I64ToFloat(dictWeight) + 50.0) - 16.0, -4.5, 1.5);
                 meanUni + 0.50 * minFloat(ctxNg, 8.0) + dictAdj
             },
-            _ -> -6.2 + 0.45 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 12.0, -5.0, 6.0) + 0.50 * minFloat(ctxNg, 8.0),
+            _ -> -6.2 + 0.45 * clampFloat(log(u32I64ToFloat(dictWeight) + 50.0) - 12.0, -5.0, 6.0) + 0.50 * minFloat(ctxNg, 8.0),
         },
     }
 }

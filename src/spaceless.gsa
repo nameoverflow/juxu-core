@@ -8,7 +8,7 @@ use std.str.{intToStr, strStartsWith}
 use std.math.{log, pow}
 use util.{
     utf8Next, utf8CharCount, utf8ToCodepoints, codepointToString, strToLowerAscii,
-    maxFloat, minFloat, minInt, maxInt, vecSortBy,
+    maxFloat, minFloat, minInt, maxInt, vecSortBy, u32I64ToFloat,
 }
 use code.{PackedCode, packedEmpty, packedFromAscii, packedLen, packedAsString}
 use config.{JuxuConfig, schemaMaxCodeLen, schemaAllowsZCode}
@@ -348,7 +348,7 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                                     },
                                     None -> (),
                                 };
-                                let logGap = if (!custom && topW >= 10000i64) maxFloat(log((intToFloat(i64ToInt(topW)) + 1000.0) / (intToFloat(i64ToInt(weight)) + 1000.0)), 0.0) else 0.0;
+                                let logGap = if (!custom && topW >= 10000i64) maxFloat(log((u32I64ToFloat(topW) + 1000.0) / (u32I64ToFloat(weight) + 1000.0)), 0.0) else 0.0;
                                 let rankPen = if (len <= 2) 1.6 * intToFloat(rank)
                                     else if (topW >= 10000i64 && (logGap <= 2.2 || weight >= 1000000i64)) 0.45 * log(1.0 + intToFloat(rank))
                                     else 0.68 * log(1.0 + intToFloat(rank));

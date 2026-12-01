@@ -23,6 +23,7 @@ extern noalloc "juxu_int8_matmul_batch" def c_int8_matmul_batch(wU8: Ptr, scales
 extern noalloc "juxu_wkv7_head_step" def c_wkv7_head_step(state: Ptr, rH: Ptr, wH: Ptr, kH: Ptr, vH: Ptr, aH: Ptr, bH: Ptr, outH: Ptr, headDim: Int): Void
 extern noalloc "juxu_f32_to_row_i8" def c_f32_to_row_i8(src: Ptr, dstQ: Ptr, dstSc: Ptr, n: Int): Void
 extern noalloc "juxu_row_i8_to_f32" def c_row_i8_to_f32(srcQ: Ptr, srcSc: Ptr, dst: Ptr, n: Int): Void
+extern noalloc "juxu_empty_buf" def c_empty_buf(): Ptr
 
 // ============================================================================
 // Constants
@@ -590,18 +591,18 @@ def allocZeroBytes(count: Int): Ptr = {
 }
 
 pub def rwkvStateEmpty(): RwkvState = {
-    let p = ptrAllocBytes(1);
+    let empty = c_empty_buf();
     MkRwkvState {
-        matState: p,
+        matState: empty,
         matStateLen: 0,
-        prevTm: p,
+        prevTm: empty,
         prevTmLen: 0,
-        prevCm: p,
+        prevCm: empty,
         prevCmLen: 0,
-        p1Q: p,
+        p1Q: empty,
         p1QLen: 0,
         p1Scale: cellNew(0.0),
-        mtpH: p,
+        mtpH: empty,
         mtpHLen: 0,
     }
 }

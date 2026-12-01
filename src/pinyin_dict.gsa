@@ -9,7 +9,8 @@ use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.buf.{bufNew, bufPushStr, bufToString}
 use std.str.{strStartsWith}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt, vecSortBy, matchMagic8, syllableToT9Digits}
+use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt, vecSortBy, matchMagic8}
+pub use util.{letterToT9Digit, syllableToT9Digits}
 
 pub def pyFlagExtRare(): Int = 2
 def heteroNone(): Int = 65535

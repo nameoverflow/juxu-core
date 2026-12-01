@@ -13,6 +13,20 @@ use util.{minInt, vecSortBy, matchMagic8, letterToT9Digit, hasUpperAscii, isAsci
 pub def enFlagAbbr(): Int = 1
 def u32ToI64(v: Int): Int64 = intToI64(v) & ((1i64 << 32) - 1i64)
 
+pub def packT9Digits(digits: String): Option Int64 = {
+    let n = strLen(digits);
+    if (n < 2 || n > 12) None
+    else {
+        let acc = cellNew(1i64); let ok = cellNew(true); let i = cellNew(0);
+        while (cellGet(i) < n && cellGet(ok)) {
+            let b = strByteAt(digits, cellGet(i));
+            if (b < 50 || b > 57) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48));
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (cellGet(ok)) Some(cellGet(acc)) else None
+    }
+}
+
 pub def packWordToT9Key(word: String): Option Int64 = {
     let n = strLen(word);
     if (n < 2 || n > 12) None

@@ -20,7 +20,7 @@ use util.{
     maxInt, minInt, maxFloat, minFloat, syllableToT9Digits,
     isAsciiLowerByte, isAsciiUpperByte, isAsciiAlphaByte, isAsciiAlnumByte,
     asciiToLowerByte, asciiToUpperByte, hasUpperAscii, strAllAsciiAlpha,
-    strContainsByte, cloneIntVec, intVecEq, vecInsertAt,
+    strContainsByte, cloneIntVec, intVecEq, vecInsertAt, u32I64ToFloat,
 }
 use code.{
     PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString,
@@ -359,15 +359,26 @@ def dictHasExactWord(d: DictView, code: PackedCode, text: String): Bool = {
 def syncContLinesToContinuations(lines: Vec String, cont: PersonalContinuations): Void = {
     let i = cellNew(0);
     while (cellGet(i) < vecLen(lines)) {
-        let fields: Vec String = vecNew(); let cur = cellNew(strSplitChar(vecGetOr(lines, cellGet(i), ""), '\t'));
-        let done = cellNew(false);
-        while (!cellGet(done)) { match cellGet(cur) { Nil -> cellSet(done, true), Cons(h, t) -> { vecPush(fields, h); cellSet(cur, t) } } };
-        if (vecLen(fields) >= 2) {
-            let tag = vecGetOr(fields, 0, ""); let v1 = vecGetOr(fields, 1, "");
-            if (tag == "CCLK") personalLoadClock(cont, v1)
-            else if (tag == "CMOD") personalLoadModel(cont, v1)
-            else if (tag == "CUNI") personalLoadUnigrams(cont, fields)
-            else if (tag == "CONT") personalLoadRow(cont, fields)
+        match strSplitChar(vecGetOr(lines, cellGet(i), ""), '\t') {
+            Cons(tag, rest) -> {
+                let payload: Vec String = vecNew();
+                let cur = cellNew(rest);
+                let done = cellNew(false);
+                while (!cellGet(done)) {
+                    match cellGet(cur) {
+                        Nil -> cellSet(done, true),
+                        Cons(h, t) -> { vecPush(payload, h); cellSet(cur, t) },
+                    }
+                };
+                if (vecLen(payload) >= 1) {
+                    let v1 = vecGetOr(payload, 0, "");
+                    if (tag == "CONT_SEQ" || tag == "CCLK") personalLoadClock(cont, v1)
+                    else if (tag == "CONT_MODEL" || tag == "CMOD") personalLoadModel(cont, v1)
+                    else if (tag == "CONT_UNI" || tag == "CUNI") personalLoadUnigrams(cont, payload)
+                    else if (tag == "CONT") personalLoadRow(cont, payload)
+                }
+            },
+            Nil -> (),
         };
         cellSet(i, cellGet(i) + 1)
     }
@@ -1307,7 +1318,7 @@ pub def engineNextKeyMaskAndPriors(eng: JuxuEngine): (Int, Vec Int) = {
                                 let ki = cellGet(k);
                                 if (vecGetOr(out, ki, 0) != 0) match vecGetOr(bestConts, ki, None) {
                                     Some(e) -> {
-                                        let s = neuralScorePhraseFast(nv, active, e.text) + 0.16 * log(intToFloat(i64ToInt(e.weight)) + 50.0);
+                                        let s = neuralScorePhraseFast(nv, active, e.text) + 0.16 * log(u32I64ToFloat(e.weight) + 50.0);
                                         vecSet(rawS, ki, s); vecSet(hasS, ki, true); cellSet(sumS, cellGet(sumS) + s); cellSet(cntS, cellGet(cntS) + 1)
                                     },
                                     None -> (),
