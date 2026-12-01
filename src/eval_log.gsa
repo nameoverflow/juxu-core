@@ -10,116 +10,50 @@ use json_out.{Candidate, emptyCandidate, pushJsonStr, badgeTypoCorrected}
 pub def maxQueuedEvents(): Int = 256
 pub def maxLogCandidates(): Int = 5
 
-pub data EvalCandSnapshot {
-    MkEvalCandSnapshot {
-        text: String,
-        badge: Int,
-        isExact: Bool,
-        confidence: Float,
-    },
-}
-
-pub def evalCandFromCandidate(c: Candidate): EvalCandSnapshot =
-    MkEvalCandSnapshot {
-        text: c.text,
-        badge: c.badge,
-        isExact: c.isExact,
-        confidence: c.confidence,
-    }
-
-def emptyEvalCand(): EvalCandSnapshot =
-    MkEvalCandSnapshot {
-        text: "",
-        badge: 0,
-        isExact: false,
-        confidence: 0.0,
-    }
-
-pub data TouchPoint {
-    MkTouchPoint {
-        x: Float,
-        y: Float,
-    },
-}
-
+pub data EvalCandSnapshot { MkEvalCandSnapshot { text: String, badge: Int, isExact: Bool, confidence: Float } }
+pub data TouchPoint { MkTouchPoint { x: Float, y: Float } }
 pub data EvalEvent {
     MkEvalEvent {
-        tsMs: Int64,
-        schema: String,
-        event: String,
-        ctx: String,
-        keys: String,
-        touches: Vec TouchPoint,
-        rank: Int,
-        explicit: Bool,
-        chosen: String,
-        top1: String,
-        typo: String,
-        lmChosen: Option Float,
-        lmTop1: Option Float,
-        lmOverruled: Bool,
+        tsMs: Int64, schema: String, event: String, ctx: String, keys: String,
+        touches: Vec TouchPoint, rank: Int, explicit: Bool,
+        chosen: String, top1: String, typo: String,
+        lmChosen: Option Float, lmTop1: Option Float, lmOverruled: Bool,
         cands: Vec EvalCandSnapshot,
     },
 }
-
 pub data LastCommitSnapshot {
     MkLastCommitSnapshot {
-        tsMs: Int64,
-        schema: String,
-        ctx: String,
-        keys: String,
-        chosen: String,
-        top1: String,
-        rank: Int,
-        typo: String,
+        tsMs: Int64, schema: String, ctx: String, keys: String,
+        chosen: String, top1: String, rank: Int, typo: String,
     },
 }
-
 pub data EvalLogger {
-    MkEvalLogger {
-        queue: Vec String,
-        head: Cell Int,
-        lastCommit: Cell (Option LastCommitSnapshot),
-    },
+    MkEvalLogger { queue: Vec String, head: Cell Int, lastCommit: Cell (Option LastCommitSnapshot) },
 }
 
+pub def evalCandFromCandidate(c: Candidate): EvalCandSnapshot =
+    MkEvalCandSnapshot { text: c.text, badge: c.badge, isExact: c.isExact, confidence: c.confidence }
+def emptyEvalCand(): EvalCandSnapshot =
+    MkEvalCandSnapshot { text: "", badge: 0, isExact: false, confidence: 0.0 }
 pub def evalLoggerNew(): EvalLogger =
-    MkEvalLogger {
-        queue: vecNew(),
-        head: cellNew(0),
-        lastCommit: cellNew(None),
-    }
-
+    MkEvalLogger { queue: vecNew(), head: cellNew(0), lastCommit: cellNew(None) }
 pub def evalLoggerPendingLen(logger: EvalLogger): Int = {
     let n = vecLen(logger.queue) - cellGet(logger.head);
     if (n < 0) 0 else n
 }
-
-pub def evalLoggerLastCommit(logger: EvalLogger): Option LastCommitSnapshot =
-    cellGet(logger.lastCommit)
-
-pub def evalLoggerSetLastCommit(logger: EvalLogger, snap: Option LastCommitSnapshot): Void =
-    cellSet(logger.lastCommit, snap)
+pub def evalLoggerLastCommit(logger: EvalLogger): Option LastCommitSnapshot = cellGet(logger.lastCommit)
+pub def evalLoggerSetLastCommit(logger: EvalLogger, snap: Option LastCommitSnapshot): Void = cellSet(logger.lastCommit, snap)
 
 def compactQueue(logger: EvalLogger): Void = {
     let h = cellGet(logger.head);
-    if (h <= 0) ()
-    else {
+    if (h > 0) {
         let total = vecLen(logger.queue);
-        let rem = total - h;
-        let tmp: Vec String = vecWithCap(if (rem > 0) rem else 0);
+        let tmp: Vec String = vecWithCap(if (total > h) total - h else 0);
         let i = cellNew(h);
-        while (cellGet(i) < total) {
-            vecPush(tmp, vecGetOr(logger.queue, cellGet(i), ""));
-            cellSet(i, cellGet(i) + 1)
-        };
+        while (cellGet(i) < total) { vecPush(tmp, vecGetOr(logger.queue, cellGet(i), "")); cellSet(i, cellGet(i) + 1) };
         vecClear(logger.queue);
         let j = cellNew(0);
-        let tn = vecLen(tmp);
-        while (cellGet(j) < tn) {
-            vecPush(logger.queue, vecGetOr(tmp, cellGet(j), ""));
-            cellSet(j, cellGet(j) + 1)
-        };
+        while (cellGet(j) < vecLen(tmp)) { vecPush(logger.queue, vecGetOr(tmp, cellGet(j), "")); cellSet(j, cellGet(j) + 1) };
         cellSet(logger.head, 0)
     }
 }
@@ -134,16 +68,12 @@ pub def evalLoggerPush(logger: EvalLogger, ev: EvalEvent): Void = {
 
 pub def evalLoggerDrainJsonl(logger: EvalLogger): String = {
     let pending = evalLoggerPendingLen(logger);
-    if (pending <= 0) {
-        vecClear(logger.queue);
-        cellSet(logger.head, 0);
-        ""
-    } else {
+    if (pending <= 0) { vecClear(logger.queue); cellSet(logger.head, 0); "" }
+    else {
         let out = bufWithCap(pending * 192);
         let h = cellGet(logger.head);
-        let total = vecLen(logger.queue);
         let i = cellNew(h);
-        while (cellGet(i) < total) {
+        while (cellGet(i) < vecLen(logger.queue)) {
             let idx = cellGet(i);
             if (idx > h) bufPushByte(out, 10);
             bufPushStr(out, vecGetOr(logger.queue, idx, ""));
@@ -155,9 +85,7 @@ pub def evalLoggerDrainJsonl(logger: EvalLogger): String = {
     }
 }
 
-def isDigitCodepoint(cp: Int): Bool =
-    (cp >= 48 && cp <= 57) || (cp >= 65296 && cp <= 65305)
-
+def isDigitCodepoint(cp: Int): Bool = (cp >= 48 && cp <= 57) || (cp >= 65296 && cp <= 65305)
 def isNumericSepCodepoint(cp: Int): Bool =
     cp == 45 || cp == 32 || cp == 46 || cp == 44 || cp == 58 || cp == 47 || cp == 43 || cp == 40 || cp == 41
 
@@ -195,18 +123,15 @@ pub def scrubNumericContext(ctx: String): String = {
     let pos = cellNew(0);
     while (cellGet(pos) < n) {
         let (cp, next) = utf8Next(ctx, cellGet(pos));
-        if (isDigitCodepoint(cp)) {
-            bufPushCodepoint(digits, cp)
-        } else {
-            if (bufLen(digits) >= 4) bufPushStr(out, "[NUM]")
-            else bufPushStr(out, bufToString(digits));
+        if (isDigitCodepoint(cp)) bufPushCodepoint(digits, cp)
+        else {
+            bufPushStr(out, if (bufLen(digits) >= 4) "[NUM]" else bufToString(digits));
             bufClear(digits);
             bufPushCodepoint(out, cp)
         };
         cellSet(pos, next)
     };
-    if (bufLen(digits) >= 4) bufPushStr(out, "[NUM]")
-    else bufPushStr(out, bufToString(digits));
+    bufPushStr(out, if (bufLen(digits) >= 4) "[NUM]" else bufToString(digits));
     bufToString(out)
 }
 
@@ -216,40 +141,33 @@ pub def topCandSnapshots(cands: Vec Candidate): Vec EvalCandSnapshot = {
     let dummy = emptyCandidate();
     let i = cellNew(0);
     while (cellGet(i) < limit) {
-        let c = vecGetOr(cands, cellGet(i), dummy);
-        vecPush(out, evalCandFromCandidate(c));
+        vecPush(out, evalCandFromCandidate(vecGetOr(cands, cellGet(i), dummy)));
         cellSet(i, cellGet(i) + 1)
     };
     out
 }
 
-/// Map `CorrectionKind` integer tag (`0=Exact`, `1=TouchBoundary`, `2=NeighborKey`, `3=Transposition`)
-/// to its evaluation log label.
 pub def correctionKindTag(kind: Int): String =
-    if (kind == 1) "touch"
-    else if (kind == 2) "neighbor"
-    else if (kind == 3) "transpose"
-    else "none"
+    if (kind == 1) "touch" else if (kind == 2) "neighbor" else if (kind == 3) "transpose" else "none"
 
 pub def candidateTypoTag(cand: Candidate): String =
-    if (cand.badge == badgeTypoCorrected() || !cand.isExact) "typo_cand"
-    else "none"
+    if (cand.badge == badgeTypoCorrected() || !cand.isExact) "typo_cand" else "none"
 
 def isFiniteFloat(f: Float): Bool = (f - f) == 0.0
 
+def pushOptLm(j: StringBuf, label: String, vOpt: Option Float): Void =
+    match vOpt {
+        Some(v) if (isFiniteFloat(v)) -> { bufPushStr(j, label); bufPushStr(j, fmtFloat3(v)) },
+        _ -> (),
+    }
+
 pub def evalEventToJsonLine(ev: EvalEvent): String = {
     let j = bufWithCap(256);
-    bufPushStr(j, "{\"ts\":");
-    bufPushStr(j, i64ToStr(ev.tsMs));
-    bufPushStr(j, ",\"schema\":");
-    pushJsonStr(j, ev.schema);
-    bufPushStr(j, ",\"event\":");
-    pushJsonStr(j, ev.event);
-    bufPushStr(j, ",\"ctx\":");
-    pushJsonStr(j, ev.ctx);
-    bufPushStr(j, ",\"keys\":");
-    pushJsonStr(j, ev.keys);
-
+    bufPushStr(j, "{\"ts\":"); bufPushStr(j, i64ToStr(ev.tsMs));
+    bufPushStr(j, ",\"schema\":"); pushJsonStr(j, ev.schema);
+    bufPushStr(j, ",\"event\":"); pushJsonStr(j, ev.event);
+    bufPushStr(j, ",\"ctx\":"); pushJsonStr(j, ev.ctx);
+    bufPushStr(j, ",\"keys\":"); pushJsonStr(j, ev.keys);
     let tLen = vecLen(ev.touches);
     if (tLen > 0) {
         bufPushStr(j, ",\"touches\":[");
@@ -259,45 +177,20 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
             let idx = cellGet(i);
             if (idx > 0) bufPushByte(j, 44);
             let pt = vecGetOr(ev.touches, idx, dummyPt);
-            bufPushByte(j, 91);
-            bufPushStr(j, fmtFloat3(pt.x));
-            bufPushByte(j, 44);
-            bufPushStr(j, fmtFloat3(pt.y));
-            bufPushByte(j, 93);
+            bufPushByte(j, 91); bufPushStr(j, fmtFloat3(pt.x));
+            bufPushByte(j, 44); bufPushStr(j, fmtFloat3(pt.y)); bufPushByte(j, 93);
             cellSet(i, idx + 1)
         };
         bufPushByte(j, 93)
     };
-
-    bufPushStr(j, ",\"rank\":");
-    bufPushStr(j, intToStr(ev.rank));
-    bufPushStr(j, ",\"explicit\":");
-    bufPushStr(j, if (ev.explicit) "true" else "false");
-    bufPushStr(j, ",\"chosen\":");
-    pushJsonStr(j, ev.chosen);
-    bufPushStr(j, ",\"top1\":");
-    pushJsonStr(j, ev.top1);
-    bufPushStr(j, ",\"typo\":");
-    pushJsonStr(j, ev.typo);
-
-    match ev.lmChosen {
-        Some(v) if (isFiniteFloat(v)) -> {
-            bufPushStr(j, ",\"lm_chosen\":");
-            bufPushStr(j, fmtFloat3(v))
-        },
-        _ -> (),
-    };
-    match ev.lmTop1 {
-        Some(v) if (isFiniteFloat(v)) -> {
-            bufPushStr(j, ",\"lm_top1\":");
-            bufPushStr(j, fmtFloat3(v))
-        },
-        _ -> (),
-    };
-    if (ev.lmOverruled) {
-        bufPushStr(j, ",\"lm_overruled\":true")
-    };
-
+    bufPushStr(j, ",\"rank\":"); bufPushStr(j, intToStr(ev.rank));
+    bufPushStr(j, ",\"explicit\":"); bufPushStr(j, if (ev.explicit) "true" else "false");
+    bufPushStr(j, ",\"chosen\":"); pushJsonStr(j, ev.chosen);
+    bufPushStr(j, ",\"top1\":"); pushJsonStr(j, ev.top1);
+    bufPushStr(j, ",\"typo\":"); pushJsonStr(j, ev.typo);
+    pushOptLm(j, ",\"lm_chosen\":", ev.lmChosen);
+    pushOptLm(j, ",\"lm_top1\":", ev.lmTop1);
+    if (ev.lmOverruled) bufPushStr(j, ",\"lm_overruled\":true");
     let cLen = vecLen(ev.cands);
     if (cLen > 0) {
         bufPushStr(j, ",\"cands\":[");
@@ -307,20 +200,15 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
             let idx = cellGet(i);
             if (idx > 0) bufPushByte(j, 44);
             let c = vecGetOr(ev.cands, idx, dummyC);
-            bufPushStr(j, "{\"t\":");
-            pushJsonStr(j, c.text);
-            bufPushStr(j, ",\"b\":");
-            bufPushStr(j, intToStr(c.badge));
-            bufPushStr(j, ",\"x\":");
-            bufPushStr(j, if (c.isExact) "1" else "0");
-            bufPushStr(j, ",\"c\":");
-            bufPushStr(j, fmtFloat2(c.confidence));
+            bufPushStr(j, "{\"t\":"); pushJsonStr(j, c.text);
+            bufPushStr(j, ",\"b\":"); bufPushStr(j, intToStr(c.badge));
+            bufPushStr(j, ",\"x\":"); bufPushStr(j, if (c.isExact) "1" else "0");
+            bufPushStr(j, ",\"c\":"); bufPushStr(j, fmtFloat2(c.confidence));
             bufPushByte(j, 125);
             cellSet(i, idx + 1)
         };
         bufPushByte(j, 93)
     };
-
     bufPushByte(j, 125);
     bufToString(j)
 }

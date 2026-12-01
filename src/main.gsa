@@ -1,190 +1,61 @@
-// Entry module exporting all 51 unmangled `gs_juxu_*` symbols for `csrc/juxu_ffi_shim.c`.
+// Juxu Universal Core — C FFI Export Entry Point (`main`)
+// Compiled with: geisha --src-root src --no-main -c --export gs_juxu_* ... -o juxu_core.o src/main.gsa
 
 use ffi
 
-pub def gs_juxu_engine_new(): Int64 =
-    ffi.engineNewHandle()
-
-pub def gs_juxu_engine_free(h: Int64): Void =
-    ffi.engineFreeHandle(h)
-
-pub def gs_juxu_engine_load_dict_mmap(h: Int64, schemaId: Int, path: String): Int =
-    ffi.loadDictMmap(h, schemaId, path)
-
-pub def gs_juxu_engine_load_pinyin_dict_mmap(h: Int64, path: String): Int =
-    ffi.loadPinyinDictMmap(h, path)
-
-pub def gs_juxu_engine_load_english_dict_mmap(h: Int64, path: String): Int =
-    ffi.loadEnglishDictMmap(h, path)
-
-pub def gs_juxu_engine_load_emoji_table_mmap(h: Int64, path: String): Int =
-    ffi.loadEmojiTableMmap(h, path)
-
-pub def gs_juxu_engine_load_aux_mmap(h: Int64, path: String): Int =
-    ffi.loadAuxMmap(h, path)
-
-pub def gs_juxu_engine_retain_only_schema_dict(h: Int64, schemaId: Int): Void =
-    ffi.retainOnlySchemaDict(h, schemaId)
-
-pub def gs_juxu_engine_has_active_dict(h: Int64): Int =
-    ffi.hasActiveDict(h)
-
-pub def gs_juxu_engine_load_config(h: Int64, path: String): Int =
-    ffi.loadConfig(h, path)
-
-pub def gs_juxu_engine_save_config(h: Int64, path: String): Int =
-    ffi.saveConfig(h, path)
-
-pub def gs_juxu_engine_set_config_toml(h: Int64, tomlStr: String): Void =
-    ffi.setConfigToml(h, tomlStr)
-
-pub def gs_juxu_engine_get_config_toml(h: Int64): String =
-    ffi.getConfigToml(h)
-
-pub def gs_juxu_engine_set_config_json(h: Int64, jsonStr: String): Void =
-    ffi.setConfigJson(h, jsonStr)
-
-pub def gs_juxu_engine_get_config_json(h: Int64): String =
-    ffi.getConfigJson(h)
-
-pub def gs_juxu_config_toml_to_json(tomlStr: String): String =
-    ffi.tomlToJson(tomlStr)
-
-pub def gs_juxu_config_json_to_toml(jsonStr: String): String =
-    ffi.jsonToToml(jsonStr)
-
-pub def gs_juxu_engine_load_user_data(h: Int64, path: String): Int =
-    ffi.loadUserData(h, path)
-
-pub def gs_juxu_engine_import_user_data_tsv(h: Int64, tsvStr: String): Int =
-    ffi.importUserDataTsv(h, tsvStr)
-
-pub def gs_juxu_engine_user_data_seq(h: Int64): Int64 =
-    ffi.userDataSeq(h)
-
-pub def gs_juxu_engine_export_user_data_tsv(h: Int64): String =
-    ffi.exportUserDataTsv(h)
-
-pub def gs_juxu_engine_is_user_dirty(h: Int64): Int =
-    ffi.isUserDirty(h)
-
-pub def gs_juxu_engine_get_schema(h: Int64): Int =
-    ffi.getSchema(h)
-
-pub def gs_juxu_engine_toggle_ascii_json(h: Int64): String =
-    ffi.toggleAsciiJson(h)
-
-pub def gs_juxu_engine_set_key_layout(
-    h: Int64,
-    centersXy52: Option Ptr,
-    originX: Float,
-    originY: Float,
-    pitchX: Float,
-    pitchY: Float,
-): Void =
-    ffi.setKeyLayout(h, centersXy52, originX, originY, pitchX, pitchY)
-
-pub def gs_juxu_engine_set_t9_layout(
-    h: Int64,
-    centersXy16: Option Ptr,
-    originX: Float,
-    originY: Float,
-    pitchX: Float,
-    pitchY: Float,
-): Void =
-    ffi.setT9Layout(h, centersXy16, originX, originY, pitchX, pitchY)
-
-pub def gs_juxu_engine_reset_touch_profile(h: Int64): Void =
-    ffi.resetTouchProfile(h)
-
-pub def gs_juxu_engine_set_touch_profile(h: Int64, offsetsXy52: Option Ptr, counts26: Option Ptr): Void =
-    ffi.setTouchProfile(h, offsetsXy52, counts26)
-
-pub def gs_juxu_engine_add_user_phrase(h: Int64, phrase: String): String =
-    ffi.addUserPhrase(h, phrase)
-
-pub def gs_juxu_engine_remove_user_phrase(h: Int64, phrase: String): Int =
-    ffi.removeUserPhrase(h, phrase)
-
-pub def gs_juxu_engine_list_user_phrases_json(h: Int64): String =
-    ffi.listUserPhrasesJson(h)
-
-pub def gs_juxu_engine_clear(h: Int64): Void =
-    ffi.clearComposition(h)
-
-pub def gs_juxu_engine_trim_memory(h: Int64): Void =
-    ffi.trimMemory(h)
-
-pub def gs_juxu_engine_abandon(h: Int64, timestampMs: Int64): Void =
-    ffi.abandonComposition(h, timestampMs)
-
-pub def gs_juxu_engine_notify_post_commit_backspace(h: Int64, timestampMs: Int64): Void =
-    ffi.notifyPostCommitBackspace(h, timestampMs)
-
-pub def gs_juxu_engine_commit_pending_json(h: Int64, timestampMs: Int64): String =
-    ffi.commitPendingJson(h, timestampMs)
-
-pub def gs_juxu_engine_reset_quote_state(h: Int64): Void =
-    ffi.resetQuoteState(h)
-
-pub def gs_juxu_engine_handle_key_json(
-    h: Int64,
-    keycode: Int,
-    unicodeScalar: Int,
-    hasCmdOrCtrl: Int,
-    timestampMs: Int64,
-): String =
-    ffi.handleKeyJson(h, keycode, unicodeScalar, hasCmdOrCtrl, timestampMs)
-
-pub def gs_juxu_engine_push_touch_json(
-    h: Int64,
-    reportedAscii: Int,
-    x: Float,
-    y: Float,
-    isNormalized: Int,
-    timestampMs: Int64,
-): String =
-    ffi.pushTouchJson(h, reportedAscii, x, y, isNormalized, timestampMs)
-
-pub def gs_juxu_engine_push_t9_touch_json(
-    h: Int64,
-    reportedDigit: Int,
-    x: Float,
-    y: Float,
-    isNormalized: Int,
-    timestampMs: Int64,
-): String =
-    ffi.pushT9TouchJson(h, reportedDigit, x, y, isNormalized, timestampMs)
-
-pub def gs_juxu_engine_lock_t9_syllable_json(h: Int64, syllableUtf8: String): String =
-    ffi.lockT9SyllableJson(h, syllableUtf8)
-
-pub def gs_juxu_engine_select_candidate_json(h: Int64, pageRelIndex: Int, timestampMs: Int64): String =
-    ffi.selectCandidateJson(h, pageRelIndex, timestampMs)
-
-pub def gs_juxu_engine_select_abs_candidate_json(h: Int64, absIndex: Int, timestampMs: Int64): String =
-    ffi.selectAbsCandidateJson(h, absIndex, timestampMs)
-
-pub def gs_juxu_engine_all_candidates_json(h: Int64, maxCount: Int): String =
-    ffi.allCandidatesJson(h, maxCount)
-
-pub def gs_juxu_engine_touch_profile_json(h: Int64): String =
-    ffi.touchProfileJson(h)
-
-pub def gs_juxu_engine_page_turn_json(h: Int64, delta: Int): String =
-    ffi.pageTurnJson(h, delta)
-
-pub def gs_juxu_engine_state_json(h: Int64): String =
-    ffi.stateJson(h)
-
-pub def gs_juxu_engine_set_context(h: Int64, contextUtf8: String): Void =
-    ffi.setContext(h, contextUtf8)
-
-pub def gs_juxu_engine_accept_prediction(h: Int64, textUtf8: String, timestampMs: Int64): Void =
-    ffi.acceptPrediction(h, textUtf8, timestampMs)
-
-pub def gs_juxu_engine_predict_next_json(h: Int64, maxCount: Int): String =
-    ffi.predictNextJson(h, maxCount)
-
-pub def gs_juxu_engine_drain_eval_log_jsonl(h: Int64): String =
-    ffi.drainEvalLogJsonl(h)
+pub def gs_juxu_engine_new(): Int64 = ffi.engineNewHandle()
+pub def gs_juxu_engine_free(h: Int64): Void = ffi.engineFreeHandle(h)
+pub def gs_juxu_engine_load_dict_mmap(h: Int64, sId: Int, path: String): Int = ffi.loadDictMmap(h, sId, path)
+pub def gs_juxu_engine_load_pinyin_dict_mmap(h: Int64, path: String): Int = ffi.loadPinyinDictMmap(h, path)
+pub def gs_juxu_engine_load_english_dict_mmap(h: Int64, path: String): Int = ffi.loadEnglishDictMmap(h, path)
+pub def gs_juxu_engine_load_emoji_table_mmap(h: Int64, path: String): Int = ffi.loadEmojiTableMmap(h, path)
+pub def gs_juxu_engine_load_aux_mmap(h: Int64, path: String): Int = ffi.loadAuxMmap(h, path)
+pub def gs_juxu_engine_retain_only_schema_dict(h: Int64, sId: Int): Void = ffi.retainOnlySchemaDict(h, sId)
+pub def gs_juxu_engine_has_active_dict(h: Int64): Int = ffi.hasActiveDict(h)
+pub def gs_juxu_engine_load_config(h: Int64, path: String): Int = ffi.loadConfig(h, path)
+pub def gs_juxu_engine_save_config(h: Int64, path: String): Int = ffi.saveConfig(h, path)
+pub def gs_juxu_engine_set_config_toml(h: Int64, s: String): Void = ffi.setConfigToml(h, s)
+pub def gs_juxu_engine_get_config_toml(h: Int64): String = ffi.getConfigToml(h)
+pub def gs_juxu_engine_set_config_json(h: Int64, s: String): Void = ffi.setConfigJson(h, s)
+pub def gs_juxu_engine_get_config_json(h: Int64): String = ffi.getConfigJson(h)
+pub def gs_juxu_config_toml_to_json(s: String): String = ffi.tomlToJson(s)
+pub def gs_juxu_config_json_to_toml(s: String): String = ffi.jsonToToml(s)
+pub def gs_juxu_engine_load_user_data(h: Int64, path: String): Int = ffi.loadUserData(h, path)
+pub def gs_juxu_engine_import_user_data_tsv(h: Int64, s: String): Int = ffi.importUserDataTsv(h, s)
+pub def gs_juxu_engine_user_data_seq(h: Int64): Int64 = ffi.userDataSeq(h)
+pub def gs_juxu_engine_export_user_data_tsv(h: Int64): String = ffi.exportUserDataTsv(h)
+pub def gs_juxu_engine_is_user_dirty(h: Int64): Int = ffi.isUserDirty(h)
+pub def gs_juxu_engine_get_schema(h: Int64): Int = ffi.getSchema(h)
+pub def gs_juxu_engine_toggle_ascii_json(h: Int64): String = ffi.toggleAsciiJson(h)
+pub def gs_juxu_engine_set_key_layout(h: Int64, c: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
+    ffi.setKeyLayout(h, c, ox, oy, px, py)
+pub def gs_juxu_engine_set_t9_layout(h: Int64, c: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
+    ffi.setT9Layout(h, c, ox, oy, px, py)
+pub def gs_juxu_engine_reset_touch_profile(h: Int64): Void = ffi.resetTouchProfile(h)
+pub def gs_juxu_engine_set_touch_profile(h: Int64, o: Option Ptr, c: Option Ptr): Void = ffi.setTouchProfile(h, o, c)
+pub def gs_juxu_engine_add_user_phrase(h: Int64, p: String): String = ffi.addUserPhrase(h, p)
+pub def gs_juxu_engine_remove_user_phrase(h: Int64, p: String): Int = ffi.removeUserPhrase(h, p)
+pub def gs_juxu_engine_list_user_phrases_json(h: Int64): String = ffi.listUserPhrasesJson(h)
+pub def gs_juxu_engine_clear(h: Int64): Void = ffi.clearComposition(h)
+pub def gs_juxu_engine_trim_memory(h: Int64): Void = ffi.trimMemory(h)
+pub def gs_juxu_engine_abandon(h: Int64, ts: Int64): Void = ffi.abandonComposition(h, ts)
+pub def gs_juxu_engine_notify_post_commit_backspace(h: Int64, ts: Int64): Void = ffi.notifyPostCommitBackspace(h, ts)
+pub def gs_juxu_engine_commit_pending_json(h: Int64, ts: Int64): String = ffi.commitPendingJson(h, ts)
+pub def gs_juxu_engine_reset_quote_state(h: Int64): Void = ffi.resetQuoteState(h)
+pub def gs_juxu_engine_handle_key_json(h: Int64, kc: Int, u: Int, cmd: Int, ts: Int64): String =
+    ffi.handleKeyJson(h, kc, u, cmd, ts)
+pub def gs_juxu_engine_push_touch_json(h: Int64, ch: Int, x: Float, y: Float, n: Int, ts: Int64): String =
+    ffi.pushTouchJson(h, ch, x, y, n, ts)
+pub def gs_juxu_engine_push_t9_touch_json(h: Int64, d: Int, x: Float, y: Float, n: Int, ts: Int64): String =
+    ffi.pushT9TouchJson(h, d, x, y, n, ts)
+pub def gs_juxu_engine_lock_t9_syllable_json(h: Int64, syl: String): String = ffi.lockT9SyllableJson(h, syl)
+pub def gs_juxu_engine_select_candidate_json(h: Int64, idx: Int, ts: Int64): String = ffi.selectCandidateJson(h, idx, ts)
+pub def gs_juxu_engine_select_abs_candidate_json(h: Int64, idx: Int, ts: Int64): String = ffi.selectAbsCandidateJson(h, idx, ts)
+pub def gs_juxu_engine_all_candidates_json(h: Int64, maxC: Int): String = ffi.allCandidatesJson(h, maxC)
+pub def gs_juxu_engine_touch_profile_json(h: Int64): String = ffi.touchProfileJson(h)
+pub def gs_juxu_engine_page_turn_json(h: Int64, delta: Int): String = ffi.pageTurnJson(h, delta)
+pub def gs_juxu_engine_state_json(h: Int64): String = ffi.stateJson(h)
+pub def gs_juxu_engine_set_context(h: Int64, ctx: String): Void = ffi.setContext(h, ctx)
+pub def gs_juxu_engine_accept_prediction(h: Int64, text: String, ts: Int64): Void = ffi.acceptPrediction(h, text, ts)
+pub def gs_juxu_engine_predict_next_json(h: Int64, maxC: Int): String = ffi.predictNextJson(h, maxC)
+pub def gs_juxu_engine_drain_eval_log_jsonl(h: Int64): String = ffi.drainEvalLogJsonl(h)

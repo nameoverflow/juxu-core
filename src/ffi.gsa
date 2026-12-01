@@ -1,185 +1,87 @@
-// Thin C FFI adapter (`ffi`):
-// Maps all 51 `gs_juxu_*` C ABI operations directly onto `juxu_core.{step, loadDict, applyConfig, ...}`,
-// handling only GC handle unwrapping, null guards, pointer marshaling, and C ABI conversions.
+// Thin C FFI adapter (`ffi`): maps all 51 `gs_juxu_*` C ABI operations onto `juxu_core`.
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecWithCap, vecPush}
 use juxu_core.{
-    JuxuEngine,
-    TouchKeyOffset, MkTouchKeyOffset,
-    SchemaDict, PinyinDict, EnglishDict, EmojiTable, AuxModel,
-    Toml, Json,
+    JuxuEngine, InputEvent, TouchKeyOffset, MkTouchKeyOffset,
+    SchemaDict, PinyinDict, EnglishDict, EmojiTable, AuxModel, Toml, Json,
     PagePrev, PageNext,
     Touch, T9Touch, LockT9Syllable, SelectPage, SelectAbs, TurnPage, ToggleAscii, CommitPending,
-    keyRaw,
-    schemaId, schemaFromId,
-    engineNew, step, state,
-    loadDict,
-    retainOnlySchemaDict as jcRetainOnlySchemaDict,
-    hasActiveDict as jcHasActiveDict,
-    loadConfig as jcLoadConfig,
-    saveConfig as jcSaveConfig,
-    applyConfig, exportConfig, convertConfig,
-    loadUserData as jcLoadUserData,
-    importUserDataTsv as jcImportUserDataTsv,
-    userDataSeq as jcUserDataSeq,
-    exportUserDataTsv as jcExportUserDataTsv,
-    isUserDirty as jcIsUserDirty,
-    addUserPhrase as jcAddUserPhrase,
-    removeUserPhrase as jcRemoveUserPhrase,
-    listUserPhrases, userPhrasesToJson,
-    getSchema as jcGetSchema,
-    setKeyLayout as jcSetKeyLayout,
-    setT9Layout as jcSetT9Layout,
-    resetTouchProfile as jcResetTouchProfile,
-    setTouchProfile as jcSetTouchProfile,
-    touchProfile, touchProfileToJson,
-    clear, trimMemory as jcTrimMemory, abandon,
-    notifyPostCommitBackspace as jcNotifyPostCommitBackspace,
-    resetQuoteState as jcResetQuoteState,
-    allCandidates, candidatesToJson,
-    snapshotToJson,
-    setContext as jcSetContext,
-    acceptPrediction as jcAcceptPrediction,
-    predictNext, predictionsToJson,
-    drainEvalLogJsonl as jcDrainEvalLogJsonl,
+    keyRaw, schemaId, schemaFromId, engineNew, step, state, loadDict,
+    retainOnlySchemaDict as jcRetainOnlySchemaDict, hasActiveDict as jcHasActiveDict,
+    loadConfig as jcLoadConfig, saveConfig as jcSaveConfig, applyConfig, exportConfig, convertConfig,
+    loadUserData as jcLoadUserData, importUserDataTsv as jcImportUserDataTsv,
+    userDataSeq as jcUserDataSeq, exportUserDataTsv as jcExportUserDataTsv,
+    isUserDirty as jcIsUserDirty, addUserPhrase as jcAddUserPhrase, removeUserPhrase as jcRemoveUserPhrase,
+    listUserPhrases, userPhrasesToJson, getSchema as jcGetSchema,
+    setKeyLayout as jcSetKeyLayout, setT9Layout as jcSetT9Layout,
+    resetTouchProfile as jcResetTouchProfile, setTouchProfile as jcSetTouchProfile,
+    touchProfile, touchProfileToJson, clear, trimMemory as jcTrimMemory, abandon,
+    notifyPostCommitBackspace as jcNotifyPostCommitBackspace, resetQuoteState as jcResetQuoteState,
+    allCandidates, candidatesToJson, snapshotToJson,
+    setContext as jcSetContext, acceptPrediction as jcAcceptPrediction,
+    predictNext, predictionsToJson, drainEvalLogJsonl as jcDrainEvalLogJsonl,
 }
 
-// ============================================================================
-// Handle & Result Conversion Helpers
-// ============================================================================
-
 def getEngine(h: Int64): JuxuEngine = gcHandleGet(h)
+def okToInt(r: Result a e): Int = match r { Ok(_) -> 1, Err(_) -> 0 }
+def boolToInt(b: Bool): Int = if (b) 1 else 0
+def stepJson(h: Int64, ev: InputEvent): String =
+    if (h == 0i64) "{}" else { let eng = getEngine(h); snapshotToJson(eng, step(eng, ev)) }
 
-def okToInt(r: Result a e): Int =
-    match r { Ok(_) -> 1, Err(_) -> 0 }
-
-def boolToInt(b: Bool): Int =
-    if (b) 1 else 0
-
-// ============================================================================
-// Lifecycle (1..2)
-// ============================================================================
-
-pub def engineNewHandle(): Int64 =
-    gcHandleNew(engineNew())
-
-pub def engineFreeHandle(h: Int64): Void =
-    if (h != intToI64(0)) gcHandleFree(h)
-
-// ============================================================================
-// Dictionary & Aux Loading (3..9)
-// ============================================================================
+pub def engineNewHandle(): Int64 = gcHandleNew(engineNew())
+pub def engineFreeHandle(h: Int64): Void = if (h != 0i64) gcHandleFree(h)
 
 pub def loadDictMmap(h: Int64, sId: Int, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(loadDict(getEngine(h), SchemaDict(schemaFromId(sId)), path))
-
+    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), SchemaDict(schemaFromId(sId)), path))
 pub def loadPinyinDictMmap(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(loadDict(getEngine(h), PinyinDict, path))
-
+    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), PinyinDict, path))
 pub def loadEnglishDictMmap(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(loadDict(getEngine(h), EnglishDict, path))
-
+    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), EnglishDict, path))
 pub def loadEmojiTableMmap(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(loadDict(getEngine(h), EmojiTable, path))
-
+    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), EmojiTable, path))
 pub def loadAuxMmap(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(loadDict(getEngine(h), AuxModel, path))
-
+    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), AuxModel, path))
 pub def retainOnlySchemaDict(h: Int64, sId: Int): Void =
-    if (h != intToI64(0)) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId))
-
+    if (h != 0i64) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId))
 pub def hasActiveDict(h: Int64): Int =
-    if (h == intToI64(0)) 0
-    else boolToInt(jcHasActiveDict(getEngine(h)))
-
-// ============================================================================
-// Configuration (10..17)
-// ============================================================================
+    if (h == 0i64) 0 else boolToInt(jcHasActiveDict(getEngine(h)))
 
 pub def loadConfig(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(jcLoadConfig(getEngine(h), path))
-
+    if (h == 0i64) 0 else okToInt(jcLoadConfig(getEngine(h), path))
 pub def saveConfig(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(jcSaveConfig(getEngine(h), path))
-
+    if (h == 0i64) 0 else okToInt(jcSaveConfig(getEngine(h), path))
 pub def setConfigToml(h: Int64, tomlStr: String): Void =
-    if (h != intToI64(0)) applyConfig(getEngine(h), Toml, tomlStr)
-
+    if (h != 0i64) applyConfig(getEngine(h), Toml, tomlStr)
 pub def getConfigToml(h: Int64): String =
-    if (h == intToI64(0)) "" else exportConfig(getEngine(h), Toml)
-
+    if (h == 0i64) "" else exportConfig(getEngine(h), Toml)
 pub def setConfigJson(h: Int64, jsonStr: String): Void =
-    if (h != intToI64(0)) applyConfig(getEngine(h), Json, jsonStr)
-
+    if (h != 0i64) applyConfig(getEngine(h), Json, jsonStr)
 pub def getConfigJson(h: Int64): String =
-    if (h == intToI64(0)) "{}" else exportConfig(getEngine(h), Json)
-
-pub def tomlToJson(tomlStr: String): String =
-    convertConfig(Toml, Json, tomlStr)
-
-pub def jsonToToml(jsonStr: String): String =
-    convertConfig(Json, Toml, jsonStr)
-
-// ============================================================================
-// User Data & Phrases (18..22, 29..31)
-// ============================================================================
+    if (h == 0i64) "{}" else exportConfig(getEngine(h), Json)
+pub def tomlToJson(tomlStr: String): String = convertConfig(Toml, Json, tomlStr)
+pub def jsonToToml(jsonStr: String): String = convertConfig(Json, Toml, jsonStr)
 
 pub def loadUserData(h: Int64, path: String): Int =
-    if (h == intToI64(0)) 0
-    else okToInt(jcLoadUserData(getEngine(h), path))
-
+    if (h == 0i64) 0 else okToInt(jcLoadUserData(getEngine(h), path))
 pub def importUserDataTsv(h: Int64, tsvStr: String): Int =
-    if (h == intToI64(0)) 0
-    else {
-        jcImportUserDataTsv(getEngine(h), tsvStr);
-        1
-    }
-
+    if (h == 0i64) 0 else { jcImportUserDataTsv(getEngine(h), tsvStr); 1 }
 pub def userDataSeq(h: Int64): Int64 =
-    if (h == intToI64(0)) intToI64(0) else jcUserDataSeq(getEngine(h))
-
+    if (h == 0i64) 0i64 else jcUserDataSeq(getEngine(h))
 pub def exportUserDataTsv(h: Int64): String =
-    if (h == intToI64(0)) "" else jcExportUserDataTsv(getEngine(h))
-
+    if (h == 0i64) "" else jcExportUserDataTsv(getEngine(h))
 pub def isUserDirty(h: Int64): Int =
-    if (h == intToI64(0)) 0 else boolToInt(jcIsUserDirty(getEngine(h)))
-
+    if (h == 0i64) 0 else boolToInt(jcIsUserDirty(getEngine(h)))
 pub def addUserPhrase(h: Int64, phrase: String): String =
-    if (h == intToI64(0)) ""
-    else match jcAddUserPhrase(getEngine(h), phrase) {
-        Some(code) -> code,
-        None -> "",
-    }
-
+    if (h == 0i64) "" else match jcAddUserPhrase(getEngine(h), phrase) { Some(c) -> c, None -> "" }
 pub def removeUserPhrase(h: Int64, phrase: String): Int =
-    if (h == intToI64(0)) 0 else boolToInt(jcRemoveUserPhrase(getEngine(h), phrase))
-
+    if (h == 0i64) 0 else boolToInt(jcRemoveUserPhrase(getEngine(h), phrase))
 pub def listUserPhrasesJson(h: Int64): String =
-    if (h == intToI64(0)) "[]"
-    else userPhrasesToJson(listUserPhrases(getEngine(h)))
+    if (h == 0i64) "[]" else userPhrasesToJson(listUserPhrases(getEngine(h)))
 
-// ============================================================================
-// Schema, ASCII, Layout & Touch Profile (23..28)
-// ============================================================================
-
-pub def getSchema(h: Int64): Int =
-    if (h == intToI64(0)) 86 else schemaId(jcGetSchema(getEngine(h)))
-
-pub def toggleAsciiJson(h: Int64): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        snapshotToJson(eng, step(eng, ToggleAscii))
-    }
+pub def getSchema(h: Int64): Int = if (h == 0i64) 86 else schemaId(jcGetSchema(getEngine(h)))
+pub def toggleAsciiJson(h: Int64): String = stepJson(h, ToggleAscii)
 
 def readPairsF32(ptrOpt: Option Ptr, count: Int): Option (Vec (Float, Float)) =
     match ptrOpt {
@@ -189,54 +91,31 @@ def readPairsF32(ptrOpt: Option Ptr, count: Int): Option (Vec (Float, Float)) =
             let i = cellNew(0);
             while (cellGet(i) < count) {
                 let idx = cellGet(i);
-                let cx = ptrReadF32Le(ptr, idx * 8);
-                let cy = ptrReadF32Le(ptr, idx * 8 + 4);
-                vecPush(out, (cx, cy));
+                vecPush(out, (ptrReadF32Le(ptr, idx * 8), ptrReadF32Le(ptr, idx * 8 + 4)));
                 cellSet(i, idx + 1)
             };
             Some(out)
         },
     }
 
-pub def setKeyLayout(
-    h: Int64,
-    centersXy52: Option Ptr,
-    originX: Float,
-    originY: Float,
-    pitchX: Float,
-    pitchY: Float,
-): Void =
-    if (h != intToI64(0)) {
-        jcSetKeyLayout(getEngine(h), readPairsF32(centersXy52, 26), originX, originY, pitchX, pitchY)
-    }
+pub def setKeyLayout(h: Int64, centersXy52: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
+    if (h != 0i64) jcSetKeyLayout(getEngine(h), readPairsF32(centersXy52, 26), ox, oy, px, py)
 
-pub def setT9Layout(
-    h: Int64,
-    centersXy16: Option Ptr,
-    originX: Float,
-    originY: Float,
-    pitchX: Float,
-    pitchY: Float,
-): Void =
-    if (h != intToI64(0)) {
-        jcSetT9Layout(getEngine(h), readPairsF32(centersXy16, 8), originX, originY, pitchX, pitchY)
-    }
+pub def setT9Layout(h: Int64, centersXy16: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
+    if (h != 0i64) jcSetT9Layout(getEngine(h), readPairsF32(centersXy16, 8), ox, oy, px, py)
 
-pub def resetTouchProfile(h: Int64): Void =
-    if (h != intToI64(0)) jcResetTouchProfile(getEngine(h))
+pub def resetTouchProfile(h: Int64): Void = if (h != 0i64) jcResetTouchProfile(getEngine(h))
 
 pub def setTouchProfile(h: Int64, offsetsXy52Opt: Option Ptr, counts26Opt: Option Ptr): Void =
-    if (h == intToI64(0)) ()
-    else match (offsetsXy52Opt, counts26Opt) {
-        (Some(offsetsXy52), Some(counts26)) -> {
+    if (h != 0i64) match (offsetsXy52Opt, counts26Opt) {
+        (Some(o), Some(c)) -> {
             let offsets: Vec TouchKeyOffset = vecWithCap(26);
             let i = cellNew(0);
             while (cellGet(i) < 26) {
                 let idx = cellGet(i);
                 vecPush(offsets, MkTouchKeyOffset {
-                    dx: ptrReadF32Le(offsetsXy52, idx * 8),
-                    dy: ptrReadF32Le(offsetsXy52, idx * 8 + 4),
-                    samples: ptrReadU32Le(counts26, idx * 4),
+                    dx: ptrReadF32Le(o, idx * 8), dy: ptrReadF32Le(o, idx * 8 + 4),
+                    samples: ptrReadU32Le(c, idx * 4),
                 });
                 cellSet(i, idx + 1)
             };
@@ -247,140 +126,37 @@ pub def setTouchProfile(h: Int64, offsetsXy52Opt: Option Ptr, counts26Opt: Optio
     }
 
 pub def touchProfileJson(h: Int64): String =
-    if (h == intToI64(0)) "[]"
-    else touchProfileToJson(touchProfile(getEngine(h)))
+    if (h == 0i64) "[]" else touchProfileToJson(touchProfile(getEngine(h)))
 
-// ============================================================================
-// Composition Control & Input Events (32..51)
-// ============================================================================
+pub def clearComposition(h: Int64): Void = if (h != 0i64) clear(getEngine(h))
+pub def trimMemory(h: Int64): Void = if (h != 0i64) jcTrimMemory(getEngine(h)) else gcTrim()
+pub def abandonComposition(h: Int64, ts: Int64): Void = if (h != 0i64) abandon(getEngine(h), ts)
+pub def notifyPostCommitBackspace(h: Int64, ts: Int64): Void =
+    if (h != 0i64) jcNotifyPostCommitBackspace(getEngine(h), ts)
+pub def commitPendingJson(h: Int64, ts: Int64): String = stepJson(h, CommitPending(ts))
+pub def resetQuoteState(h: Int64): Void = if (h != 0i64) jcResetQuoteState(getEngine(h))
 
-pub def clearComposition(h: Int64): Void =
-    if (h != intToI64(0)) clear(getEngine(h))
-
-pub def trimMemory(h: Int64): Void =
-    if (h != intToI64(0)) jcTrimMemory(getEngine(h)) else gcTrim()
-
-pub def abandonComposition(h: Int64, timestampMs: Int64): Void =
-    if (h != intToI64(0)) abandon(getEngine(h), timestampMs)
-
-pub def notifyPostCommitBackspace(h: Int64, timestampMs: Int64): Void =
-    if (h != intToI64(0)) jcNotifyPostCommitBackspace(getEngine(h), timestampMs)
-
-pub def commitPendingJson(h: Int64, timestampMs: Int64): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        snapshotToJson(eng, step(eng, CommitPending(timestampMs)))
-    }
-
-pub def resetQuoteState(h: Int64): Void =
-    if (h != intToI64(0)) jcResetQuoteState(getEngine(h))
-
-pub def handleKeyJson(
-    h: Int64,
-    keycode: Int,
-    unicodeScalar: Int,
-    hasCmdOrCtrl: Int,
-    timestampMs: Int64,
-): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        let snap = step(eng, keyRaw(keycode, unicodeScalar, hasCmdOrCtrl != 0, timestampMs));
-        snapshotToJson(eng, snap)
-    }
-
-pub def pushTouchJson(
-    h: Int64,
-    reportedAscii: Int,
-    x: Float,
-    y: Float,
-    isNormalized: Int,
-    timestampMs: Int64,
-): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        let snap = step(eng, Touch {
-            ascii: reportedAscii,
-            x: x,
-            y: y,
-            normalized: isNormalized != 0,
-            atMs: timestampMs,
-        });
-        snapshotToJson(eng, snap)
-    }
-
-pub def pushT9TouchJson(
-    h: Int64,
-    reportedDigit: Int,
-    x: Float,
-    y: Float,
-    isNormalized: Int,
-    timestampMs: Int64,
-): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        let snap = step(eng, T9Touch {
-            digit: reportedDigit,
-            x: x,
-            y: y,
-            normalized: isNormalized != 0,
-            atMs: timestampMs,
-        });
-        snapshotToJson(eng, snap)
-    }
-
-pub def lockT9SyllableJson(h: Int64, syllableUtf8: String): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        snapshotToJson(eng, step(eng, LockT9Syllable(syllableUtf8)))
-    }
-
-pub def selectCandidateJson(h: Int64, pageRelIndex: Int, timestampMs: Int64): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        snapshotToJson(eng, step(eng, SelectPage { index: pageRelIndex, atMs: timestampMs }))
-    }
-
-pub def selectAbsCandidateJson(h: Int64, absIndex: Int, timestampMs: Int64): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        snapshotToJson(eng, step(eng, SelectAbs { index: absIndex, atMs: timestampMs }))
-    }
-
+pub def handleKeyJson(h: Int64, kc: Int, u: Int, cmd: Int, ts: Int64): String =
+    stepJson(h, keyRaw(kc, u, cmd != 0, ts))
+pub def pushTouchJson(h: Int64, ch: Int, x: Float, y: Float, norm: Int, ts: Int64): String =
+    stepJson(h, Touch { ascii: ch, x: x, y: y, normalized: norm != 0, atMs: ts })
+pub def pushT9TouchJson(h: Int64, d: Int, x: Float, y: Float, norm: Int, ts: Int64): String =
+    stepJson(h, T9Touch { digit: d, x: x, y: y, normalized: norm != 0, atMs: ts })
+pub def lockT9SyllableJson(h: Int64, syl: String): String = stepJson(h, LockT9Syllable(syl))
+pub def selectCandidateJson(h: Int64, idx: Int, ts: Int64): String =
+    stepJson(h, SelectPage { index: idx, atMs: ts })
+pub def selectAbsCandidateJson(h: Int64, idx: Int, ts: Int64): String =
+    stepJson(h, SelectAbs { index: idx, atMs: ts })
 pub def allCandidatesJson(h: Int64, maxCount: Int): String =
-    if (h == intToI64(0)) "[]"
-    else candidatesToJson(allCandidates(getEngine(h), maxCount))
-
+    if (h == 0i64) "[]" else candidatesToJson(allCandidates(getEngine(h), maxCount))
 pub def pageTurnJson(h: Int64, delta: Int): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        let dir = if (delta < 0) PagePrev else PageNext;
-        snapshotToJson(eng, step(eng, TurnPage(dir)))
-    }
-
+    stepJson(h, TurnPage(if (delta < 0) PagePrev else PageNext))
 pub def stateJson(h: Int64): String =
-    if (h == intToI64(0)) "{}"
-    else {
-        let eng = getEngine(h);
-        snapshotToJson(eng, state(eng))
-    }
-
-pub def setContext(h: Int64, contextUtf8: String): Void =
-    if (h != intToI64(0)) jcSetContext(getEngine(h), contextUtf8)
-
-pub def acceptPrediction(h: Int64, textUtf8: String, timestampMs: Int64): Void =
-    if (h != intToI64(0)) jcAcceptPrediction(getEngine(h), textUtf8, timestampMs)
-
+    if (h == 0i64) "{}" else { let eng = getEngine(h); snapshotToJson(eng, state(eng)) }
+pub def setContext(h: Int64, ctx: String): Void = if (h != 0i64) jcSetContext(getEngine(h), ctx)
+pub def acceptPrediction(h: Int64, text: String, ts: Int64): Void =
+    if (h != 0i64) jcAcceptPrediction(getEngine(h), text, ts)
 pub def predictNextJson(h: Int64, maxCount: Int): String =
-    if (h == intToI64(0)) "[]"
-    else predictionsToJson(predictNext(getEngine(h), maxCount))
-
+    if (h == 0i64) "[]" else predictionsToJson(predictNext(getEngine(h), maxCount))
 pub def drainEvalLogJsonl(h: Int64): String =
-    if (h == intToI64(0)) "" else jcDrainEvalLogJsonl(getEngine(h))
+    if (h == 0i64) "" else jcDrainEvalLogJsonl(getEngine(h))
