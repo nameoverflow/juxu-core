@@ -216,9 +216,18 @@ pub def userStoreLookupExactDetailed(s: UserStore, code: PackedCode): Vec (Strin
 }
 
 pub def userStoreLookupExact(s: UserStore, code: PackedCode): Vec (String, Int, Int64) = {
-    let det = userStoreLookupExactDetailed(s, code); let out: Vec (String, Int, Int64) = vecNew(); let i = cellNew(0);
-    while (cellGet(i) < vecLen(det)) { let (t, c, l, _) = vecGetOr(det, cellGet(i), ("", 0, 0i64, false)); vecPush(out, (t, c, l)); cellSet(i, cellGet(i) + 1) };
-    out
+    let out: Vec (String, Int, Int64) = vecNew();
+    match mapGet(cellGet(s.codeIndex), code.raw) {
+        None -> out,
+        Some(list) -> {
+            let i = cellNew(0);
+            while (cellGet(i) < vecLen(list)) {
+                match mapGet(s.phrases, vecGetOr(list, cellGet(i), "")) { Some(p) -> vecPush(out, (p.text, p.count, p.lastSeq)), None -> () };
+                cellSet(i, cellGet(i) + 1)
+            };
+            out
+        },
+    }
 }
 
 pub def userStoreLookupPrefix(s: UserStore, prefix: PackedCode, limit: Int): Vec (PackedCode, String, Int) = {

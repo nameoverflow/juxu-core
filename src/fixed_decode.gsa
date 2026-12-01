@@ -36,7 +36,7 @@ use user_data.{
     userStoreLookupEnglishExact, userStoreHasEnglishPrefix, userStoreLookupEnglishPrefix,
 }
 use neural.{
-    NeuralView, NeuralContextTracker,
+    NeuralView, RwkvState, NeuralContextTracker,
     neuralCharToToken, neuralScoreNextChar, neuralScorePhraseFast,
     neuralTrackerIsReady, neuralTrackerActiveState,
 }
@@ -338,6 +338,18 @@ def sortFuzzyDesc(v: Vec FuzzyItem): Void =
 def completionHint(show: Bool, code: PackedCode, exactLen: Int): String =
     if (!show) "" else { let s = packedAsString(code); if (strLen(s) > exactLen) "…" + strSlice(s, exactLen, strLen(s)) else "" }
 
+def scoreNeuralOpt(
+    nvOpt: Option NeuralView, activeState: RwkvState, env: FixedDecodeEnv, text: String, unroll: Bool,
+): Float = match nvOpt {
+    Some(nv) -> env.lmWeights.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(nv, activeState, env.recentContext, text, unroll, env.config, env.user)),
+    None -> 0.0,
+}
+
+def pushCandRange(dst: Vec DecodeCandidate, src: Vec DecodeCandidate, start: Int): Void = {
+    let dummy = emptyDecodeCandidate(); let k = cellNew(start);
+    while (cellGet(k) < vecLen(src)) { vecPush(dst, vecGetOr(src, cellGet(k), dummy)); cellSet(k, cellGet(k) + 1) }
+}
+
 pub def buildStandardAndTypoCandidates(
     env: FixedDecodeEnv, rawCode: String, observations: Vec KeyObs, candidates: Vec DecodeCandidate, msState: MissedSpaceState,
 ): Void =
@@ -346,10 +358,6 @@ pub def buildStandardAndTypoCandidates(
             let lmW = env.lmWeights;
             let neuralView = if (lmW.neuralScale > 0.0 && neuralTrackerIsReady(env.neuralTracker)) env.neuralView else None;
             let activeState = neuralTrackerActiveState(env.neuralTracker);
-            let scoreNeural = (text: String, unroll: Bool) -> match neuralView {
-                Some(nv) -> lmW.neuralScale * smoothNeuralScore(neuralCachePhraseLogp(nv, activeState, env.recentContext, text, unroll, env.config, env.user)),
-                None -> 0.0,
-            };
             let exactItems: Vec ExactItem = vecNew(); let exactSeen: Map String Bool = mapNew(); let exactLen = packedLen(exactCode);
 
             // 1a. User phrases at exactCode
@@ -358,7 +366,7 @@ pub def buildStandardAndTypoCandidates(
                 let idx = cellGet(ui); let (utext, ucnt, _) = vecGetOr(userHits, idx, ("", 0, 0i64));
                 if (markSeenStr(exactSeen, utext)) {
                     let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW);
-                    let nFast = scoreNeural(utext, false);
+                    let nFast = scoreNeuralOpt(neuralView, activeState, env, utext, false);
                     let base = 8.8 + log(intToFloat(ucnt) + 1.0) * 0.8 + ctx;
                     let ord = if (env.config.dynamicWordFreq) 1000000.0 + intToFloat(ucnt) * 100.0 + (ctx + nFast) * 500.0 - intToFloat(idx) else 500000.0 - intToFloat(idx);
                     vecPush(exactItems, MkExactItem {
@@ -393,7 +401,7 @@ pub def buildStandardAndTypoCandidates(
                     };
                     let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, entry.text, lmW);
                     let prior = computeCandidatePrior(env.aux, entry.weight, entry.text, isSingle, exactLen, lmW);
-                    let nFast = scoreNeural(entry.text, false);
+                    let nFast = scoreNeuralOpt(neuralView, activeState, env, entry.text, false);
                     let base = prior + ctx;
                     let allowDyn = if (isSingle) env.config.dynamicCharFreq else env.config.dynamicWordFreq;
                     let (bucket, ord) = if (cellGet(demoted)) (2, 10000.0 - intToFloat(rank))
@@ -480,7 +488,7 @@ pub def buildStandardAndTypoCandidates(
                                     let isSingle = dictEntryIsSingleChar(e);
                                     let prior = computeCandidatePrior(env.aux, e.weight, e.text, isSingle, packedLen(h.code), lmW);
                                     let base = spatialScale * h.spatialLogp + prior + ctx;
-                                    vecPush(fuzzyItems, MkFuzzyItem { text: e.text, code: h.code, baseScore: base, posteriorScore: cellNew(base + scoreNeural(e.text, false)), boundarySlip: h.boundarySlip, kind: h.kind, dictWeight: e.weight, isSingle: isSingle, spatialLogp: h.spatialLogp })
+                                    vecPush(fuzzyItems, MkFuzzyItem { text: e.text, code: h.code, baseScore: base, posteriorScore: cellNew(base + scoreNeuralOpt(neuralView, activeState, env, e.text, false)), boundarySlip: h.boundarySlip, kind: h.kind, dictWeight: e.weight, isSingle: isSingle, spatialLogp: h.spatialLogp })
                                 }
                             };
                             cellSet(dhi, cellGet(dhi) + 1)
@@ -504,14 +512,14 @@ pub def buildStandardAndTypoCandidates(
                                 let it = vecGetOr(exactItems, cellGet(exi), dummyExactItem());
                                 if (it.sortBucket <= 2) {
                                     cellSet(refinedExact, cellGet(refinedExact) + 1);
-                                    if (hasSecondChar(it.text)) cellSet(it.posteriorScore, it.baseScore + scoreNeural(it.text, true))
+                                    if (hasSecondChar(it.text)) cellSet(it.posteriorScore, it.baseScore + scoreNeuralOpt(neuralView, activeState, env, it.text, true))
                                 };
                                 cellSet(exi, cellGet(exi) + 1)
                             };
                             let refineK = minInt(vecLen(fuzzyItems), 4); let fi = cellNew(0);
                             while (cellGet(fi) < refineK) {
                                 let f = vecGetOr(fuzzyItems, cellGet(fi), dummyFuzzyItem());
-                                if (hasSecondChar(f.text)) cellSet(f.posteriorScore, f.baseScore + scoreNeural(f.text, true));
+                                if (hasSecondChar(f.text)) cellSet(f.posteriorScore, f.baseScore + scoreNeuralOpt(neuralView, activeState, env, f.text, true));
                                 cellSet(fi, cellGet(fi) + 1)
                             };
                             while (vecLen(fuzzyItems) > 4) { let _ = vecPop(fuzzyItems); () };
@@ -564,13 +572,9 @@ pub def buildStandardAndTypoCandidates(
                 else if (conf >= env.config.typo.suggestThreshold || (!hasDirect && vecLen(secondaryFuzzy) < 2 && conf >= 0.20)) vecPush(secondaryFuzzy, cand);
                 cellSet(ffi, idx + 1)
             };
-            let dummyCand = emptyDecodeCandidate();
-            let pushRange = (src: Vec DecodeCandidate, start: Int) -> {
-                let k = cellNew(start); while (cellGet(k) < vecLen(src)) { vecPush(candidates, vecGetOr(src, cellGet(k), dummyCand)); cellSet(k, cellGet(k) + 1) }
-            };
-            pushRange(promotedFuzzy, 0);
-            if (!vecIsEmpty(finalExact)) { vecPush(candidates, vecGetOr(finalExact, 0, dummyCand)); pushRange(secondaryFuzzy, 0); pushRange(finalExact, 1) }
-            else pushRange(secondaryFuzzy, 0);
+            pushCandRange(candidates, promotedFuzzy, 0);
+            if (!vecIsEmpty(finalExact)) { vecPush(candidates, vecGetOr(finalExact, 0, emptyDecodeCandidate())); pushCandRange(candidates, secondaryFuzzy, 0); pushCandRange(candidates, finalExact, 1) }
+            else pushCandRange(candidates, secondaryFuzzy, 0);
 
             // 4. Language-Model Missed-Space Split Decoder
             if (env.config.typo.enabled && env.config.typo.missedSpaceCorrection) {
