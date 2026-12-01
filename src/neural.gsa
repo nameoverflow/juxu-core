@@ -113,8 +113,8 @@ pub def asciiTrieBuild(extBaseId: Int, entries: Vec (Ptr, Int)): AsciiTrie = {
             let tok = extBaseId + i;
             if (eLen == 1) {
                 let b0 = ptrByteAt(ePtr, 0);
-                if (b0 >= 32 && b0 <= 126) arraySet(singleAscii, b0 - 32, tok) else ()
-            } else ();
+                if (b0 >= 32 && b0 <= 126) arraySet(singleAscii, b0 - 32, tok)
+            };
             let cur = cellNew(0);
             let k = cellNew(0);
             while (cellGet(k) < eLen) {
@@ -133,7 +133,7 @@ pub def asciiTrieBuild(extBaseId: Int, entries: Vec (Ptr, Int)): AsciiTrie = {
             };
             let endNode = vecGetOr(nodes, cellGet(cur), dummyNode);
             cellSet(endNode.tok, tok)
-        } else ();
+        };
         cellSet(idx, i + 1)
     };
 
@@ -204,7 +204,7 @@ pub def asciiTrieEncode(trie: AsciiTrie, bytes: Vec Int, out: Vec Int): Void = {
                     if (t != 0) {
                         cellSet(bestTok, t);
                         cellSet(bestLen, cellGet(j) - cellGet(i))
-                    } else ()
+                    }
                 },
                 None -> cellSet(walking, false),
             }
@@ -350,7 +350,7 @@ def checkMagic(blob: Ptr, expected: String): Bool = {
     while (cellGet(i) < 8 && cellGet(ok)) {
         if (ptrByteAt(blob, cellGet(i)) != strByteAt(expected, cellGet(i))) {
             cellSet(ok, false)
-        } else ();
+        };
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(ok)
@@ -445,7 +445,7 @@ pub def neuralOffsetsParse(blob: Ptr, blobLen: Int): Result NeuralOffsets String
                             let tok = ptrReadU16Le(blob, lutOff + idx * 2);
                             if (tok >= 2 && tok < vocabSize && arrayGet(tokToChar, tok) == 0) {
                                 arraySet(tokToChar, tok, cjkLutBase() + idx)
-                            } else ();
+                            };
                             cellSet(ci, idx + 1)
                         };
 
@@ -669,7 +669,7 @@ pub def rwkvStateCopyFrom(dst: RwkvState, src: RwkvState): Void = {
         && dst.p1QLen == src.p1QLen) {
         let total = rwkvStateTotalBytes(src.matStateLen, src.prevTmLen, src.mtpHLen, src.p1QLen);
         ptrCopyBytes(dst.matState, 0, src.matState, 0, total)
-    } else ();
+    };
     cellSet(dst.p1Scale, cellGet(src.p1Scale))
 }
 
@@ -915,7 +915,7 @@ def flushAsciiBuf(trie: AsciiTrie, asciiBuf: Vec Int, out: Vec Int, prevPunct: C
                 if (!cellGet(lastSp)) {
                     vecPush(norm, 32);
                     cellSet(lastSp, true)
-                } else ()
+                }
             } else {
                 vecPush(norm, b);
                 cellSet(lastSp, false)
@@ -930,7 +930,7 @@ def flushAsciiBuf(trie: AsciiTrie, asciiBuf: Vec Int, out: Vec Int, prevPunct: C
         if (vecLen(norm) > 0) {
             asciiTrieEncode(trie, norm, out);
             cellSet(prevPunct, -1)
-        } else ()
+        }
     }
 }
 
@@ -964,13 +964,13 @@ pub def neuralEncodeMixedStr(nv: NeuralView, text: String, out: Vec Int): Void =
             if (cellGet(prevPunct) != tokComma()) {
                 vecPush(out, tokComma());
                 cellSet(prevPunct, tokComma())
-            } else ()
+            }
         } else if (cp == 12290 || cp == 65311 || cp == 65281 || cp == 10) {
             flushAsciiBuf(trie, asciiBuf, out, prevPunct);
             if (cellGet(prevPunct) != tokPeriod()) {
                 vecPush(out, tokPeriod());
                 cellSet(prevPunct, tokPeriod())
-            } else ()
+            }
         } else if (cp >= 32 && cp <= 126) {
             let nextAlnum = idx + 1 < n && isAsciiAlnumCp(vecGetOr(cps, idx + 1, 0));
             if ((cp == 44 || cp == 59 || cp == 58) && !nextAlnum) {
@@ -978,19 +978,19 @@ pub def neuralEncodeMixedStr(nv: NeuralView, text: String, out: Vec Int): Void =
                 if (cellGet(prevPunct) != tokComma()) {
                     vecPush(out, tokComma());
                     cellSet(prevPunct, tokComma())
-                } else ()
+                }
             } else if ((cp == 46 || cp == 63 || cp == 33) && !nextAlnum) {
                 flushAsciiBuf(trie, asciiBuf, out, prevPunct);
                 if (cellGet(prevPunct) != tokPeriod()) {
                     vecPush(out, tokPeriod());
                     cellSet(prevPunct, tokPeriod())
-                } else ()
+                }
             } else {
                 vecPush(asciiBuf, cp)
             }
         } else if ((cp == 9 || cp == 13 || cp == 12288) && vecLen(asciiBuf) > 0) {
             vecPush(asciiBuf, 32)
-        } else ();
+        };
         cellSet(i, idx + 1)
     };
     flushAsciiBuf(trie, asciiBuf, out, prevPunct)
@@ -1116,7 +1116,7 @@ pub def neuralStepTokenHeads(nv: NeuralView, tok: Int, state: RwkvState, compute
 
     if (computeMtp) {
         evalQmat(nv, nv.offs.wMtpH, qBuf, hSc, r, d, state.mtpH)
-    } else ()
+    }
 }
 
 def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bStart: Int, bCount: Int): Void = {
@@ -1281,7 +1281,7 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
     while (cellGet(b5) < bCount) {
         let bi = cellGet(b5);
         let (_, _, computeMtp) = vecGetOr(items, bStart + bi, dummy);
-        if (computeMtp) cellSet(mtpCount, cellGet(mtpCount) + 1) else ();
+        if (computeMtp) cellSet(mtpCount, cellGet(mtpCount) + 1);
         let xB = ptrOffset(x, bi * d * 4);
         let uB = ptrOffset(u, bi * d * 4);
         c_rms_norm(xB, lnOutPtr, uB, d);
@@ -1309,7 +1309,7 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
             let (_, st, computeMtp) = vecGetOr(items, bStart + bi, dummy);
             if (computeMtp) {
                 ptrCopyBytes(st.mtpH, 0, p1Fp, bi * r * 4, r * 4)
-            } else ();
+            };
             cellSet(b7, bi + 1)
         }
     } else if (mc == 1) {
@@ -1319,10 +1319,10 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
             let (_, st, computeMtp) = vecGetOr(items, bStart + bi, dummy);
             if (computeMtp) {
                 evalQmat(nv, nv.offs.wMtpH, ptrOffset(qBuf, bi * d), ptrReadF32Le(qScales, bi * 4), r, d, st.mtpH)
-            } else ();
+            };
             cellSet(b7, bi + 1)
         }
-    } else ()
+    }
 }
 
 pub def neuralStepTokensBatch(nv: NeuralView, items: Vec (Int, RwkvState, Bool)): Void = {
@@ -1457,29 +1457,6 @@ pub def neuralScoreAndStepLatin(
         }
     }
 
-pub def neuralEvalNextCharCalibration(nv: NeuralView, state: RwkvState, cp: Int): (Float, Float) = {
-    let v = nv.offs.summary.vocabSize;
-    let scores = evalVocabScores(nv, state, v);
-    let maxS = cellNew(negInf());
-    let i = cellNew(0);
-    while (cellGet(i) < v) {
-        let sc = ptrReadF32Le(scores, cellGet(i) * 4);
-        if (sc > cellGet(maxS)) cellSet(maxS, sc) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    let top = cellGet(maxS);
-    let sumExp = cellNew(0.0);
-    let j = cellNew(0);
-    while (cellGet(j) < v) {
-        let sc = ptrReadF32Le(scores, cellGet(j) * 4);
-        cellSet(sumExp, cellGet(sumExp) + exp(sc - top));
-        cellSet(j, cellGet(j) + 1)
-    };
-    let logZ = top + log(cellGet(sumExp));
-    let tok = neuralCharToToken(nv, cp);
-    (ptrReadF32Le(scores, tok * 4), logZ)
-}
-
 pub def neuralTopNextChars(nv: NeuralView, state: RwkvState, topK: Int): Vec (Int, Float) = {
     let vCjk = minInt(nv.offs.asciiTrie.extBaseId, nv.offs.summary.vocabSize);
     let out: Vec (Int, Float) = vecNew();
@@ -1511,12 +1488,12 @@ pub def neuralTopNextChars(nv: NeuralView, state: RwkvState, topK: Int): Vec (In
                 if (vecLen(out) > k) {
                     let _ = vecPop(out);
                     ()
-                } else ();
+                };
                 if (vecLen(out) == k) {
                     let (_, lastLp) = vecGetOr(out, k - 1, (0, negInf()));
                     cellSet(floorVal, lastLp)
-                } else ()
-            } else ();
+                }
+            };
             cellSet(tok, t + 1)
         };
         out
@@ -1557,12 +1534,12 @@ pub def neuralProjectFirstKeyPriors(
                 if (vecLen(best) > k) {
                     let _ = vecPop(best);
                     ()
-                } else ();
+                };
                 if (vecLen(best) == k) {
                     let (_, lastLp) = vecGetOr(best, k - 1, (0, negInf()));
                     cellSet(floorVal, lastLp)
-                } else ()
-            } else ();
+                }
+            };
             cellSet(tok, t + 1)
         };
         if (vecLen(best) == 0) None
@@ -1581,7 +1558,7 @@ pub def neuralProjectFirstKeyPriors(
                     let iv = cellGet(idx);
                     if ((mask & (1 << iv)) != 0) {
                         arraySet(mass, iv, arrayGet(mass, iv) + share)
-                    } else ();
+                    };
                     cellSet(idx, iv + 1)
                 };
                 cellSet(total, cellGet(total) + p);
@@ -1637,7 +1614,7 @@ pub def neuralIsolatedPhraseCohesion(
             cellSet(sumUncond, cellGet(sumUncond) + lpUncond);
             if (iv + 1 < n) {
                 neuralStepTokenHeads(nv, neuralCharToToken(nv, ch), st, false)
-            } else ();
+            };
             cellSet(i, iv + 1)
         };
         let denom = intToFloat(n - 1);
@@ -1840,7 +1817,7 @@ def intVecEq(a: Vec Int, b: Vec Int): Bool = {
         while (cellGet(i) < na && cellGet(ok)) {
             if (vecGetOr(a, cellGet(i), -1) != vecGetOr(b, cellGet(i), -2)) {
                 cellSet(ok, false)
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -1856,7 +1833,7 @@ def intVecStartsWith(hay: Vec Int, prefix: Vec Int): Bool = {
         while (cellGet(i) < np && cellGet(ok)) {
             if (vecGetOr(hay, cellGet(i), -1) != vecGetOr(prefix, cellGet(i), -2)) {
                 cellSet(ok, false)
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -1874,7 +1851,7 @@ def intVecEndsWith(hay: Vec Int, suffix: Vec Int): Bool = {
         while (cellGet(i) < ns && cellGet(ok)) {
             if (vecGetOr(hay, off + cellGet(i), -1) != vecGetOr(suffix, cellGet(i), -2)) {
                 cellSet(ok, false)
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -1914,8 +1891,8 @@ def stepContextStr(t: NeuralContextTracker, nv: NeuralView, text: String): Void 
         let firstNew = vecGetOr(toks, 0, -2);
         if (lastPrev == firstNew && (firstNew == tokComma() || firstNew == tokPeriod())) {
             cellSet(startIdx, 1)
-        } else ()
-    } else ();
+        }
+    };
     let sIdx = cellGet(startIdx);
     stepTokenSliceInto(nv, toks, sIdx, act);
     let i = cellNew(sIdx);
@@ -1926,7 +1903,7 @@ def stepContextStr(t: NeuralContextTracker, nv: NeuralView, text: String): Void 
 }
 
 pub def neuralTrackerCommitCjkStr(t: NeuralContextTracker, nv: NeuralView, text: String): Void = {
-    if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv) else ();
+    if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv);
     pushRingSnapshot(t);
     stepContextStr(t, nv, text)
 }
@@ -1937,7 +1914,7 @@ pub def neuralTrackerAdoptCjkCommitState(
     cjkTokens: Vec Int,
     newState: RwkvState,
 ): Void = {
-    if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv) else ();
+    if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv);
     pushRingSnapshot(t);
     cellSet(t.active, newState);
     let actToks = cellGet(t.activeTokens);
@@ -1972,11 +1949,11 @@ pub def neuralTrackerTrimRing(t: NeuralContextTracker, keep: Int): Void = {
             cellSet(i, cellGet(i) + 1)
         };
         cellSet(t.ring, nextR)
-    } else ()
+    }
 }
 
 pub def neuralTrackerSetContextStr(t: NeuralContextTracker, nv: NeuralView, text: String): Void = {
-    if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv) else ();
+    if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv);
     let (targetToks, sawReset) = neuralTrackerEncodeContextTokens(nv, text);
     let actToks = cellGet(t.activeTokens);
     let act = cellGet(t.active);
@@ -2006,7 +1983,7 @@ pub def neuralTrackerSetContextStr(t: NeuralContextTracker, nv: NeuralView, text
             let (rtoks, _) = vecGetOr(r, cellGet(ri), dummy);
             if (intVecStartsWith(targetToks, rtoks)) {
                 cellSet(matchIdx, cellGet(ri))
-            } else ();
+            };
             cellSet(ri, cellGet(ri) - 1)
         };
         let found = cellGet(matchIdx);
@@ -2025,7 +2002,7 @@ pub def neuralTrackerSetContextStr(t: NeuralContextTracker, nv: NeuralView, text
             cellSet(t.ring, nextR);
             if (vecLen(targetToks) > baseLen) {
                 stepTokenSliceInto(nv, targetToks, baseLen, act)
-            } else ()
+            }
         } else {
             // 4. Genuine cursor jump / external edit -> reset to BOS and step target tokens
             neuralTrackerResetToBos(t, Some(nv));

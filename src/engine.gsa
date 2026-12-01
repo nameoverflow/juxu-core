@@ -8,7 +8,7 @@ use std.option.{Option, Some, None}
 use std.generic
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
-use std.map.{StrMap, strMapNew, strMapContains, strMapInsert}
+use std.map.{Map, mapNew, mapContains, mapInsert}
 use std.buf.{StringBuf, bufNew, bufWithCap, bufPushByte, bufPushStr, bufToString}
 use std.str.{strStartsWith, strEndsWith, strIndexOfByte, strSplitChar}
 use std.math.{exp, log, floor}
@@ -16,7 +16,7 @@ use sys.fs.{Mmap}
 use util.{
     BytesView, utf8Next, utf8CharCount, utf8ToCodepoints, bufPushCodepoint,
     codepointToString, strToLowerAscii, strTrim, clampFloat, clampInt,
-    maxInt, minInt, maxFloat, minFloat,
+    maxInt, minInt, maxFloat, minFloat, syllableToT9Digits,
 }
 use code.{
     PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString,
@@ -59,7 +59,6 @@ use typo.{
     KeyLayout, keyLayoutDefault, keyLayoutCenterOf, keyLayoutT9CenterOf,
     keyLayoutViewToNorm, keyLayoutT9ViewToNorm,
     keyLayoutNearestKey, keyLayoutNearestT9Key,
-    letterToT9Digit, syllableToT9Digits,
     CorrectionKind, Exact, TouchBoundary, NeighborKey, Transposition,
     CodeHypothesis, MkCodeHypothesis, generateHypothesesWithOptions, softmaxConfidences,
 }
@@ -204,7 +203,7 @@ def strHasAsciiUpper(s: String): Bool = {
     let i = cellNew(0);
     let found = cellNew(false);
     while (cellGet(i) < n && !cellGet(found)) {
-        if (isAsciiUpperByte(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
+        if (isAsciiUpperByte(strByteAt(s, cellGet(i)))) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -215,7 +214,7 @@ def strHasAsciiAlpha(s: String): Bool = {
     let i = cellNew(0);
     let found = cellNew(false);
     while (cellGet(i) < n && !cellGet(found)) {
-        if (isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
+        if (isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -228,7 +227,7 @@ def strAllAsciiAlpha(s: String): Bool = {
         let i = cellNew(0);
         let ok = cellNew(true);
         while (cellGet(i) < n && cellGet(ok)) {
-            if (!isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
+            if (!isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(ok, false);
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -243,7 +242,7 @@ def strAllCjk(s: String): Bool = {
         let ok = cellNew(true);
         while (cellGet(pos) < n && cellGet(ok)) {
             let (cp, next) = utf8Next(s, cellGet(pos));
-            if (!isCjkIdeograph(cp)) cellSet(ok, false) else ();
+            if (!isCjkIdeograph(cp)) cellSet(ok, false);
             cellSet(pos, next)
         };
         cellGet(ok)
@@ -258,7 +257,7 @@ def strAllCjkExtRange(s: String): Bool = {
         let ok = cellNew(true);
         while (cellGet(pos) < n && cellGet(ok)) {
             let (cp, next) = utf8Next(s, cellGet(pos));
-            if (cp < 13312 || cp >= 40960) cellSet(ok, false) else ();
+            if (cp < 13312 || cp >= 40960) cellSet(ok, false);
             cellSet(pos, next)
         };
         cellGet(ok)
@@ -303,7 +302,7 @@ def intVecEq(a: Vec Int, b: Vec Int): Bool = {
         let i = cellNew(0);
         let eq = cellNew(true);
         while (cellGet(i) < n && cellGet(eq)) {
-            if (vecGetOr(a, cellGet(i), 0) != vecGetOr(b, cellGet(i), 0)) cellSet(eq, false) else ();
+            if (vecGetOr(a, cellGet(i), 0) != vecGetOr(b, cellGet(i), 0)) cellSet(eq, false);
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(eq)
@@ -315,7 +314,7 @@ def popCount32(mask: Int): Int = {
     let c = cellNew(0);
     let i = cellNew(0);
     while (cellGet(i) < 32) {
-        if ((cellGet(m) & 1) != 0) cellSet(c, cellGet(c) + 1) else ();
+        if ((cellGet(m) & 1) != 0) cellSet(c, cellGet(c) + 1);
         cellSet(m, cellGet(m) >>> 1);
         cellSet(i, cellGet(i) + 1)
     };
@@ -349,7 +348,7 @@ def touchesFromObsSlice(obs: Vec KeyObs, endIdx: Int): Vec TouchPoint = {
     let i = cellNew(0);
     while (cellGet(i) < lim) {
         let o = vecGetOr(obs, cellGet(i), dummy);
-        if (o.hasTouch) vecPush(out, MkTouchPoint { x: o.normX, y: o.normY }) else ();
+        if (o.hasTouch) vecPush(out, MkTouchPoint { x: o.normX, y: o.normY });
         cellSet(i, cellGet(i) + 1)
     };
     out
@@ -457,7 +456,7 @@ def injectEmojiDecodeCandidates(t: EmojiTable, candidates: Vec DecodeCandidate):
                 while (cellGet(ins) < vecLen(candidates) && cellGet(ins) < 3 && vecGetOr(candidates, cellGet(ins), dummy).confidence >= 0.08) {
                     cellSet(ins, cellGet(ins) + 1)
                 }
-            } else ();
+            };
             insertVecItemsAt(candidates, cellGet(ins), items, dummy);
             cellSet(injected, true)
         } else {
@@ -500,7 +499,7 @@ def injectEmojiSpacelessDecodeCandidates(
                 while (cellGet(ins) < vecLen(candidates) && cellGet(ins) < 3 && vecGetOr(candidates, cellGet(ins), dummy).confidence >= 0.08) {
                     cellSet(ins, cellGet(ins) + 1)
                 }
-            } else ();
+            };
             insertVecItemsAt(candidates, cellGet(ins), items, dummy);
             insertVecItemsAt(starts, cellGet(ins), noneItems, None);
             cellSet(injected, true)
@@ -548,7 +547,7 @@ def injectEmojiPinyinCandidates(t: EmojiTable, cands: Vec PinyinCandidate, obsLe
                 while (cellGet(ins) < vecLen(cands) && cellGet(ins) < 3 && vecGetOr(cands, cellGet(ins), dummy).candidate.confidence >= 0.08) {
                     cellSet(ins, cellGet(ins) + 1)
                 }
-            } else ();
+            };
             insertVecItemsAt(cands, cellGet(ins), items, dummy);
             cellSet(injected, true)
         } else {
@@ -564,7 +563,7 @@ def dictHasExactWord(d: DictView, code: PackedCode, text: String): Bool = {
     let i = cellNew(0);
     let found = cellNew(false);
     while (cellGet(i) < n && !cellGet(found)) {
-        if (vecGetOr(hits, cellGet(i), dummy).text == text) cellSet(found, true) else ();
+        if (vecGetOr(hits, cellGet(i), dummy).text == text) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -595,8 +594,7 @@ def syncContLinesToContinuations(lines: Vec String, cont: PersonalContinuations)
             else if (tag == "CMOD") personalLoadModel(cont, v1)
             else if (tag == "CUNI") personalLoadUnigrams(cont, fields)
             else if (tag == "CONT") personalLoadRow(cont, fields)
-            else ()
-        } else ();
+        };
         cellSet(i, cellGet(i) + 1)
     }
 }
@@ -613,7 +611,7 @@ def syncContinuationsToContLines(cont: PersonalContinuations, user: UserStore): 
             match cellGet(cur) {
                 Nil -> cellSet(done, true),
                 Cons(line, rest) -> {
-                    if (strLen(line) > 0) vecPush(user.contLines, line) else ();
+                    if (strLen(line) > 0) vecPush(user.contLines, line);
                     cellSet(cur, rest)
                 },
             }
@@ -899,7 +897,7 @@ pub def engineSegmentedCode(eng: JuxuEngine): String = {
                 let b = bufNew();
                 let i = cellNew(0);
                 while (cellGet(i) < cn) {
-                    if (cellGet(i) > 0) bufPushStr(b, "·") else ();
+                    if (cellGet(i) > 0) bufPushStr(b, "·");
                     bufPushStr(b, vecGetOr(eng.committedStreamCodes, cellGet(i), ""));
                     cellSet(i, cellGet(i) + 1)
                 };
@@ -934,7 +932,7 @@ def computeRwkvMeanNll(eng: JuxuEngine, text: String): Option Float =
                 let i = cellNew(0);
                 while (cellGet(i) < vecLen(allCps)) {
                     let cp = vecGetOr(allCps, cellGet(i), 0);
-                    if (isCjkIdeograph(cp)) vecPush(cjk, cp) else ();
+                    if (isCjkIdeograph(cp)) vecPush(cjk, cp);
                     cellSet(i, cellGet(i) + 1)
                 };
                 let n = vecLen(cjk);
@@ -950,10 +948,10 @@ def computeRwkvMeanNll(eng: JuxuEngine, text: String): Option Float =
                         while (cellGet(j) < n) {
                             let ch = vecGetOr(cjk, cellGet(j), 0);
                             cellSet(sumNll, cellGet(sumNll) - clampFloat(neuralScoreNextChar(nv, st, ch), -13.5, -0.01));
-                            if (cellGet(j) + 1 < n) neuralStepToken(nv, neuralCharToToken(nv, ch), st) else ();
+                            if (cellGet(j) + 1 < n) neuralStepToken(nv, neuralCharToToken(nv, ch), st);
                             cellSet(j, cellGet(j) + 1)
                         }
-                    } else ();
+                    };
                     Some(cellGet(sumNll) / intToFloat(n))
                 }
             }
@@ -1067,7 +1065,7 @@ def logBackspaceAfterCommitIfRecent(eng: JuxuEngine, timestampMs: Int64): Void =
                     lmOverruled: false,
                     cands: vecNew(),
                 })
-            } else ()
+            }
         },
     }
 }
@@ -1086,7 +1084,7 @@ def pushCjkContextChars(eng: JuxuEngine, text: String): Void = {
         cellSet(pos, next)
     };
     let len = vecLen(eng.recentContext);
-    if (len > 8) drainVecFront(eng.recentContext, len - 8, 0) else ()
+    if (len > 8) drainVecFront(eng.recentContext, len - 8, 0)
 }
 
 pub def engineSetRecentContext(eng: JuxuEngine, text: String): Void = {
@@ -1110,10 +1108,10 @@ pub def engineSetRecentContext(eng: JuxuEngine, text: String): Void = {
     };
     if (!intVecEq(eng.recentContext, prevCtx)) {
         cellSet(eng.lastCommitted, codepointsToString(eng.recentContext))
-    } else ();
+    };
     if (engineIsComposing(eng) && engineUsesSpaceless(eng)) {
         engineRebuildCandidates(eng)
-    } else ()
+    }
 }
 
 pub def engineAppendRecentContext(eng: JuxuEngine, text: String): Void = {
@@ -1204,18 +1202,18 @@ def rebuildSlotKeyMasks(eng: JuxuEngine, slot: Int): Void = {
                             let sShort = packedAsString(meta.shortestCode);
                             if (strLen(sShort) > 0) {
                                 let b = strByteAt(sShort, 0);
-                                if (isAsciiLowerByte(b)) cellSet(mask, cellGet(mask) | (1 << (b - 97))) else ()
-                            } else ();
+                                if (isAsciiLowerByte(b)) cellSet(mask, cellGet(mask) | (1 << (b - 97)))
+                            };
                             let sFull = packedAsString(meta.fullCode);
                             if (strLen(sFull) > 0) {
                                 let b = strByteAt(sFull, 0);
-                                if (isAsciiLowerByte(b)) cellSet(mask, cellGet(mask) | (1 << (b - 97))) else ()
-                            } else ();
+                                if (isAsciiLowerByte(b)) cellSet(mask, cellGet(mask) | (1 << (b - 97)))
+                            };
                             vecSet(table, cellGet(tok), cellGet(mask))
                         },
                         None -> (),
                     }
-                } else ();
+                };
                 cellSet(tok, cellGet(tok) + 1)
             };
             arraySet(eng.dictKeyMasks, slot, table)
@@ -1232,8 +1230,8 @@ pub def engineLoadDict(eng: JuxuEngine, schema: InputSchema, dict: DictView): Vo
         rebuildSlotKeyMasks(eng, slot);
         if (cellGet(eng.config).schema == schema) {
             userStoreReindexPhrases(cellGet(eng.user), (s) -> encodePhrase(dict, s));
-            if (engineIsComposing(eng)) engineRebuildCandidates(eng) else ()
-        } else ()
+            if (engineIsComposing(eng)) engineRebuildCandidates(eng)
+        }
     }
 }
 
@@ -1258,7 +1256,7 @@ pub def engineRetainOnlySchemaDict(eng: JuxuEngine, schema: InputSchema): Void =
             if (cellGet(i) != keep) {
                 arraySet(eng.dicts, cellGet(i), None);
                 arraySet(eng.dictKeyMasks, cellGet(i), vecNew())
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         }
     }
@@ -1272,17 +1270,17 @@ pub def engineLoadPinyinDict(eng: JuxuEngine, dict: PinyinDictView): Void = {
     cellSet(eng.pinyinDict, Some(dict));
     if (schemaIsPinyin(cellGet(eng.config).schema) && engineIsComposing(eng)) {
         engineRebuildCandidates(eng)
-    } else ()
+    }
 }
 
 pub def engineLoadEnglishDict(eng: JuxuEngine, dict: EnDictView): Void = {
     cellSet(eng.englishDict, dict);
-    if (engineIsComposing(eng)) engineRebuildCandidates(eng) else ()
+    if (engineIsComposing(eng)) engineRebuildCandidates(eng)
 }
 
 pub def engineLoadEmojiTable(eng: JuxuEngine, table: EmojiTable): Void = {
     cellSet(eng.emojiTable, Some(table));
-    if (engineIsComposing(eng)) engineRebuildCandidates(eng) else ()
+    if (engineIsComposing(eng)) engineRebuildCandidates(eng)
 }
 
 pub def engineSetAux(eng: JuxuEngine, aux: AuxView): Void = {
@@ -1316,7 +1314,7 @@ pub def engineSetAux(eng: JuxuEngine, aux: AuxView): Void = {
         };
         cellSet(slot, cellGet(slot) + 1)
     };
-    if (engineIsComposing(eng)) engineRebuildCandidates(eng) else ()
+    if (engineIsComposing(eng)) engineRebuildCandidates(eng)
 }
 
 pub def engineSetConfig(eng: JuxuEngine, newCfg: JuxuConfig): Void = {
@@ -1329,12 +1327,12 @@ pub def engineSetConfig(eng: JuxuEngine, newCfg: JuxuConfig): Void = {
             Some(d) -> userStoreReindexPhrases(cellGet(eng.user), (s) -> encodePhrase(d, s)),
             None -> (),
         }
-    } else ();
+    };
     if (modeChanged || schemaChanged) {
         engineClearComposition(eng)
     } else if (engineIsComposing(eng)) {
         engineRebuildCandidates(eng)
-    } else ()
+    }
 }
 
 pub def engineSetUserStore(eng: JuxuEngine, store: UserStore): Void = {
@@ -1384,7 +1382,7 @@ pub def engineAddUserPhrase(eng: JuxuEngine, text: String): String = {
                         if (vecLen(syls) == 0) {
                             cellSet(ok, false)
                         } else {
-                            if (cellGet(i) > 0) bufPushByte(b, 39) else ();
+                            if (cellGet(i) > 0) bufPushByte(b, 39);
                             bufPushStr(b, syllableStr(pd, vecGetOr(syls, 0, 0)))
                         };
                         cellSet(i, cellGet(i) + 1)
@@ -1417,7 +1415,7 @@ def t9LockedKeySpan(eng: JuxuEngine): Int = {
             cellSet(pos, minInt(cellGet(pos) + klen, n));
             if (cellGet(pos) < n && vecGetOr(eng.observations, cellGet(pos), dummyObs).ch == 39) {
                 cellSet(pos, cellGet(pos) + 1)
-            } else ()
+            }
         };
         cellSet(i, cellGet(i) + 1)
     };
@@ -1438,7 +1436,7 @@ pub def engineT9LockedPrefix(eng: JuxuEngine): String = {
         let b = bufNew();
         let i = cellNew(0);
         while (cellGet(i) < n) {
-            if (cellGet(i) > 0) bufPushByte(b, 39) else ();
+            if (cellGet(i) > 0) bufPushByte(b, 39);
             let (_, s) = vecGetOr(eng.t9LockedSyls, cellGet(i), (0, ""));
             bufPushStr(b, s);
             cellSet(i, cellGet(i) + 1)
@@ -1525,11 +1523,11 @@ def rwkvPinyinStartPriors(eng: JuxuEngine, pdict: PinyinDictView): Option (Vec F
                             while (cellGet(idx) < 26) {
                                 if ((mask & (1 << cellGet(idx))) != 0) {
                                     vecSet(mass, cellGet(idx), vecGetOr(mass, cellGet(idx), 0.0) + share)
-                                } else ();
+                                };
                                 cellSet(idx, cellGet(idx) + 1)
                             };
                             cellSet(total, cellGet(total) + p)
-                        } else ();
+                        };
                         cellSet(i, cellGet(i) + 1)
                     };
                     let tot = cellGet(total);
@@ -1576,11 +1574,11 @@ def rwkvDictFirstKeyPriors(eng: JuxuEngine, state: RwkvState, dict: DictView): O
                                     let sShort = packedAsString(meta.shortestCode);
                                     if (strLen(sShort) > 0 && isAsciiLowerByte(strByteAt(sShort, 0))) {
                                         cellSet(mask, cellGet(mask) | (1 << (strByteAt(sShort, 0) - 97)))
-                                    } else ();
+                                    };
                                     let sFull = packedAsString(meta.fullCode);
                                     if (strLen(sFull) > 0 && isAsciiLowerByte(strByteAt(sFull, 0))) {
                                         cellSet(mask, cellGet(mask) | (1 << (strByteAt(sFull, 0) - 97)))
-                                    } else ();
+                                    };
                                     let m = cellGet(mask);
                                     if (m != 0) {
                                         let share = p / intToFloat(popCount32(m));
@@ -1588,11 +1586,11 @@ def rwkvDictFirstKeyPriors(eng: JuxuEngine, state: RwkvState, dict: DictView): O
                                         while (cellGet(idx) < 26) {
                                             if ((m & (1 << cellGet(idx))) != 0) {
                                                 vecSet(mass, cellGet(idx), vecGetOr(mass, cellGet(idx), 0.0) + share)
-                                            } else ();
+                                            };
                                             cellSet(idx, cellGet(idx) + 1)
                                         };
                                         cellSet(total, cellGet(total) + p)
-                                    } else ()
+                                    }
                                 },
                             };
                             cellSet(i, cellGet(i) + 1)
@@ -1670,7 +1668,7 @@ pub def engineValidNextMask(eng: JuxuEngine): Int = {
                     let dummyObs = keyObsPhysical(97, intToI64(0));
                     let oi = cellNew(0);
                     while (cellGet(oi) < vecLen(eng.observations) && !cellGet(hasAnyTouch)) {
-                        if (vecGetOr(eng.observations, cellGet(oi), dummyObs).hasTouch) cellSet(hasAnyTouch, true) else ();
+                        if (vecGetOr(eng.observations, cellGet(oi), dummyObs).hasTouch) cellSet(hasAnyTouch, true);
                         cellSet(oi, cellGet(oi) + 1)
                     };
                     if (cfg.typo.enabled && cellGet(hasAnyTouch)) {
@@ -1689,11 +1687,11 @@ pub def engineValidNextMask(eng: JuxuEngine): Int = {
                                     cellSet(mask, cellGet(mask) | validNextLettersMask(dict, hs, cfg.enableRareCharset));
                                     cellSet(mask, cellGet(mask) | userStoreValidNextLettersMask(user, hs));
                                     cellSet(added, cellGet(added) + 1)
-                                } else ()
-                            } else ();
+                                }
+                            };
                             cellSet(hi, cellGet(hi) + 1)
                         }
-                    } else ()
+                    }
                 },
             };
             let m = cellGet(mask);
@@ -1767,7 +1765,7 @@ pub def engineNextKeyMaskAndPriors(eng: JuxuEngine): (Int, Vec Int) = {
             } else {
                 let idx = cellNew(0);
                 while (cellGet(idx) < 26) {
-                    if ((mask & (1 << cellGet(idx))) == 0) vecSet(out, cellGet(idx), 0) else ();
+                    if ((mask & (1 << cellGet(idx))) == 0) vecSet(out, cellGet(idx), 0);
                     cellSet(idx, cellGet(idx) + 1)
                 };
                 match (cellGet(eng.neuralView), engineActiveDict(eng)) {
@@ -1803,7 +1801,7 @@ pub def engineNextKeyMaskAndPriors(eng: JuxuEngine): (Int, Vec Int) = {
                                         },
                                         None -> (),
                                     }
-                                } else ();
+                                };
                                 cellSet(k, ki + 1)
                             };
                             if (cellGet(cntS) >= 2) {
@@ -1814,11 +1812,11 @@ pub def engineNextKeyMaskAndPriors(eng: JuxuEngine): (Int, Vec Int) = {
                                     if (vecGetOr(hasS, ji, false)) {
                                         let v = clampFloat(100.0 + 15.0 * (vecGetOr(rawS, ji, 0.0) - meanS), 54.0, 176.0);
                                         vecSet(out, ji, roundFloatToInt(v))
-                                    } else ();
+                                    };
                                     cellSet(j, ji + 1)
                                 }
-                            } else ()
-                        } else ()
+                            }
+                        }
                     },
                     _ -> (),
                 };
@@ -1854,7 +1852,7 @@ pub def engineTrimIdleMemory(eng: JuxuEngine): Void = {
     pinyinStreamTrimMemory(eng.pinyinStream);
     if (!engineIsComposing(eng)) {
         userStoreTrimIdleMemory(cellGet(eng.user))
-    } else ()
+    }
 }
 
 pub def engineAbandonComposition(eng: JuxuEngine, timestampMs: Int64): Void = {
@@ -1873,7 +1871,7 @@ def rollbackRecentCommitOnBackspace(eng: JuxuEngine, timestampMs: Int64, clearCt
             let diff = timestampMs - ts;
             if (diff >= intToI64(0) && diff <= intToI64(4000)) {
                 personalApplyUndo(cellGet(eng.continuations), undo)
-            } else ()
+            }
         },
         None -> (),
     };
@@ -1887,7 +1885,7 @@ def rollbackRecentCommitOnBackspace(eng: JuxuEngine, timestampMs: Int64, clearCt
                 cellSet(i, cellGet(i) + 1)
             }
         },
-        None -> if (clearCtxOnMiss) vecClear(eng.recentContext) else (),
+        None -> if (clearCtxOnMiss) vecClear(eng.recentContext),
     };
     neuralTrackerPopCommitOrReset(cellGet(eng.neuralTracker), cellGet(eng.neuralView))
 }
@@ -1923,10 +1921,10 @@ pub def engineToggleAsciiMode(eng: JuxuEngine): EngineOutput = {
         engineClearComposition(eng);
         userStoreBreakSingleBurst(cellGet(eng.user));
         engineClearContext(eng)
-    } else ();
+    };
     let nextAscii = !cellGet(eng.asciiMode);
     cellSet(eng.asciiMode, nextAscii);
-    if (nextAscii) engineClearContext(eng) else ();
+    if (nextAscii) engineClearContext(eng);
     MkEngineOutput {
         consumed: true,
         commitText: cellGet(commitText),
@@ -1951,7 +1949,7 @@ pub def engineCommitPending(eng: JuxuEngine, timestampMs: Int64): EngineOutput =
                 match commitCandidate(eng, 0, timestampMs, false) {
                     Some(out) -> {
                         bufPushStr(acc, out.commitText);
-                        if (strLen(out.notice) > 0) cellSet(notice, out.notice) else ()
+                        if (strLen(out.notice) > 0) cellSet(notice, out.notice)
                     },
                     None -> {
                         bufPushStr(acc, cellGet(eng.rawCode));
@@ -1969,7 +1967,7 @@ pub def engineCommitPending(eng: JuxuEngine, timestampMs: Int64): EngineOutput =
         if (engineIsComposing(eng)) {
             bufPushStr(acc, cellGet(eng.rawCode));
             engineClearComposition(eng)
-        } else ();
+        };
         MkEngineOutput {
             consumed: true,
             commitText: bufToString(acc),
@@ -2000,7 +1998,7 @@ def learnTouchOffsets(eng: JuxuEngine, code: PackedCode, startIdx: Int, endIdx: 
                 let (cx, cy) = keyLayoutCenterOf(eng.keyLayout, keyByte);
                 touchProfileObserve(user.touchProfile, keyByte, obs.normX - cx, obs.normY - cy);
                 userStoreSetDirty(user, true)
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         }
     }
@@ -2030,7 +2028,7 @@ def stepAndLearnCommitSinglePass(
         match cellGet(eng.neuralView) {
             Some(nv) -> {
                 let tracker = cellGet(eng.neuralTracker);
-                if (!neuralTrackerIsReady(tracker)) neuralTrackerInitWithModel(tracker, nv) else ();
+                if (!neuralTrackerIsReady(tracker)) neuralTrackerInitWithModel(tracker, nv);
                 let cps = utf8ToCodepoints(text);
                 let n = vecLen(cps);
                 let st = rwkvStateClone(neuralTrackerActiveState(tracker));
@@ -2043,8 +2041,8 @@ def stepAndLearnCommitSinglePass(
                     if (needMeanNll) {
                         let lp = clampFloat(neuralScoreNextChar(nv, st, ch), -13.5, -0.01);
                         cellSet(sumNll, cellGet(sumNll) - lp)
-                    } else ();
-                    if (doLearn) vecPush(sigs, stateSignature(st)) else ();
+                    };
+                    if (doLearn) vecPush(sigs, stateSignature(st));
                     let tok = neuralCharToToken(nv, ch);
                     vecPush(cjkToks, tok);
                     neuralStepTokenHeads(nv, tok, st, cellGet(i) + 1 == n);
@@ -2058,17 +2056,17 @@ def stepAndLearnCommitSinglePass(
                         cellGet(eng.continuations), eng.recentContext, text,
                         explicit, firstChoice, profileId, sigs
                     )
-                } else ();
+                };
                 meanNll
             },
             None -> {
-                if (doLearn) learnContinuation(eng, text, explicit, firstChoice) else ();
+                if (doLearn) learnContinuation(eng, text, explicit, firstChoice);
                 None
             },
         }
     } else {
         let meanNll = if (needMeanNll) computeRwkvMeanNll(eng, text) else None;
-        if (doLearn) learnContinuation(eng, text, explicit, firstChoice) else ();
+        if (doLearn) learnContinuation(eng, text, explicit, firstChoice);
         match cellGet(eng.neuralView) {
             Some(nv) -> {
                 if (strLen(text) > 0) neuralTrackerCommitCjkStr(cellGet(eng.neuralTracker), nv, text)
@@ -2132,19 +2130,19 @@ def finalizeCommitWithPrestepped(
                 isAsciiAlnumByte(b) || b == 95 || b == 45
             };
             if (isTokChar) {
-                if (cellGet(start) < 0) cellSet(start, cellGet(idx)) else ()
+                if (cellGet(start) < 0) cellSet(start, cellGet(idx))
             } else if (cellGet(start) >= 0) {
                 let tok = strSlice(text, cellGet(start), cellGet(idx));
                 cellSet(start, -1);
                 if (strLen(tok) >= 2 && strHasAsciiAlpha(tok)) {
                     let hasUpper = strHasAsciiUpper(tok);
                     let inEn = match enLookupExact(enDict, strToLowerAscii(tok)) { Some(_) -> true, None -> false };
-                    if (hasUpper || (isPy && inEn)) userStoreRecordEnglishWord(user, tok) else ()
-                } else ()
-            } else ();
+                    if (hasUpper || (isPy && inEn)) userStoreRecordEnglishWord(user, tok)
+                }
+            };
             cellSet(idx, cellGet(idx) + 1)
         }
-    } else ();
+    };
     cellSet(eng.lastCommitted, text);
     pushCjkContextChars(eng, text);
     if (!alreadySteppedTracker) {
@@ -2155,7 +2153,7 @@ def finalizeCommitWithPrestepped(
             },
             None -> (),
         }
-    } else ()
+    }
 }
 
 def finalizeCommit(
@@ -2231,7 +2229,7 @@ def finalizeStreamSegments(
         let _ = stepAndLearnCommitSinglePass(eng, seg.text, learnSeg, false, None, false);
         if (isCorrectionExact(seg.correction) || (confirmedByUser && !isCorrectionTransposition(seg.correction))) {
             learnTouchOffsets(eng, seg.code, cellGet(start), end)
-        } else ();
+        };
         finalizeCommitWithPrestepped(eng, seg.text, None, timestampMs, passiveClause, true, noticeOut);
         bufPushStr(out, seg.text);
         cellSet(start, end);
@@ -2265,7 +2263,7 @@ def commitCandidate(
                 let j = cellNew(absIdx - 1);
                 while (cellGet(j) >= 0 && match cellGet(src) { None -> true, Some(_) -> false }) {
                     let p = vecGetOr(eng.pinyinCandidates, cellGet(j), dummyPc);
-                    if (p.candidate.badge != badgeEmoji()) cellSet(src, Some(p.candidate.text)) else ();
+                    if (p.candidate.badge != badgeEmoji()) cellSet(src, Some(p.candidate.text));
                     cellSet(j, cellGet(j) - 1)
                 };
                 Some(finishEmojiCommit(eng, pc.candidate.text, cellGet(src)))
@@ -2306,7 +2304,7 @@ def commitCandidate(
                         if (!isCorrectionExact(b.correction)) {
                             cellSet(evalTypo, correctionKindTag(correctionKindToInt(b.correction)));
                             cellSet(foundCorr, true)
-                        } else ();
+                        };
                         cellSet(bi, cellGet(bi) + 1)
                     };
                     let eventKind = if (consumed > 0 && consumed < obsLen) "partial_commit" else "commit";
@@ -2315,11 +2313,11 @@ def commitCandidate(
                         absIdx, explicit, commitText, top1, cellGet(evalTypo),
                         evalLmChosen, topCandSnapshots(jsonCands)
                     )
-                } else ();
+                };
                 let notice = cellNew("");
                 if (learn && strHasAsciiAlpha(commitText)) {
                     userStoreRecordEnglishWordsInText(user, commitText, false)
-                } else ();
+                };
                 cellSet(eng.lastCommitted, commitText);
                 pushCjkContextChars(eng, commitText);
                 if (cfg.typo.enabled && cfg.typo.touchHitboxAdapt) {
@@ -2339,7 +2337,7 @@ def commitCandidate(
                                     let oi = cellNew(cellGet(segStart));
                                     while (cellGet(oi) < segEnd) {
                                         let o = vecGetOr(eng.observations, cellGet(oi), dummyObs);
-                                        if (o.ch >= 50 && o.ch <= 57) vecPush(segObs, o) else ();
+                                        if (o.ch >= 50 && o.ch <= 57) vecPush(segObs, o);
                                         cellSet(oi, cellGet(oi) + 1)
                                     };
                                     if (strLen(targetDigits) == vecLen(segObs)) {
@@ -2351,11 +2349,11 @@ def commitCandidate(
                                                 let (cx, cy) = keyLayoutT9CenterOf(eng.keyLayout, td);
                                                 touchProfileObserveT9(user.touchProfile, td, obs.normX - cx, obs.normY - cy);
                                                 userStoreSetDirty(user, true)
-                                            } else ();
+                                            };
                                             cellSet(k, cellGet(k) + 1)
                                         }
-                                    } else ()
-                                } else ();
+                                    }
+                                };
                                 cellSet(segStart, segEnd);
                                 cellSet(bi, cellGet(bi) + 1)
                             }
@@ -2367,10 +2365,10 @@ def commitCandidate(
                                     let (cx, cy) = keyLayoutT9CenterOf(eng.keyLayout, obs.ch);
                                     touchProfileObserveT9(user.touchProfile, obs.ch, obs.normX - cx, obs.normY - cy);
                                     userStoreSetDirty(user, true)
-                                } else ();
+                                };
                                 cellSet(oi, cellGet(oi) + 1)
                             }
-                        } else ()
+                        }
                     } else if (!vecIsEmpty(pcBoundaries)) {
                         let segStart = cellNew(0);
                         let bi = cellNew(0);
@@ -2383,7 +2381,7 @@ def commitCandidate(
                                 let si = cellNew(0);
                                 while (cellGet(si) < strLen(b.sylDisplay)) {
                                     let chB = strByteAt(b.sylDisplay, cellGet(si));
-                                    if (isAsciiLowerByte(chB)) bufPushByte(targetLetters, chB) else ();
+                                    if (isAsciiLowerByte(chB)) bufPushByte(targetLetters, chB);
                                     cellSet(si, cellGet(si) + 1)
                                 };
                                 let tStr = bufToString(targetLetters);
@@ -2391,7 +2389,7 @@ def commitCandidate(
                                 let oi = cellNew(cellGet(segStart));
                                 while (cellGet(oi) < segEnd) {
                                     let o = vecGetOr(eng.observations, cellGet(oi), dummyObs);
-                                    if (isAsciiLowerByte(o.ch)) vecPush(segObs, o) else ();
+                                    if (isAsciiLowerByte(o.ch)) vecPush(segObs, o);
                                     cellSet(oi, cellGet(oi) + 1)
                                 };
                                 if (strLen(tStr) == vecLen(segObs)) {
@@ -2403,11 +2401,11 @@ def commitCandidate(
                                             let (cx, cy) = keyLayoutCenterOf(eng.keyLayout, tk);
                                             touchProfileObserve(user.touchProfile, tk, obs.normX - cx, obs.normY - cy);
                                             userStoreSetDirty(user, true)
-                                        } else ();
+                                        };
                                         cellSet(k, cellGet(k) + 1)
                                     }
-                                } else ()
-                            } else ();
+                                }
+                            };
                             cellSet(segStart, segEnd);
                             cellSet(bi, cellGet(bi) + 1)
                         }
@@ -2419,11 +2417,11 @@ def commitCandidate(
                                 let (cx, cy) = keyLayoutCenterOf(eng.keyLayout, obs.ch);
                                 touchProfileObserve(user.touchProfile, obs.ch, obs.normX - cx, obs.normY - cy);
                                 userStoreSetDirty(user, true)
-                            } else ();
+                            };
                             cellSet(oi, cellGet(oi) + 1)
                         }
-                    } else ()
-                } else ();
+                    }
+                };
 
                 if (consumed > 0 && consumed < obsLen) {
                     if (learn && strAllCjk(commitText)) {
@@ -2446,7 +2444,7 @@ def commitCandidate(
                                 cellSet(stopL, true)
                             }
                         }
-                    } else ();
+                    };
                     let raw = cellGet(eng.rawCode);
                     let dropBytes = minInt(consumed, strLen(raw));
                     cellSet(eng.rawCode, strSlice(raw, dropBytes, strLen(raw)));
@@ -2475,7 +2473,7 @@ def commitCandidate(
                             Some(newWord) -> cellSet(notice, "自动成词：" + newWord),
                             None -> (),
                         }
-                    } else ();
+                    };
                     engineClearComposition(eng);
                     Some(MkEngineOutput {
                         consumed: true,
@@ -2497,7 +2495,7 @@ def commitCandidate(
             let j = cellNew(absIdx - 1);
             while (cellGet(j) >= 0 && match cellGet(src) { None -> true, Some(_) -> false }) {
                 let c = vecGetOr(eng.candidates, cellGet(j), dummyCand);
-                if (c.badge != badgeEmoji()) cellSet(src, Some(c.text)) else ();
+                if (c.badge != badgeEmoji()) cellSet(src, Some(c.text));
                 cellSet(j, cellGet(j) - 1)
             };
             Some(finishEmojiCommit(eng, cand.text, cellGet(src)))
@@ -2527,7 +2525,7 @@ def commitCandidate(
                     let found: Cell (Option SpacelessPath) = cellNew(None);
                     while (cellGet(pi) < vecLen(paths) && match cellGet(found) { None -> true, Some(_) -> false }) {
                         let p = vecGetOr(paths, cellGet(pi), dummyPath);
-                        if (p.text == cand.text) cellSet(found, Some(p)) else ();
+                        if (p.text == cand.text) cellSet(found, Some(p));
                         cellSet(pi, cellGet(pi) + 1)
                     };
                     match cellGet(found) {
@@ -2569,7 +2567,7 @@ def commitCandidate(
                                 eng, timestampMs, "commit", evalKeys, evalTouches,
                                 absIdx, explicit, selected, evalTop1, evalTypo, lmChosen, evalCands
                             )
-                        } else ();
+                        };
                         userStoreBeginCommitUndo(user, timestampMs, cellGet(eng.lastCommitted), cloneIntVec(eng.recentContext));
                         if (learn) {
                             let undo = personalCaptureUndoBefore(cellGet(eng.continuations), eng.recentContext, selected);
@@ -2577,7 +2575,7 @@ def commitCandidate(
                             learnContinuation(eng, selected, explicit, firstChoice);
                             if (explicit && strHasAsciiAlpha(selected)) {
                                 userStoreRecordEnglishWordsInText(user, selected, true)
-                            } else ()
+                            }
                         } else {
                             cellSet(eng.lastContUndo, None)
                         };
@@ -2605,13 +2603,13 @@ def commitCandidate(
                 );
                 if (learn && explicit && strHasAsciiAlpha(cand.text)) {
                     userStoreRecordEnglishWordsInText(user, cand.text, true)
-                } else ();
+                };
                 if (cfg.evalLogging) {
                     logCommitEvent(
                         eng, timestampMs, "commit", evalKeys, evalTouches,
                         absIdx, explicit, cand.text, evalTop1, evalTypo, evalLmChosen, evalCands
                     )
-                } else ();
+                };
                 let touchCode = if (!packedIsEmpty(cand.matchedCode)
                     && cand.badge != badgePinyinLookup()
                     && cand.badge != badgeWildcard()) Some(cand.matchedCode) else None;
@@ -2835,7 +2833,7 @@ pub def engineHandleKeyEvent(
                 } else {
                     if (cellGet(eng.config).fourthEmptyBehavior == FourthClear) {
                         engineClearComposition(eng)
-                    } else ();
+                    };
                     MkEngineOutput {
                         consumed: true,
                         commitText: "",
@@ -2920,7 +2918,7 @@ def handleUnicodeScalar(eng: JuxuEngine, c: Int, timestampMs: Int64): EngineOutp
                     let first = vecGetOr(eng.candidates, 0, emptyDecodeCandidate());
                     finalizeAutomaticCandidate(eng, first, timestampMs, notice);
                     cellSet(commitPrefix, first.text)
-                } else ();
+                };
                 engineClearComposition(eng);
                 let out = pushCodeObservation(eng, obs);
                 let finalCommit = if (strLen(cellGet(commitPrefix)) > 0) {
@@ -2997,9 +2995,9 @@ def handleUnicodeScalar(eng: JuxuEngine, c: Int, timestampMs: Int64): EngineOutp
                                 let first = vecGetOr(eng.candidates, 0, emptyDecodeCandidate());
                                 finalizeAutomaticCandidate(eng, first, timestampMs, notice);
                                 cellSet(text, first.text)
-                            } else ();
+                            };
                             engineClearComposition(eng)
-                        } else ();
+                        };
                         userStoreBreakSingleBurst(cellGet(eng.user));
                         engineAppendRecentContext(eng, mapped);
                         MkEngineOutput {
@@ -3049,8 +3047,8 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                 let out = finishSpaceless(eng, obs.timestampMs);
                 cellSet(commitPrefix, out.commitText);
                 cellSet(notice, out.notice)
-            } else ()
-        } else ();
+            }
+        };
 
         if (cellGet(wentSpaceless)) {
             cellGet(spacelessOut)
@@ -3115,13 +3113,13 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                             let first = vecGetOr(eng.candidates, 0, emptyDecodeCandidate());
                             finalizeAutomaticCandidate(eng, first, obs.timestampMs, notice);
                             cellSet(commitPrefix, cellGet(commitPrefix) + first.text)
-                        } else ();
+                        };
                         engineClearComposition(eng)
                     }
                 } else {
                     cellSet(blockedAtMax, true)
                 }
-            } else ();
+            };
 
             if (cellGet(blockedAtMax)) {
                 MkEngineOutput {
@@ -3137,7 +3135,7 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                     vecPush(eng.observations, obs);
                     cellSet(eng.page, 0);
                     engineRebuildCandidates(eng)
-                } else ();
+                };
 
                 let nowRaw = cellGet(eng.rawCode);
                 let nowZPinyin = engineIsZPinyinStream(eng);
@@ -3178,11 +3176,11 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                                         bell: false,
                                         notice: cellGet(notice),
                                     }))
-                                } else ()
+                                }
                             },
                             None -> (),
                         }
-                    } else ();
+                    };
 
                     match cellGet(handledEmptySplit) {
                         Some(out) -> out,
@@ -3320,8 +3318,8 @@ def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
                     if (p.score > cellGet(bestSingleScore)) {
                         cellSet(bestSingleScore, p.score);
                         cellSet(bestSingleIdx, cellGet(si))
-                    } else ()
-                } else ();
+                    }
+                };
                 cellSet(si, cellGet(si) + 1)
             };
             let idx = cellGet(bestSingleIdx);
@@ -3346,10 +3344,10 @@ def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
                         cellSet(k, cur - 1)
                     };
                     vecSet(paths, 0, promoted)
-                } else ()
-            } else ()
-        } else ()
-    } else ();
+                }
+            }
+        }
+    };
     paths
 }
 
@@ -3397,7 +3395,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                 let hi = cellNew(0);
                 while (cellGet(hi) < vecLen(rawHits)) {
                     let h = vecGetOr(rawHits, cellGet(hi), dummyRef);
-                    if (dictEntryIsSingleChar(h) && (h.flags & entryFlagSymbol()) == 0) vecPush(out, h) else ();
+                    if (dictEntryIsSingleChar(h) && (h.flags & entryFlagSymbol()) == 0) vecPush(out, h);
                     cellSet(hi, cellGet(hi) + 1)
                 };
                 out
@@ -3447,7 +3445,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                 confidence: 0.0,
                                 isExact: isEx,
                             }, Some(start)))
-                        } else ();
+                        };
                         cellSet(hi, cellGet(hi) + 1)
                     };
                     let lead = if (hasFirst) 1 else 0;
@@ -3460,14 +3458,14 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                         let si = cellNew(0);
                         while (cellGet(si) < vecLen(singles) && !cellGet(dup)) {
                             let (sc, _) = vecGetOr(singles, cellGet(si), dummyEntry);
-                            if (sc.text == entCand.text) cellSet(dup, true) else ();
+                            if (sc.text == entCand.text) cellSet(dup, true);
                             cellSet(si, cellGet(si) + 1)
                         };
-                        if (!cellGet(dup)) vecPush(alts, ent) else ();
+                        if (!cellGet(dup)) vecPush(alts, ent);
                         cellSet(ai, cellGet(ai) + 1)
                     };
                     let rebuilt: Vec (DecodeCandidate, Option Int) = vecNew();
-                    if (hasFirst) vecPush(rebuilt, vecGetOr(entries, 0, dummyEntry)) else ();
+                    if (hasFirst) vecPush(rebuilt, vecGetOr(entries, 0, dummyEntry));
                     let visible = minInt(vecLen(singles), 2);
                     let vi = cellNew(0);
                     while (cellGet(vi) < visible) {
@@ -3496,14 +3494,14 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
             // English candidate injection in spaceless mode
             let schemaMaxLen = schemaMaxCodeLen(cfg.schema);
             let enSpans: Vec (Int, String) = vecNew();
-            if (rawLen >= 2 && rawLen <= schemaMaxLen) vecPush(enSpans, (0, raw)) else ();
+            if (rawLen >= 2 && rawLen <= schemaMaxLen) vecPush(enSpans, (0, raw));
             if (vecLen(paths) > 0) {
                 let ts = pathTailStart(vecGetOr(paths, 0, dummyPath));
                 if (ts > 0 && ts < rawLen) {
                     let tail = strSlice(raw, ts, rawLen);
-                    if (strLen(tail) >= 3 && strLen(tail) <= schemaMaxLen) vecPush(enSpans, (ts, tail)) else ()
-                } else ()
-            } else ();
+                    if (strLen(tail) >= 3 && strLen(tail) <= schemaMaxLen) vecPush(enSpans, (ts, tail))
+                }
+            };
             let enDict = cellGet(eng.englishDict);
             let esi = cellNew(0);
             let enDone = cellNew(false);
@@ -3540,7 +3538,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                 while (cellGet(ci) < vecLen(entries) && !cellGet(exists)) {
                                     let (ec, _) = vecGetOr(entries, cellGet(ci), dummyEntry);
                                     let t = ec.text;
-                                    if (t == disp || t == fullCheck) cellSet(exists, true) else ();
+                                    if (t == disp || t == fullCheck) cellSet(exists, true);
                                     cellSet(ci, cellGet(ci) + 1)
                                 };
                                 if (!cellGet(exists)) {
@@ -3556,11 +3554,11 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                         isExact: true,
                                     }, Some(spanStart)), dummyEntry);
                                     cellSet(enDone, true)
-                                } else ()
-                            } else ()
+                                }
+                            }
                         },
                     }
-                } else ();
+                };
                 cellSet(esi, cellGet(esi) + 1)
             };
 
@@ -3568,11 +3566,11 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
             let targetCount = 15;
             if (vecLen(entries) < targetCount && rawLen > 0) {
                 let need = targetCount - vecLen(entries);
-                let seen: StrMap Bool = strMapNew();
+                let seen: Map String Bool = mapNew();
                 let si = cellNew(0);
                 while (cellGet(si) < vecLen(entries)) {
                     let (ec, _) = vecGetOr(entries, cellGet(si), dummyEntry);
-                    strMapInsert(seen, ec.text, true);
+                    mapInsert(seen, ec.text, true);
                     cellSet(si, cellGet(si) + 1)
                 };
                 let prefixTargets: Vec (Int, PackedCode) = vecNew();
@@ -3581,7 +3579,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                         Some(code) -> vecPush(prefixTargets, (0, code)),
                         None -> (),
                     }
-                } else ();
+                };
                 if (vecLen(paths) > 0) {
                     let ts = pathTailStart(vecGetOr(paths, 0, dummyPath));
                     if (ts > 0 && ts < rawLen) {
@@ -3591,9 +3589,9 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                 Some(code) -> vecPush(prefixTargets, (ts, code)),
                                 None -> (),
                             }
-                        } else ()
-                    } else ()
-                } else ();
+                        }
+                    }
+                };
 
                 let pti = cellNew(0);
                 let ptDone = cellNew(false);
@@ -3604,8 +3602,8 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                     let ui = cellNew(0);
                     while (cellGet(ui) < vecLen(uHits) && vecLen(entries) < targetCount) {
                         let (pcode, utext, _) = vecGetOr(uHits, cellGet(ui), (packedEmpty(), "", 0));
-                        if (!strMapContains(seen, utext)) {
-                            strMapInsert(seen, utext, true);
+                        if (!mapContains(seen, utext)) {
+                            mapInsert(seen, utext, true);
                             let fullStr = packedAsString(pcode);
                             let pLen = packedLen(prefixCode);
                             let tail = if (pLen < strLen(fullStr)) strSlice(fullStr, pLen, strLen(fullStr)) else "";
@@ -3617,7 +3615,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                 confidence: 0.0,
                                 isExact: true,
                             }, Some(prefixStart)))
-                        } else ();
+                        };
                         cellSet(ui, cellGet(ui) + 1)
                     };
                     let dHits = lookupLongerPrefix(dict, prefixCode, need, false);
@@ -3625,8 +3623,8 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                     let di = cellNew(0);
                     while (cellGet(di) < vecLen(dHits) && vecLen(entries) < targetCount) {
                         let e = vecGetOr(dHits, cellGet(di), dummyRef);
-                        if (!strMapContains(seen, e.text)) {
-                            strMapInsert(seen, e.text, true);
+                        if (!mapContains(seen, e.text)) {
+                            mapInsert(seen, e.text, true);
                             let fullStr = packedAsString(e.code);
                             let pLen = packedLen(prefixCode);
                             let tail = if (pLen < strLen(fullStr)) strSlice(fullStr, pLen, strLen(fullStr)) else "";
@@ -3638,13 +3636,13 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                 confidence: 0.0,
                                 isExact: true,
                             }, Some(prefixStart)))
-                        } else ();
+                        };
                         cellSet(di, cellGet(di) + 1)
                     };
-                    if (vecLen(entries) > beforeLen) cellSet(ptDone, true) else ();
+                    if (vecLen(entries) > beforeLen) cellSet(ptDone, true);
                     cellSet(pti, cellGet(pti) + 1)
                 }
-            } else ()
+            }
         },
     };
 
@@ -3662,7 +3660,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
             Some(table) -> injectEmojiSpacelessDecodeCandidates(table, eng.candidates, eng.spacelessCandidateStarts),
             None -> (),
         }
-    } else ()
+    }
 }
 
 def pushSpaceless(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
@@ -3708,7 +3706,7 @@ def pushSpaceless(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                     };
                     if (vecLen(eng.committedStreamCodes) > 32) {
                         drainVecFront(eng.committedStreamCodes, vecLen(eng.committedStreamCodes) - 32, "")
-                    } else ()
+                    }
                 },
             }
         },
@@ -3775,7 +3773,7 @@ def rebuildPinyinCandidates(eng: JuxuEngine): Void = {
             let oi = cellNew(0);
             while (cellGet(oi) < vecLen(eng.observations) && !cellGet(hasT9Digit)) {
                 let ch = vecGetOr(eng.observations, cellGet(oi), dummyObs).ch;
-                if (ch >= 50 && ch <= 57) cellSet(hasT9Digit, true) else ();
+                if (ch >= 50 && ch <= 57) cellSet(hasT9Digit, true);
                 cellSet(oi, cellGet(oi) + 1)
             };
             let (cands, paths) = if (engineIsT9PinyinMode(eng) && cellGet(hasT9Digit)) {
@@ -3788,7 +3786,7 @@ def rebuildPinyinCandidates(eng: JuxuEngine): Void = {
                     Some(table) -> injectEmojiPinyinCandidates(table, cands, vecLen(eng.observations)),
                     None -> (),
                 }
-            } else ();
+            };
             let dummyPc = emptyPinyinCand();
             let ci = cellNew(0);
             while (cellGet(ci) < vecLen(cands)) {
@@ -3821,7 +3819,7 @@ pub def engineRebuildCandidates(eng: JuxuEngine): Void = {
             Some(table) -> injectEmojiDecodeCandidates(table, eng.candidates),
             None -> (),
         }
-    } else ()
+    }
 }
 
 def rebuildCandidatesInner(eng: JuxuEngine): Void = {

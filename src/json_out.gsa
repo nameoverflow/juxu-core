@@ -120,7 +120,7 @@ pub def pushCandidatesJson(out: StringBuf, candidates: Vec Candidate): Void = {
     let i = cellNew(0);
     while (cellGet(i) < n) {
         let idx = cellGet(i);
-        if (idx > 0) bufPushByte(out, 44) else (); // ','
+        if (idx > 0) bufPushByte(out, 44); // ','
         let c = vecGetOr(candidates, idx, dummy);
         bufPushStr(out, "{\"index\":");
         bufPushStr(out, intToStr(idx + 1));

@@ -1,8 +1,9 @@
 // Shared UTF-8, sorting, formatting, and zero-copy slice helpers (`util`)
 
-use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr, vecSet}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr, vecSet}
 use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr}
+use std.map.{Map, mapContains, mapInsert}
 
 extern noalloc "juxu_fmt_f64" def c_juxu_fmt_f64(v: Float, decimals: Int, buf: Ptr, cap: Int): Int
 
@@ -179,16 +180,173 @@ def sortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
                 vecSet(v, rv, tmp);
                 cellSet(l, lv + 1);
                 cellSet(r, rv - 1)
-            } else ()
+            }
         };
-        if (lo < cellGet(r)) sortRange(v, dummy, cmp, lo, cellGet(r)) else ();
-        if (cellGet(l) < hi) sortRange(v, dummy, cmp, cellGet(l), hi) else ()
+        if (lo < cellGet(r)) sortRange(v, dummy, cmp, lo, cellGet(r));
+        if (cellGet(l) < hi) sortRange(v, dummy, cmp, cellGet(l), hi)
     }
 
 /// In-place stable insertion sort for small slices and quicksort for larger `Vec t`.
 /// `cmp(a, b)` returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
-pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
+pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void =
+    if (vecLen(v) > 1) sortRange(v, dummy, cmp, 0, vecLen(v) - 1)
+
+pub def negInf(): Float = -1000000000.0
+pub def isAsciiLowerByte(b: Int): Bool = b >= 97 && b <= 122
+pub def isAsciiUpperByte(b: Int): Bool = b >= 65 && b <= 90
+pub def isAsciiDigitByte(b: Int): Bool = b >= 48 && b <= 57
+pub def isAsciiAlphaByte(b: Int): Bool = isAsciiLowerByte(b) || isAsciiUpperByte(b)
+pub def isAsciiAlnumByte(b: Int): Bool = isAsciiAlphaByte(b) || isAsciiDigitByte(b)
+pub def asciiToLowerByte(b: Int): Int = if (isAsciiUpperByte(b)) b + 32 else b
+pub def asciiToUpperByte(b: Int): Int = if (isAsciiLowerByte(b)) b - 32 else b
+
+pub def hasUpperAscii(s: String): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let found = cellNew(false);
+    while (cellGet(i) < n && !cellGet(found)) {
+        if (isAsciiUpperByte(strByteAt(s, cellGet(i)))) cellSet(found, true);
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+pub def strAllAsciiAlpha(s: String): Bool = {
+    let n = strLen(s);
+    if (n == 0) false
+    else {
+        let i = cellNew(0);
+        let ok = cellNew(true);
+        while (cellGet(i) < n && cellGet(ok)) {
+            if (!isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(ok, false);
+            cellSet(i, cellGet(i) + 1)
+        };
+        cellGet(ok)
+    }
+}
+
+pub def strContainsByte(s: String, target: Int): Bool = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let hit = cellNew(false);
+    while (cellGet(i) < n && !cellGet(hit)) {
+        if (strByteAt(s, cellGet(i)) == target) cellSet(hit, true);
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(hit)
+}
+
+pub def hasSecondChar(s: String): Bool = {
+    let (_, next) = utf8Next(s, 0);
+    next < strLen(s)
+}
+
+pub def cloneIntVec(v: Vec Int): Vec Int = {
     let n = vecLen(v);
-    if (n <= 1) ()
-    else sortRange(v, dummy, cmp, 0, n - 1)
+    let out: Vec Int = vecWithCap(n);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        vecPush(out, vecGetOr(v, cellGet(i), 0));
+        cellSet(i, cellGet(i) + 1)
+    };
+    out
+}
+
+pub def intVecEq(a: Vec Int, b: Vec Int): Bool = {
+    let na = vecLen(a);
+    if (na != vecLen(b)) false
+    else {
+        let i = cellNew(0);
+        let eq = cellNew(true);
+        while (cellGet(i) < na && cellGet(eq)) {
+            if (vecGetOr(a, cellGet(i), 0) != vecGetOr(b, cellGet(i), 0)) cellSet(eq, false);
+            cellSet(i, cellGet(i) + 1)
+        };
+        cellGet(eq)
+    }
+}
+
+pub def strVecContains(v: Vec String, target: String): Bool = {
+    let n = vecLen(v);
+    let i = cellNew(0);
+    let hit = cellNew(false);
+    while (cellGet(i) < n && !cellGet(hit)) {
+        if (vecGetOr(v, cellGet(i), "") == target) cellSet(hit, true);
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(hit)
+}
+
+pub def vecInsertAt(v: Vec a, idx: Int, val: a, dummy: a): Void = {
+    let n = vecLen(v);
+    let pos = clampInt(idx, 0, n);
+    vecPush(v, val);
+    let i = cellNew(n);
+    while (cellGet(i) > pos) {
+        let cur = cellGet(i);
+        vecSet(v, cur, vecGetOr(v, cur - 1, dummy));
+        cellSet(i, cur - 1)
+    };
+    vecSet(v, pos, val)
+}
+
+pub def markSeenStr(m: Map String Bool, k: String): Bool =
+    if (mapContains(m, k)) false
+    else { mapInsert(m, k, true); true }
+
+pub def markSeenInt(m: Map Int Bool, k: Int): Bool =
+    if (mapContains(m, k)) false
+    else { mapInsert(m, k, true); true }
+
+pub def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
+    if (byteLen < 8 || strLen(magic) < 8) false
+    else {
+        let i = cellNew(0);
+        let ok = cellNew(true);
+        while (cellGet(i) < 8 && cellGet(ok)) {
+            if (ptrByteAt(ptr, cellGet(i)) != strByteAt(magic, cellGet(i))) cellSet(ok, false);
+            cellSet(i, cellGet(i) + 1)
+        };
+        cellGet(ok)
+    }
+
+pub def letterToT9Digit(b: Int): Int = {
+    let lo = asciiToLowerByte(b);
+    if (lo < 97 || lo > 122) 0
+    else if (lo <= 99) 2
+    else if (lo <= 102) 3
+    else if (lo <= 105) 4
+    else if (lo <= 108) 5
+    else if (lo <= 111) 6
+    else if (lo <= 115) 7
+    else if (lo <= 118) 8
+    else 9
+}
+
+pub def syllableToT9Digits(s: String): String = {
+    let n = strLen(s);
+    let sb = bufNew();
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let d = letterToT9Digit(strByteAt(s, cellGet(i)));
+        if (d >= 2 && d <= 9) bufPushByte(sb, 48 + d);
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufToString(sb)
+}
+
+pub def packWordToT9Key(word: String): Option String = {
+    let n = strLen(word);
+    if (n == 0 || n > 12) None
+    else {
+        let sb = bufNew();
+        let i = cellNew(0);
+        let ok = cellNew(true);
+        while (cellGet(i) < n && cellGet(ok)) {
+            let d = letterToT9Digit(strByteAt(word, cellGet(i)));
+            if (d == 0) cellSet(ok, false) else bufPushByte(sb, 48 + d);
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (cellGet(ok)) Some(bufToString(sb)) else None
+    }
 }

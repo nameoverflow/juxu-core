@@ -28,7 +28,7 @@ pub verified def latinAllAsciiAlpha(s: String): Bool = {
         invariant cellGet(i) >= 0 && cellGet(i) <= n
         decreases n - cellGet(i)
     {
-        if (!isLatinAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
+        if (!isLatinAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(ok, false);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(ok)
@@ -42,7 +42,7 @@ pub verified def latinHasAsciiUpper(s: String): Bool = {
         invariant cellGet(i) >= 0 && cellGet(i) <= n
         decreases n - cellGet(i)
     {
-        if (isLatinAsciiUpper(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
+        if (isLatinAsciiUpper(strByteAt(s, cellGet(i)))) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -56,7 +56,7 @@ pub verified def latinHasAsciiAlpha(s: String): Bool = {
         invariant cellGet(i) >= 0 && cellGet(i) <= n
         decreases n - cellGet(i)
     {
-        if (isLatinAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
+        if (isLatinAsciiAlpha(strByteAt(s, cellGet(i)))) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -70,7 +70,7 @@ pub verified def latinHasVowel(s: String): Bool = {
         invariant cellGet(i) >= 0 && cellGet(i) <= n
         decreases n - cellGet(i)
     {
-        if (isLatinVowelByte(strByteAt(s, cellGet(i)))) cellSet(found, true) else ();
+        if (isLatinVowelByte(strByteAt(s, cellGet(i)))) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)

@@ -127,8 +127,8 @@ def compactQueue(logger: EvalLogger): Void = {
 pub def evalLoggerPush(logger: EvalLogger, ev: EvalEvent): Void = {
     if (evalLoggerPendingLen(logger) >= maxQueuedEvents()) {
         cellSet(logger.head, cellGet(logger.head) + 1);
-        if (cellGet(logger.head) >= 64) compactQueue(logger) else ()
-    } else ();
+        if (cellGet(logger.head) >= 64) compactQueue(logger)
+    };
     vecPush(logger.queue, evalEventToJsonLine(ev))
 }
 
@@ -145,7 +145,7 @@ pub def evalLoggerDrainJsonl(logger: EvalLogger): String = {
         let i = cellNew(h);
         while (cellGet(i) < total) {
             let idx = cellGet(i);
-            if (idx > h) bufPushByte(out, 10) else ();
+            if (idx > h) bufPushByte(out, 10);
             bufPushStr(out, vecGetOr(logger.queue, idx, ""));
             cellSet(i, idx + 1)
         };
@@ -177,10 +177,10 @@ pub def isSensitiveNumericText(s: String): Bool = {
                 cellSet(hasDigit, true);
                 let c = cellGet(consecDigits) + 1;
                 cellSet(consecDigits, c);
-                if (c >= 4) cellSet(triggered, true) else ()
+                if (c >= 4) cellSet(triggered, true)
             } else {
                 cellSet(consecDigits, 0);
-                if (!isNumericSepCodepoint(cp)) cellSet(onlyDigitOrSep, false) else ()
+                if (!isNumericSepCodepoint(cp)) cellSet(onlyDigitOrSep, false)
             };
             cellSet(pos, next)
         };
@@ -257,7 +257,7 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
         let i = cellNew(0);
         while (cellGet(i) < tLen) {
             let idx = cellGet(i);
-            if (idx > 0) bufPushByte(j, 44) else ();
+            if (idx > 0) bufPushByte(j, 44);
             let pt = vecGetOr(ev.touches, idx, dummyPt);
             bufPushByte(j, 91);
             bufPushStr(j, fmtFloat3(pt.x));
@@ -267,7 +267,7 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
             cellSet(i, idx + 1)
         };
         bufPushByte(j, 93)
-    } else ();
+    };
 
     bufPushStr(j, ",\"rank\":");
     bufPushStr(j, intToStr(ev.rank));
@@ -296,7 +296,7 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
     };
     if (ev.lmOverruled) {
         bufPushStr(j, ",\"lm_overruled\":true")
-    } else ();
+    };
 
     let cLen = vecLen(ev.cands);
     if (cLen > 0) {
@@ -305,7 +305,7 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
         let i = cellNew(0);
         while (cellGet(i) < cLen) {
             let idx = cellGet(i);
-            if (idx > 0) bufPushByte(j, 44) else ();
+            if (idx > 0) bufPushByte(j, 44);
             let c = vecGetOr(ev.cands, idx, dummyC);
             bufPushStr(j, "{\"t\":");
             pushJsonStr(j, c.text);
@@ -319,7 +319,7 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
             cellSet(i, idx + 1)
         };
         bufPushByte(j, 93)
-    } else ();
+    };
 
     bufPushByte(j, 125);
     bufToString(j)

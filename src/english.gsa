@@ -4,11 +4,11 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGetOr, vecSet}
-use std.map.{StrMap, strMapNew, strMapGet, strMapInsert}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.buf.{bufNew, bufPushByte, bufToString}
 use std.str.{strStartsWith, strEndsWith}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{minInt, vecSortBy}
+use util.{minInt, vecSortBy, matchMagic8, letterToT9Digit, hasUpperAscii}
 
 def headerLen(): Int = 32
 def entryLen(): Int = 16
@@ -18,66 +18,18 @@ pub def enFlagAbbr(): Int = 1
 def u32Mask64(): Int64 = (intToI64(1) << 32) - intToI64(1)
 def u32ToI64(v: Int): Int64 = intToI64(v) & u32Mask64()
 
-def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
-    if (byteLen < 8 || strLen(magic) < 8) false
-    else {
-        ptrByteAt(ptr, 0) == strByteAt(magic, 0)
-        && ptrByteAt(ptr, 1) == strByteAt(magic, 1)
-        && ptrByteAt(ptr, 2) == strByteAt(magic, 2)
-        && ptrByteAt(ptr, 3) == strByteAt(magic, 3)
-        && ptrByteAt(ptr, 4) == strByteAt(magic, 4)
-        && ptrByteAt(ptr, 5) == strByteAt(magic, 5)
-        && ptrByteAt(ptr, 6) == strByteAt(magic, 6)
-        && ptrByteAt(ptr, 7) == strByteAt(magic, 7)
-    }
-
-def letterToT9Digit(b: Int): Option Int = {
-    let lo = if (b >= 65 && b <= 90) b + 32 else b;
-    if (lo >= 97 && lo <= 99) Some(50)
-    else if (lo >= 100 && lo <= 102) Some(51)
-    else if (lo >= 103 && lo <= 105) Some(52)
-    else if (lo >= 106 && lo <= 108) Some(53)
-    else if (lo >= 109 && lo <= 111) Some(54)
-    else if (lo >= 112 && lo <= 115) Some(55)
-    else if (lo >= 116 && lo <= 118) Some(56)
-    else if (lo >= 119 && lo <= 122) Some(57)
-    else None
-}
-
-/// Pack a 2..=12 T9 digit string (`'2'..='9'`) into a compact `Int64` key.
-pub def packT9Digits(digits: String): Option Int64 = {
-    let n = strLen(digits);
-    if (n < 2 || n > 12) None
-    else {
-        let acc = cellNew(intToI64(1));
-        let ok = cellNew(true);
-        let i = cellNew(0);
-        while (cellGet(i) < n && cellGet(ok)) {
-            let b = strByteAt(digits, cellGet(i));
-            if (b < 50 || b > 57) {
-                cellSet(ok, false)
-            } else {
-                cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48))
-            };
-            cellSet(i, cellGet(i) + 1)
-        };
-        if (cellGet(ok)) Some(cellGet(acc)) else None
-    }
-}
-
 /// Pack an ASCII alphabetic word (`2..=12` letters) into its corresponding T9 `Int64` key.
 pub def packWordToT9Key(word: String): Option Int64 = {
     let n = strLen(word);
     if (n < 2 || n > 12) None
     else {
-        let acc = cellNew(intToI64(1));
+        let acc = cellNew(1i64);
         let ok = cellNew(true);
         let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
-            match letterToT9Digit(strByteAt(word, cellGet(i))) {
-                None -> cellSet(ok, false),
-                Some(d) -> cellSet(acc, (cellGet(acc) << 4) | intToI64(d - 48)),
-            };
+            let d = letterToT9Digit(strByteAt(word, cellGet(i)));
+            if (d == 0) cellSet(ok, false)
+            else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
             cellSet(i, cellGet(i) + 1)
         };
         if (cellGet(ok)) Some(cellGet(acc)) else None
@@ -92,10 +44,8 @@ def wordToT9Digits(word: String): Option String = {
         let ok = cellNew(true);
         let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
-            match letterToT9Digit(strByteAt(word, cellGet(i))) {
-                None -> cellSet(ok, false),
-                Some(d) -> bufPushByte(out, d),
-            };
+            let d = letterToT9Digit(strByteAt(word, cellGet(i)));
+            if (d == 0) cellSet(ok, false) else bufPushByte(out, 48 + d);
             cellSet(i, cellGet(i) + 1)
         };
         if (cellGet(ok)) Some(bufToString(out)) else None
@@ -110,7 +60,7 @@ def isValidT9Digits(digits: String): Bool = {
         let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
             let b = strByteAt(digits, cellGet(i));
-            if (b < 50 || b > 57) cellSet(ok, false) else ();
+            if (b < 50 || b > 57) cellSet(ok, false);
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -142,7 +92,7 @@ pub data EnDictView {
         entryCount: Int,
         entriesOff: Int,
         strOff: Int,
-        t9Index: Cell (Option (StrMap (Vec Int))),
+        t9Index: Cell (Option (Map String (Vec Int))),
     },
 }
 
@@ -260,7 +210,7 @@ def isAllLowerAscii(s: String): Bool = {
     let i = cellNew(0);
     while (cellGet(i) < n && cellGet(ok)) {
         let b = strByteAt(s, cellGet(i));
-        if (b < 97 || b > 122) cellSet(ok, false) else ();
+        if (b < 97 || b > 122) cellSet(ok, false);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(ok)
@@ -377,8 +327,8 @@ pub def prefixInfo(d: EnDictView, lower: String): Option (Int, Bool) =
                 cellSet(stop, true)
             } else {
                 cellSet(found, true);
-                if (e.weight > cellGet(maxW)) cellSet(maxW, e.weight) else ();
-                if (strLen(e.key) > lowerLen) cellSet(hasLonger, true) else ();
+                if (e.weight > cellGet(maxW)) cellSet(maxW, e.weight);
+                if (strLen(e.key) > lowerLen) cellSet(hasLonger, true);
                 cellSet(idx, cellGet(idx) + 1);
                 cellSet(scanned, cellGet(scanned) + 1)
             }
@@ -422,11 +372,11 @@ pub def lookupPrefix(d: EnDictView, lower: String, limit: Int): Vec EnEntry =
         pool
     }
 
-def getOrBuildT9Index(d: EnDictView): StrMap (Vec Int) =
+def getOrBuildT9Index(d: EnDictView): Map String (Vec Int) =
     match cellGet(d.t9Index) {
         Some(m) -> m,
         None -> {
-            let m: StrMap (Vec Int) = strMapNew();
+            let m: Map String (Vec Int) = mapNew();
             let keys: Vec String = vecNew();
             let i = cellNew(0);
             while (cellGet(i) < d.entryCount) {
@@ -441,24 +391,24 @@ def getOrBuildT9Index(d: EnDictView): StrMap (Vec Int) =
                     match wordToT9Digits(e.key) {
                         None -> (),
                         Some(k) ->
-                            match strMapGet(m, k) {
+                            match mapGet(m, k) {
                                 Some(bucket) -> vecPush(bucket, idx),
                                 None -> {
                                     let bucket: Vec Int = vecNew();
                                     vecPush(bucket, idx);
-                                    strMapInsert(m, k, bucket);
+                                    mapInsert(m, k, bucket);
                                     vecPush(keys, k)
                                 },
                             },
                     }
-                } else ();
+                };
                 cellSet(i, idx + 1)
             };
             let ki = cellNew(0);
             let kn = vecLen(keys);
             while (cellGet(ki) < kn) {
                 let k = vecGetOr(keys, cellGet(ki), "");
-                match strMapGet(m, k) {
+                match mapGet(m, k) {
                     None -> (),
                     Some(bucket) -> {
                         sortT9Bucket(d, bucket);
@@ -502,7 +452,7 @@ pub def lookupT9(d: EnDictView, digits: String, limit: Int): Vec EnEntry =
     if (limit <= 0 || d.entryCount <= 0 || !isValidT9Digits(digits)) vecNew()
     else {
         let index = getOrBuildT9Index(d);
-        match strMapGet(index, digits) {
+        match mapGet(index, digits) {
             None -> vecNew(),
             Some(indices) -> {
                 let takeN = minInt(limit, vecLen(indices));
@@ -517,18 +467,6 @@ pub def lookupT9(d: EnDictView, digits: String, limit: Int): Vec EnEntry =
             },
         }
     }
-
-def hasUpperAscii(s: String): Bool = {
-    let n = strLen(s);
-    let found = cellNew(false);
-    let i = cellNew(0);
-    while (cellGet(i) < n && !cellGet(found)) {
-        let b = strByteAt(s, cellGet(i));
-        if (b >= 65 && b <= 90) cellSet(found, true) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(found)
-}
 
 /// Apply user's explicit casing if they typed any uppercase letter; otherwise return canonical display.
 pub def formatEnglishDisplay(rawSlice: String, canonical: String): String =

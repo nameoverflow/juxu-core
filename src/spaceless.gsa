@@ -3,7 +3,7 @@
 
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
-use std.map.{StrMap, strMapNew, strMapGet, strMapInsert}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.str.{intToStr, strStartsWith}
 use std.math.{log, pow}
 use util.{
@@ -202,7 +202,7 @@ pub def pathCorrectionHint(p: BeamPath Boundary, keys: Int): String = {
         if (b.keys <= keys) {
             if (!isExactKind(b.correction)) {
                 vecPush(parts, packedAsString(b.code))
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         } else {
             cellSet(done, true)
@@ -231,7 +231,7 @@ pub def pathCodeSegments(p: BeamPath Boundary, code: String): Vec String = {
     };
     if (cellGet(start) < codeLen) {
         vecPush(groups, strSlice(code, cellGet(start), codeLen))
-    } else ();
+    };
     groups
 }
 
@@ -294,7 +294,7 @@ pub def streamSegmentedCode(s: SpacelessStream, code: String): String = {
         if (vecLen(layer) > 0) {
             let best = vecGetOr(layer, 0, dPath);
             cellSet(found, Some(beamJoinStrings(pathCodeSegments(best, code), "·")))
-        } else ();
+        };
         cellSet(i, cellGet(i) - 1)
     };
     match cellGet(found) {
@@ -336,8 +336,8 @@ pub def streamTakeStablePrefix(
                 };
                 if (latinHasAsciiUpper(slice) || userStoreHasEnglishPrefix(user, lower) || dictPref) {
                     cellSet(blockedByEnglish, true)
-                } else ()
-            } else ();
+                }
+            };
             cellSet(st, cellGet(st) + 1)
         };
         if (cellGet(blockedByEnglish)) {
@@ -396,7 +396,7 @@ pub def streamTakeStablePrefix(
                                         };
                                         if (strStartsWith(p.text, expectedPref) && hasIdx) {
                                             vecPush(kept, cut)
-                                        } else ();
+                                        };
                                         cellSet(ci, cellGet(ci) + 1)
                                     };
                                     cellSet(cuts, kept);
@@ -405,8 +405,8 @@ pub def streamTakeStablePrefix(
                                     cellSet(doneLayer, true)
                                 }
                             }
-                        } else ()
-                    } else ();
+                        }
+                    };
                     cellSet(tailLen, tl + 1)
                 };
 
@@ -571,7 +571,7 @@ def streamExtend(
             let winHasUpper = cellNew(false);
             let wi = cellNew(0);
             while (cellGet(wi) < vecLen(window) && !cellGet(winHasUpper)) {
-                if (vecGetOr(window, cellGet(wi), dummyObs).isUpper) cellSet(winHasUpper, true) else ();
+                if (vecGetOr(window, cellGet(wi), dummyObs).isUpper) cellSet(winHasUpper, true);
                 cellSet(wi, cellGet(wi) + 1)
             };
             if (!cellGet(winHasUpper)) {
@@ -591,7 +591,7 @@ def streamExtend(
                     if (isExactKind(h0.kind)) {
                         cellSet(exactLogp, h0.spatialLogp);
                         cellSet(foundExact, true)
-                    } else ();
+                    };
                     cellSet(hi0, cellGet(hi0) + 1)
                 };
 
@@ -649,11 +649,11 @@ def streamExtend(
                                                 } else {
                                                     cellSet(bias, cellGet(bias) - (0.75 + 0.35 * intToFloat(len - shortLen - 1)))
                                                 }
-                                            } else ()
+                                            }
                                         },
                                         None -> (),
                                     }
-                                } else ();
+                                };
 
                                 let logGap = if (!custom && topW >= intToI64(10000)) {
                                     let topF = intToFloat(i64ToInt(topW)) + 1000.0;
@@ -691,7 +691,7 @@ def streamExtend(
                                     let (cp, next) = utf8Next(text, cellGet(oPos));
                                     if (neuralCharToToken(decoder.model, cp) <= 1) {
                                         cellSet(oovCnt, cellGet(oovCnt) + 1)
-                                    } else ();
+                                    };
                                     cellSet(oPos, next)
                                 };
                                 cellSet(bias, cellGet(bias) - 6.0 * intToFloat(cellGet(oovCnt)));
@@ -701,7 +701,7 @@ def streamExtend(
                                         cellSet(bias, cellGet(bias) + 0.02 * bigramBoost(decoder.aux, firstCp, secondCp));
                                         if (len == maxCodeLen && (rank == 0 || weight >= intToI64(500000) || logGap <= 2.2)) {
                                             cellSet(bias, cellGet(bias) + if (rank == 0) 0.72 else 0.45)
-                                        } else ()
+                                        }
                                     },
                                     None -> (),
                                 };
@@ -711,7 +711,7 @@ def streamExtend(
                                         else if (userCnt == 2) 1.6
                                         else 0.85;
                                     cellSet(bias, cellGet(bias) + uBonus)
-                                } else ();
+                                };
 
                                 let pi = cellNew(0);
                                 while (cellGet(pi) < vecLen(parents)) {
@@ -748,9 +748,9 @@ def streamExtend(
                                                                 cellSet(contextualBias, cellGet(contextualBias) - 5.0),
                                                             _ -> (),
                                                         }
-                                                    } else ()
-                                                } else ()
-                                            } else ();
+                                                    }
+                                                }
+                                            };
 
                                             let rawLp1 = neuralScoreNextChar(decoder.model, parentState, firstCp);
                                             let est = if (nChars == 1) {
@@ -779,7 +779,7 @@ def streamExtend(
                                     };
                                     cellSet(pi, parentIdx + 1)
                                 }
-                            } else ()
+                            }
                         };
 
                         let dLim = minInt(vecLen(hits), limit);
@@ -799,11 +799,11 @@ def streamExtend(
                             emitEntry(rank, utext, intToI64(500), intToI64(500), true, ucnt, uauto);
                             cellSet(ui, rank + 1)
                         }
-                    } else ();
+                    };
                     cellSet(hi, cellGet(hi) + 1)
                 }
-            } else ()
-        } else ();
+            }
+        };
         cellSet(lenCell, len + 1)
     };
 
@@ -821,7 +821,7 @@ def streamExtend(
                     let hasUpper = cellNew(false);
                     let oi = cellNew(parentPos);
                     while (cellGet(oi) < end && !cellGet(hasUpper)) {
-                        if (vecGetOr(observations, cellGet(oi), dummyObs).isUpper) cellSet(hasUpper, true) else ();
+                        if (vecGetOr(observations, cellGet(oi), dummyObs).isUpper) cellSet(hasUpper, true);
                         cellSet(oi, cellGet(oi) + 1)
                     };
                     let startsUpper = vecGetOr(observations, parentPos, dummyObs).isUpper;
@@ -909,12 +909,12 @@ def streamExtend(
                             },
                             _ -> (),
                         }
-                    } else ()
-                } else ()
-            } else ();
+                    }
+                }
+            };
             cellSet(lCell, len + 1)
         }
-    } else ();
+    };
 
     // Sort steps descending by estimate
     let dStep = dummyStep();
@@ -926,7 +926,7 @@ def streamExtend(
 
     // 3. Trie-shared prefix state refinement for top `BEAM_WIDTH * 2` candidates
     let refineLimit = minInt(beamWidth() * 2, vecLen(steps));
-    let prefixCache: StrMap RwkvState = strMapNew();
+    let prefixCache: Map String RwkvState = mapNew();
     let topSteps: Vec BeamStep = vecWithCap(refineLimit);
     let ri = cellNew(0);
     while (cellGet(ri) < refineLimit) {
@@ -935,12 +935,12 @@ def streamExtend(
             match beamPathReadyState(step.parent) {
                 Some(parentState) -> {
                     let cacheKey = intToStr(step.parentPos) + ":" + intToStr(step.parentIdx) + ":" + intToStr(step.firstCp);
-                    let stateAfterC1 = match strMapGet(prefixCache, cacheKey) {
+                    let stateAfterC1 = match mapGet(prefixCache, cacheKey) {
                         Some(cached) -> cached,
                         None -> {
                             let st = rwkvStateClone(parentState);
                             neuralStepToken(decoder.model, neuralCharToToken(decoder.model, step.firstCp), st);
-                            strMapInsert(prefixCache, cacheKey, st);
+                            mapInsert(prefixCache, cacheKey, st);
                             st
                         },
                     };
@@ -958,7 +958,7 @@ def streamExtend(
                 },
                 None -> (),
             }
-        } else ();
+        };
         vecPush(topSteps, step);
         cellSet(ri, cellGet(ri) + 1)
     };
@@ -985,7 +985,7 @@ def streamExtend(
                     let lp1 = neuralScoreNextChar(decoder.model, parentState, step.firstCp);
                     cellSet(score, cellGet(score) + lp1);
                     let cacheKey = intToStr(step.parentPos) + ":" + intToStr(step.parentIdx) + ":" + intToStr(step.firstCp);
-                    let st = match strMapGet(prefixCache, cacheKey) {
+                    let st = match mapGet(prefixCache, cacheKey) {
                         Some(cached) -> rwkvStateClone(cached),
                         None -> {
                             let s0 = rwkvStateClone(parentState);
@@ -1055,7 +1055,7 @@ pub def streamUpdate(
             let j = cellNew(1);
             while (cellGet(j) < vecLen(layer) && !cellGet(foundMissing)) {
                 let p = vecGetOr(layer, cellGet(j), dPath);
-                if (beamPathIsEvicted(p)) cellSet(foundMissing, true) else ();
+                if (beamPathIsEvicted(p)) cellSet(foundMissing, true);
                 cellSet(j, cellGet(j) + 1)
             };
             cellSet(i, cellGet(i) - 1)
@@ -1079,7 +1079,7 @@ pub def streamUpdate(
             anyCorrected: false,
         });
         vecPush(layers, rootLayer)
-    } else ();
+    };
 
     let endCell = cellNew(cellGet(s.first) + vecLen(layers));
     while (cellGet(endCell) <= obsLen) {
@@ -1089,7 +1089,7 @@ pub def streamUpdate(
         if (vecLen(layers) > retainedLayers()) {
             beamPopFrontLayer(layers);
             cellSet(s.first, cellGet(s.first) + 1)
-        } else ();
+        };
         cellSet(endCell, end + 1)
     };
     beamEvictOldStates(layers, 0, EvictPolicy {

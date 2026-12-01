@@ -86,11 +86,11 @@ pub def packedAsString(c: PackedCode): String = {
                 bufPushByte(b, 96 + d2);
                 if (d3 > 0) {
                     bufPushByte(b, 96 + d3);
-                    if (d4 > 0) bufPushByte(b, 96 + d4) else ()
-                } else ()
-            } else ()
-        } else ()
-    } else ();
+                    if (d4 > 0) bufPushByte(b, 96 + d4)
+                }
+            }
+        }
+    };
     bufToString(b)
 }
 
@@ -170,26 +170,6 @@ pub data Stem2 {
     MkStem2 { raw: Int },
 }
 
-pub def stem2FromAscii(s: String): Option Stem2 = {
-    let n = strLen(s);
-    if (n <= 0) None
-    else {
-        let b0 = strByteAt(s, 0);
-        let d0 = stemDigit(b0);
-        if (d0 == 0) None
-        else {
-            let d1 = if (n >= 2) stemDigit(strByteAt(s, 1)) else d0;
-            if (d1 == 0) None
-            else Some(MkStem2 { raw: (d0 << 8) | d1 })
-        }
-    }
-}
-
-def stemDigit(b: Int): Int =
-    if (b >= 97 && b <= 121) b - 96
-    else if (b >= 65 && b <= 89) b - 64
-    else 0
-
 pub def stem2First(s: Stem2): Int = (s.raw >> 8) & 255
 pub def stem2Second(s: Stem2): Int = s.raw & 255
 
@@ -228,7 +208,7 @@ pub def expandWildcards(code: String): Vec PackedCode = {
         let zCount = cellNew(0);
         let i = cellNew(1);
         while (cellGet(i) < n) {
-            if (strByteAt(code, cellGet(i)) == 122) cellSet(zCount, cellGet(zCount) + 1) else ();
+            if (strByteAt(code, cellGet(i)) == 122) cellSet(zCount, cellGet(zCount) + 1);
             cellSet(i, cellGet(i) + 1)
         };
         let zc = cellGet(zCount);

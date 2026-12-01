@@ -5,142 +5,23 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr, vecSet}
-use std.map.{StrMap, strMapNew, strMapGet, strMapInsert}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{strStartsWith}
 use std.math.{log}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt}
+use util.{utf8Next, codepointToString, clampFloat, maxFloat, minInt, vecSortBy, matchMagic8, letterToT9Digit, syllableToT9Digits}
 
-def sortCharSylPairs(v: Vec CharSylPair, lo: Int, hi: Int): Void =
-    if (lo >= hi) ()
-    else {
-        let dummy = MkCharSylPair { cp: 0, sid: 0 };
-        if (hi - lo <= 16) {
-            let i = cellNew(lo + 1);
-            while (cellGet(i) <= hi) {
-                let key = vecGetOr(v, cellGet(i), dummy);
-                let j = cellNew(cellGet(i) - 1);
-                let moving = cellNew(true);
-                while (cellGet(j) >= lo && cellGet(moving)) {
-                    let cur = vecGetOr(v, cellGet(j), dummy);
-                    let gt = if (cur.cp != key.cp) cur.cp > key.cp else cur.sid > key.sid;
-                    if (gt) {
-                        vecSet(v, cellGet(j) + 1, cur);
-                        cellSet(j, cellGet(j) - 1)
-                    } else {
-                        cellSet(moving, false)
-                    }
-                };
-                vecSet(v, cellGet(j) + 1, key);
-                cellSet(i, cellGet(i) + 1)
-            }
-        } else {
-            let mid = lo + (hi - lo) / 2;
-            let pivot = vecGetOr(v, mid, dummy);
-            let l = cellNew(lo);
-            let r = cellNew(hi);
-            while (cellGet(l) <= cellGet(r)) {
-                let lp = cellNew(true);
-                while (cellGet(lp)) {
-                    let cur = vecGetOr(v, cellGet(l), dummy);
-                    let lt = if (cur.cp != pivot.cp) cur.cp < pivot.cp else cur.sid < pivot.sid;
-                    if (lt) cellSet(l, cellGet(l) + 1) else cellSet(lp, false)
-                };
-                let rp = cellNew(true);
-                while (cellGet(rp)) {
-                    let cur = vecGetOr(v, cellGet(r), dummy);
-                    let gt = if (cur.cp != pivot.cp) cur.cp > pivot.cp else cur.sid > pivot.sid;
-                    if (gt) cellSet(r, cellGet(r) - 1) else cellSet(rp, false)
-                };
-                let lv = cellGet(l);
-                let rv = cellGet(r);
-                if (lv <= rv) {
-                    let tmp = vecGetOr(v, lv, dummy);
-                    vecSet(v, lv, vecGetOr(v, rv, dummy));
-                    vecSet(v, rv, tmp);
-                    cellSet(l, lv + 1);
-                    cellSet(r, rv - 1)
-                } else ()
-            };
-            if (lo < cellGet(r)) sortCharSylPairs(v, lo, cellGet(r)) else ();
-            if (cellGet(l) < hi) sortCharSylPairs(v, cellGet(l), hi) else ()
-        }
-    }
+def sortCharSylPairs(v: Vec CharSylPair, _lo: Int, _hi: Int): Void =
+    vecSortBy(v, MkCharSylPair { cp: 0, sid: 0 }, (a: CharSylPair, b: CharSylPair) ->
+        if (a.cp != b.cp) a.cp - b.cp else a.sid - b.sid)
 
-def sortCharMaxWts(v: Vec CharMaxWt, lo: Int, hi: Int): Void =
-    if (lo >= hi) ()
-    else {
-        let dummy = MkCharMaxWt { cp: 0, maxW: 0.0 };
-        if (hi - lo <= 16) {
-            let i = cellNew(lo + 1);
-            while (cellGet(i) <= hi) {
-                let key = vecGetOr(v, cellGet(i), dummy);
-                let j = cellNew(cellGet(i) - 1);
-                let moving = cellNew(true);
-                while (cellGet(j) >= lo && cellGet(moving)) {
-                    let cur = vecGetOr(v, cellGet(j), dummy);
-                    if (cur.cp > key.cp) {
-                        vecSet(v, cellGet(j) + 1, cur);
-                        cellSet(j, cellGet(j) - 1)
-                    } else {
-                        cellSet(moving, false)
-                    }
-                };
-                vecSet(v, cellGet(j) + 1, key);
-                cellSet(i, cellGet(i) + 1)
-            }
-        } else {
-            let mid = lo + (hi - lo) / 2;
-            let pivot = vecGetOr(v, mid, dummy);
-            let l = cellNew(lo);
-            let r = cellNew(hi);
-            while (cellGet(l) <= cellGet(r)) {
-                while (vecGetOr(v, cellGet(l), dummy).cp < pivot.cp) {
-                    cellSet(l, cellGet(l) + 1)
-                };
-                while (vecGetOr(v, cellGet(r), dummy).cp > pivot.cp) {
-                    cellSet(r, cellGet(r) - 1)
-                };
-                let lv = cellGet(l);
-                let rv = cellGet(r);
-                if (lv <= rv) {
-                    let tmp = vecGetOr(v, lv, dummy);
-                    vecSet(v, lv, vecGetOr(v, rv, dummy));
-                    vecSet(v, rv, tmp);
-                    cellSet(l, lv + 1);
-                    cellSet(r, rv - 1)
-                } else ()
-            };
-            if (lo < cellGet(r)) sortCharMaxWts(v, lo, cellGet(r)) else ();
-            if (cellGet(l) < hi) sortCharMaxWts(v, cellGet(l), hi) else ()
-        }
-    }
+def sortCharMaxWts(v: Vec CharMaxWt, _lo: Int, _hi: Int): Void =
+    vecSortBy(v, MkCharMaxWt { cp: 0, maxW: 0.0 }, (a: CharMaxWt, b: CharMaxWt) -> a.cp - b.cp)
 
-def sortSidWeights(v: Vec SidWeight): Void = {
-    let n = vecLen(v);
-    let dummy = MkSidWeight { sid: 0, wt: intToI64(0) };
-    let i = cellNew(1);
-    while (cellGet(i) < n) {
-        let key = vecGetOr(v, cellGet(i), dummy);
-        let j = cellNew(cellGet(i) - 1);
-        let moving = cellNew(true);
-        while (cellGet(j) >= 0 && cellGet(moving)) {
-            let cur = vecGetOr(v, cellGet(j), dummy);
-            let gt =
-                if (key.wt != cur.wt) key.wt > cur.wt
-                else cur.sid > key.sid;
-            if (gt) {
-                vecSet(v, cellGet(j) + 1, cur);
-                cellSet(j, cellGet(j) - 1)
-            } else {
-                cellSet(moving, false)
-            }
-        };
-        vecSet(v, cellGet(j) + 1, key);
-        cellSet(i, cellGet(i) + 1)
-    }
-}
+def sortSidWeights(v: Vec SidWeight): Void =
+    vecSortBy(v, MkSidWeight { sid: 0, wt: 0i64 }, (a: SidWeight, b: SidWeight) ->
+        if (a.wt != b.wt) (if (a.wt > b.wt) -1 else 1) else a.sid - b.sid)
 
 def headerLenV2(): Int = 32
 def headerLenV3(): Int = 56
@@ -168,19 +49,6 @@ def u32I64ToFloat(v: Int64): Float = {
     if (raw >= 0) intToFloat(raw)
     else intToFloat(raw) + 4294967296.0
 }
-
-def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
-    if (byteLen < 8 || strLen(magic) < 8) false
-    else {
-        ptrByteAt(ptr, 0) == strByteAt(magic, 0)
-        && ptrByteAt(ptr, 1) == strByteAt(magic, 1)
-        && ptrByteAt(ptr, 2) == strByteAt(magic, 2)
-        && ptrByteAt(ptr, 3) == strByteAt(magic, 3)
-        && ptrByteAt(ptr, 4) == strByteAt(magic, 4)
-        && ptrByteAt(ptr, 5) == strByteAt(magic, 5)
-        && ptrByteAt(ptr, 6) == strByteAt(magic, 6)
-        && ptrByteAt(ptr, 7) == strByteAt(magic, 7)
-    }
 
 def decodeHetero10(bits: Int64): Int = {
     let v = i64ToInt(bits & intToI64(1023));
@@ -232,35 +100,6 @@ pub def packInitKey(inits: Vec Int): Option Int = {
         };
         Some(cellGet(key))
     }
-}
-
-/// Map an ASCII letter byte (`'a'..='z'` or `'A'..='Z'`) to its T9 digit byte (`'2'..='9'`).
-pub def letterToT9Digit(b: Int): Option Int = {
-    let lo = if (b >= 65 && b <= 90) b + 32 else b;
-    if (lo >= 97 && lo <= 99) Some(50)       // abc -> 2
-    else if (lo >= 100 && lo <= 102) Some(51) // def -> 3
-    else if (lo >= 103 && lo <= 105) Some(52) // ghi -> 4
-    else if (lo >= 106 && lo <= 108) Some(53) // jkl -> 5
-    else if (lo >= 109 && lo <= 111) Some(54) // mno -> 6
-    else if (lo >= 112 && lo <= 115) Some(55) // pqrs -> 7
-    else if (lo >= 116 && lo <= 118) Some(56) // tuv -> 8
-    else if (lo >= 119 && lo <= 122) Some(57) // wxyz -> 9
-    else None
-}
-
-/// Encode an ASCII Pinyin syllable (e.g. `"zhong"`) into its T9 digit string (`"94664"`).
-pub def syllableToT9Digits(syl: String): String = {
-    let n = strLen(syl);
-    let out = bufNew();
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match letterToT9Digit(strByteAt(syl, cellGet(i))) {
-            Some(d) -> bufPushByte(out, d),
-            None -> (),
-        };
-        cellSet(i, cellGet(i) + 1)
-    };
-    bufToString(out)
 }
 
 pub data PinyinEntryRef {
@@ -326,7 +165,7 @@ pub data PinyinDictView {
         charSylIndex: Vec CharSylPair,
         charMaxWeights: Vec CharMaxWt,
         bmpMaxWeights: MutArray Float32,
-        t9Index: StrMap (Vec Int),
+        t9Index: Map String (Vec Int),
     },
 }
 
@@ -413,7 +252,7 @@ def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDi
                         vecPush(charEntrySyl, 0);
                         cellSet(k, cellGet(k) + 1)
                     }
-                } else ();
+                };
 
                 let rawCharSyl: Vec CharSylPair = vecWithCap(charEntryCount);
                 let rawMaxWt: Vec CharMaxWt = vecWithCap(64);
@@ -428,7 +267,7 @@ def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDi
                     let i = cellNew(0);
                     while (cellGet(i) < count && start + cellGet(i) < charEntryCount) {
                         let cidx = start + cellGet(i);
-                        if (needCharEntrySyl) vecSet(charEntrySyl, cidx, s) else ();
+                        if (needCharEntrySyl) vecSet(charEntrySyl, cidx, s);
                         let eoff = charEntriesOff + cidx * ceStride;
                         let (strOff, strLen, wt64) =
                             if (isV3) {
@@ -453,12 +292,12 @@ def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDi
                                     let w32 = floatToF32(w);
                                     if (w32 > arrayGet(bmpMaxWeights, idx)) {
                                         arraySet(bmpMaxWeights, idx, w32)
-                                    } else ()
+                                    }
                                 } else {
                                     vecPush(rawMaxWt, MkCharMaxWt { cp: cp, maxW: w })
                                 }
-                            } else ()
-                        } else ();
+                            }
+                        };
                         cellSet(i, cellGet(i) + 1)
                     };
                     cellSet(sid, s + 1)
@@ -479,13 +318,13 @@ def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDi
                             let prev = vecGetOr(charSylIndex, clen - 1, dummyPair);
                             prev.cp == cur.cp && prev.sid == cur.sid
                         };
-                    if (!isDup) vecPush(charSylIndex, cur) else ();
+                    if (!isDup) vecPush(charSylIndex, cur);
                     cellSet(ri, cellGet(ri) + 1)
                 };
 
                 // Sort & deduplicate non-BMP charMaxWeights (BMP is already in bmpMaxWeights)
                 let dummyWt = MkCharMaxWt { cp: 0, maxW: 0.0 };
-                if (vecLen(rawMaxWt) > 1) sortCharMaxWts(rawMaxWt, 0, vecLen(rawMaxWt) - 1) else ();
+                if (vecLen(rawMaxWt) > 1) sortCharMaxWts(rawMaxWt, 0, vecLen(rawMaxWt) - 1);
                 let charMaxWeights: Vec CharMaxWt = vecWithCap(vecLen(rawMaxWt));
                 let wi = cellNew(0);
                 let wn = vecLen(rawMaxWt);
@@ -497,7 +336,7 @@ def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDi
                         if (prev.cp == cur.cp) {
                             if (cur.maxW > prev.maxW) {
                                 vecSet(charMaxWeights, wlen - 1, cur)
-                            } else ()
+                            }
                         } else {
                             vecPush(charMaxWeights, cur)
                         }
@@ -508,22 +347,22 @@ def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDi
                 };
 
                 // Prebuild T9 digit sequence -> Vec sylId
-                let t9Index: StrMap (Vec Int) = strMapNew();
+                let t9Index: Map String (Vec Int) = mapNew();
                 let ti = cellNew(0);
                 while (cellGet(ti) < sylCount) {
                     let s = cellGet(ti);
                     let name = readSylNameAt(ptr, sylTableOff, s);
                     let digits = syllableToT9Digits(name);
                     if (strLen(digits) > 0) {
-                        match strMapGet(t9Index, digits) {
+                        match mapGet(t9Index, digits) {
                             Some(v) -> vecPush(v, s),
                             None -> {
                                 let v: Vec Int = vecNew();
                                 vecPush(v, s);
-                                strMapInsert(t9Index, digits, v)
+                                mapInsert(t9Index, digits, v)
                             },
                         }
-                    } else ();
+                    };
                     cellSet(ti, s + 1)
                 };
 
@@ -584,7 +423,7 @@ def readCharEntry(d: PinyinDictView, cidx: Int): Option PinyinEntryRef =
         }
     }
 
-pub def t9Map(d: PinyinDictView): StrMap (Vec Int) = d.t9Index
+pub def t9Map(d: PinyinDictView): Map String (Vec Int) = d.t9Index
 
 def maxWeightFor(d: PinyinDictView, cp: Int, fallback: Float): Float =
     if (cp >= 13312 && cp < 40960) {
@@ -643,7 +482,7 @@ pub def lookupCharWeight(d: PinyinDictView, sylId: Int, cp: Int): Option Int64 =
                     if (e.text == target) {
                         cellSet(found, Some(e.weight));
                         cellSet(stop, true)
-                    } else (),
+                    },
             };
             cellSet(i, cellGet(i) + 1)
         };
@@ -681,7 +520,7 @@ pub def charSyllablesForPhraseIndex(d: PinyinDictView, cp: Int): Vec Int = {
             let j = cellNew(0);
             while (cellGet(j) < n) {
                 let item = vecGetOr(weighted, cellGet(j), dummy);
-                if (item.wt > intToI64(0)) vecPush(filtered, item.sid) else ();
+                if (item.wt > intToI64(0)) vecPush(filtered, item.sid);
                 cellSet(j, cellGet(j) + 1)
             };
             if (vecLen(filtered) > 0) filtered
@@ -789,7 +628,7 @@ pub def lookupChars(d: PinyinDictView, sylId: Int, includeRare: Bool): Vec Pinyi
                 Some(e) ->
                     if (includeRare || (e.flags & pyFlagExtRare()) == 0) {
                         vecPush(out, e)
-                    } else (),
+                    },
             };
             cellSet(i, cellGet(i) + 1)
         };
@@ -850,8 +689,8 @@ pub def charFirstLettersMask(d: PinyinDictView, cp: Int): Int = {
                 let b = strByteAt(s, 0);
                 if (b >= 97 && b <= 122) {
                     cellSet(mask, cellGet(mask) | (1 << (b - 97)))
-                } else ()
-            } else ();
+                }
+            };
             cellSet(idx, cellGet(idx) + 1)
         }
     };
@@ -997,8 +836,8 @@ pub def lookupPhrases(d: PinyinDictView, constraints: Vec SylConstraint, limit: 
                                         syl3: cellGet(s3),
                                         sylLen: slen,
                                     })
-                                } else ()
-                            } else ();
+                                }
+                            };
                             cellSet(i, cellGet(i) + 1)
                         };
                         out
@@ -1065,7 +904,7 @@ pub def lookupMatchingPhraseLogWt(d: PinyinDictView, text: String, constraints: 
                                                 Some(ce) ->
                                                     if (ce.text != vecGetOr(targetChars, k, "")) {
                                                         cellSet(matched, false)
-                                                    } else (),
+                                                    },
                                             }
                                         }
                                     };
@@ -1074,7 +913,7 @@ pub def lookupMatchingPhraseLogWt(d: PinyinDictView, text: String, constraints: 
                                 if (cellGet(matched)) {
                                     let logWtQ8 = ptrReadU16Le(d.ptr, eoff + 8);
                                     cellSet(found, Some(intToFloat(logWtQ8) / 256.0))
-                                } else ();
+                                };
                                 cellSet(i, cellGet(i) + 1)
                             };
                             cellGet(found)
@@ -1151,13 +990,13 @@ pub def heteronymPairDelta(
                         let a1 = s1a & (~heteroRescueBit());
                         let ok1 = sid1 == a1 || (s1b != heteroNone() && sid1 == s1b);
                         if (!ok1) {
-                            if (!c1AlreadyLicensed) cellSet(delta, cellGet(delta) - 8.5) else ()
+                            if (!c1AlreadyLicensed) cellSet(delta, cellGet(delta) - 8.5)
                         } else if ((s1a & heteroRescueBit()) != 0 && sid1 == a1) {
                             cellSet(delta, cellGet(delta) + 2.2)
-                        } else ()
+                        }
                     },
                 }
-            } else ();
+            };
             if (s2a != heteroNone()) {
                 let a2 = s2a & (~heteroRescueBit());
                 let ok2 = sid2 == a2 || (s2b != heteroNone() && sid2 == s2b);
@@ -1166,8 +1005,8 @@ pub def heteronymPairDelta(
                 } else if ((s2a & heteroRescueBit()) != 0 && sid2 == a2) {
                     let refund = clampFloat(0.0 - charEmissionLogp(d, c2, c2CharWt), 0.0, 2.5);
                     cellSet(delta, cellGet(delta) + refund)
-                } else ()
-            } else ();
+                }
+            };
             cellGet(delta)
         },
     }

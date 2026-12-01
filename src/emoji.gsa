@@ -5,7 +5,7 @@ use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr, vecSet, vecClear}
 use std.str.{strIndexOfByte}
 use sys.fs.{Mmap, mmapOpen, mmapLen, mmapClose}
-use util.{utf8Next, minInt}
+use util.{utf8Next, minInt, strVecContains}
 use code.{isCjkIdeograph}
 use json_out.{Candidate, MkCandidate, emptyCandidate, badgeEmoji}
 
@@ -61,7 +61,7 @@ def cmpPtrSliceToStr(ptr: Ptr, start: Int, end: Int, word: String): Int = {
         let idx = cellGet(i);
         let a = ptrByteAt(ptr, start + idx);
         let b = strByteAt(word, idx);
-        if (a != b) cellSet(diff, a - b) else ();
+        if (a != b) cellSet(diff, a - b);
         cellSet(i, idx + 1)
     };
     let d = cellGet(diff);
@@ -134,17 +134,6 @@ def findLineBounds(t: EmojiTable, word: String): Option (Int, Int) = {
     cellGet(found)
 }
 
-def vecContainsStr(v: Vec String, target: String): Bool = {
-    let n = vecLen(v);
-    let i = cellNew(0);
-    let hit = cellNew(false);
-    while (cellGet(i) < n && !cellGet(hit)) {
-        if (vecGetOr(v, cellGet(i), "") == target) cellSet(hit, true) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(hit)
-}
-
 /// Look up up to `maxEmojiPerWord()` emoji strings for an exact word, most relevant first.
 pub def emojiTableLookup(t: EmojiTable, word: String): Vec String = {
     let out: Vec String = vecWithCap(maxEmojiPerWord());
@@ -173,10 +162,10 @@ pub def emojiTableLookup(t: EmojiTable, word: String): Vec String = {
                             };
                             if (end > start) {
                                 let token = strSlice(line, start, end);
-                                if (isEmojiValue(token) && !vecContainsStr(out, token)) {
+                                if (isEmojiValue(token) && !strVecContains(out, token)) {
                                     vecPush(out, token)
-                                } else ()
-                            } else ()
+                                }
+                            }
                         };
                         out
                     },
@@ -202,86 +191,4 @@ pub def emojiBuildCandidates(emojis: Vec String): Vec Candidate = {
         cellSet(i, cellGet(i) + 1)
     };
     out
-}
-
-/// Insert `items` into `dst` at index `insertAt` (in-place).
-def vecInsertAt(dst: Vec a, insertAt: Int, items: Vec a, dummy: a): Void = {
-    let addLen = vecLen(items);
-    if (addLen <= 0) ()
-    else {
-        let oldLen = vecLen(dst);
-        let tmp: Vec a = vecWithCap(oldLen + addLen);
-        let i = cellNew(0);
-        while (cellGet(i) < insertAt && cellGet(i) < oldLen) {
-            vecPush(tmp, vecGetOr(dst, cellGet(i), dummy));
-            cellSet(i, cellGet(i) + 1)
-        };
-        let j = cellNew(0);
-        while (cellGet(j) < addLen) {
-            vecPush(tmp, vecGetOr(items, cellGet(j), dummy));
-            cellSet(j, cellGet(j) + 1)
-        };
-        while (cellGet(i) < oldLen) {
-            vecPush(tmp, vecGetOr(dst, cellGet(i), dummy));
-            cellSet(i, cellGet(i) + 1)
-        };
-        vecClear(dst);
-        let k = cellNew(0);
-        let newLen = vecLen(tmp);
-        while (cellGet(k) < newLen) {
-            vecPush(dst, vecGetOr(tmp, cellGet(k), dummy));
-            cellSet(k, cellGet(k) + 1)
-        }
-    }
-}
-
-/// Insert emoji right after the first leading candidate with a match (for fixed-code schemas).
-/// The first candidate always stays first.
-pub def emojiInjectCandidates(t: EmojiTable, candidates: Vec Candidate): Void = {
-    let limit = minInt(vecLen(candidates), emojiScanCandidates());
-    let dummy = emptyCandidate();
-    let idx = cellNew(0);
-    let injected = cellNew(false);
-    while (cellGet(idx) < limit && !cellGet(injected)) {
-        let cur = vecGetOr(candidates, cellGet(idx), dummy);
-        let emojis = emojiTableLookup(t, cur.text);
-        if (vecLen(emojis) > 0) {
-            let items = emojiBuildCandidates(emojis);
-            vecInsertAt(candidates, cellGet(idx) + 1, items, dummy);
-            cellSet(injected, true)
-        } else {
-            cellSet(idx, cellGet(idx) + 1)
-        }
-    }
-}
-
-/// Insert emoji into spaceless candidate lists while keeping `starts` aligned.
-pub def emojiInjectSpacelessCandidates(
-    t: EmojiTable,
-    candidates: Vec Candidate,
-    starts: Vec (Option Int),
-): Void = {
-    let limit = minInt(vecLen(candidates), emojiScanCandidates());
-    let dummy = emptyCandidate();
-    let idx = cellNew(0);
-    let injected = cellNew(false);
-    while (cellGet(idx) < limit && !cellGet(injected)) {
-        let cur = vecGetOr(candidates, cellGet(idx), dummy);
-        let emojis = emojiTableLookup(t, cur.text);
-        if (vecLen(emojis) > 0) {
-            let items = emojiBuildCandidates(emojis);
-            let count = vecLen(items);
-            vecInsertAt(candidates, cellGet(idx) + 1, items, dummy);
-            let noneItems: Vec (Option Int) = vecWithCap(count);
-            let k = cellNew(0);
-            while (cellGet(k) < count) {
-                vecPush(noneItems, None);
-                cellSet(k, cellGet(k) + 1)
-            };
-            vecInsertAt(starts, cellGet(idx) + 1, noneItems, None);
-            cellSet(injected, true)
-        } else {
-            cellSet(idx, cellGet(idx) + 1)
-        }
-    }
 }

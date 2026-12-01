@@ -8,14 +8,14 @@
 
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
-use std.map.{StrMap, strMapNew, strMapGet, strMapContains, strMapInsert, strMapEntries, IntMap, intMapNew, intMapGet, intMapInsert}
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapEntries}
 use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{strStartsWith, strEndsWith, strHash, floatToHex16}
 use std.math.{log, floor}
 use util.{
     clampFloat, clampInt, maxInt, minInt, maxFloat, minFloat,
     utf8Next, bufPushCodepoint, codepointToString, utf8CharCount, utf8ToCodepoints,
-    strToLowerAscii, vecSortBy,
+    strToLowerAscii, vecSortBy, letterToT9Digit,
 }
 use config.{JuxuConfig, schemaIsShuangpin}
 use format.{AuxView, bigramBoost}
@@ -40,7 +40,7 @@ use typo.{
     KeyObs, MkKeyObs, KeyLayout, KeyChoice, MkKeyChoice,
     CorrectionKind, Exact, TouchBoundary, NeighborKey, Transposition,
     keyLayoutCenterOf, keyChoicesForObs, t9KeyChoicesForObs,
-    t9LettersForDigit, letterToT9Digit, softmaxConfidences,
+    t9LettersForDigit, softmaxConfidences,
 }
 use user_data.{
     UserStore, UserSylConstraint,
@@ -150,7 +150,7 @@ def strAllT9Digits(s: String): Bool = {
     let i = cellNew(0);
     let ok = cellNew(true);
     while (cellGet(i) < n && cellGet(ok)) {
-        if (!isT9Digit(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
+        if (!isT9Digit(strByteAt(s, cellGet(i)))) cellSet(ok, false);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(ok)
@@ -266,18 +266,12 @@ def vecRemoveAt(v: Vec a, idx: Int, dummy: a): a = {
     removed
 }
 
-def intMapContains(m: IntMap a, k: Int): Bool =
-    match intMapGet(m, k) {
-        Some(_) -> true,
-        None -> false,
-    }
-
 def strVecContains(v: Vec String, target: String): Bool = {
     let n = vecLen(v);
     let i = cellNew(0);
     let found = cellNew(false);
     while (cellGet(i) < n && !cellGet(found)) {
-        if (vecGetOr(v, cellGet(i), "") == target) cellSet(found, true) else ();
+        if (vecGetOr(v, cellGet(i), "") == target) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -420,16 +414,16 @@ pub def pinyinPathSegmentedCode(p: BeamPath PinyinBoundary, raw: String): String
     let covered = cellNew(0);
     while (cellGet(i) < nb) {
         let b = vecGetOr(p.boundaries, cellGet(i), dummyBoundary());
-        if (cellGet(i) > 0) bufPushByte(out, 39) else ();
+        if (cellGet(i) > 0) bufPushByte(out, 39);
         bufPushStr(out, b.sylDisplay);
         cellSet(covered, b.keys);
         cellSet(i, cellGet(i) + 1)
     };
     let rawLen = strLen(raw);
     if (cellGet(covered) < rawLen) {
-        if (nb > 0) bufPushByte(out, 39) else ();
+        if (nb > 0) bufPushByte(out, 39);
         bufPushStr(out, strSlice(raw, cellGet(covered), rawLen))
-    } else ();
+    };
     bufToString(out)
 }
 
@@ -449,11 +443,11 @@ pub def pinyinPathRawSegmentedCode(p: BeamPath PinyinBoundary, raw: String): Str
         if (end > st) {
             let trimmed = trimApostrophes(strSlice(raw, st, end));
             if (strLen(trimmed) > 0) {
-                if (cellGet(count) > 0) bufPushByte(out, 39) else ();
+                if (cellGet(count) > 0) bufPushByte(out, 39);
                 bufPushStr(out, trimmed);
                 cellSet(count, cellGet(count) + 1)
-            } else ()
-        } else ();
+            }
+        };
         cellSet(start, end);
         cellSet(i, cellGet(i) + 1)
     };
@@ -461,11 +455,11 @@ pub def pinyinPathRawSegmentedCode(p: BeamPath PinyinBoundary, raw: String): Str
     if (st < rawLen) {
         let trimmed = trimApostrophes(strSlice(raw, st, rawLen));
         if (strLen(trimmed) > 0) {
-            if (cellGet(count) > 0) bufPushByte(out, 39) else ();
+            if (cellGet(count) > 0) bufPushByte(out, 39);
             bufPushStr(out, trimmed);
             cellSet(count, cellGet(count) + 1)
-        } else ()
-    } else ();
+        }
+    };
     if (cellGet(count) == 0) raw else bufToString(out)
 }
 
@@ -483,13 +477,13 @@ pub def pinyinPathCorrectionHint(p: BeamPath PinyinBoundary): String = {
         let segText = if (en > st) strSlice(p.text, st, en) else "";
         cellSet(start, b.textBytes);
         if (!isExactCorr(b.correction) && strLen(segText) > 0) {
-            if (cellGet(count) > 0) bufPushByte(out, 32) else ();
+            if (cellGet(count) > 0) bufPushByte(out, 32);
             bufPushStr(out, segText);
             bufPushByte(out, 40);
             bufPushStr(out, b.sylDisplay);
             bufPushByte(out, 41);
             cellSet(count, cellGet(count) + 1)
-        } else ();
+        };
         cellSet(i, cellGet(i) + 1)
     };
     bufToString(out)
@@ -630,8 +624,7 @@ def xiaoheSpFinals(k1: Int, k2: Int): Vec String = {
     else if (k2 == 119) vecPush(out, "ei")
     else if (k2 == 120) { vecPush(out, "ia"); vecPush(out, "ua") }
     else if (k2 == 121) vecPush(out, "un")
-    else if (k2 == 122) vecPush(out, "ou")
-    else ();
+    else if (k2 == 122) vecPush(out, "ou");
     out
 }
 
@@ -693,8 +686,7 @@ def pinyinOrthographicVariants(exactBytes: Vec Int, exactStr: String): Vec (Stri
     if (exactStr == "lue") vecPush(out, ("lve", 0.0))
     else if (exactStr == "nue") vecPush(out, ("nve", 0.0))
     else if (exactStr == "lu") vecPush(out, ("lv", -0.85))
-    else if (exactStr == "nu") vecPush(out, ("nv", -0.85))
-    else ();
+    else if (exactStr == "nu") vecPush(out, ("nv", -0.85));
     if (len >= 2 && len <= 4) {
         let b0 = vecGetOr(exactBytes, 0, 0);
         let b1 = vecGetOr(exactBytes, 1, 0);
@@ -710,8 +702,8 @@ def pinyinOrthographicVariants(exactBytes: Vec Int, exactStr: String): Vec (Stri
                 cellSet(k, cellGet(k) + 1)
             };
             vecPush(out, (bufToString(b), 0.0))
-        } else ()
-    } else ();
+        }
+    };
     out
 }
 
@@ -773,10 +765,10 @@ def dedupAndCapEdges(list: Vec LatticeEdge, cap: Int, prioritizeNonNeighbor: Boo
         let dup = cellNew(false);
         while (cellGet(j) < dn && !cellGet(dup)) {
             let ex = vecGetOr(deduped, cellGet(j), dummy);
-            if (ex.start == edge.start && sylMatchEq(ex.syl, edge.syl)) cellSet(dup, true) else ();
+            if (ex.start == edge.start && sylMatchEq(ex.syl, edge.syl)) cellSet(dup, true);
             cellSet(j, cellGet(j) + 1)
         };
-        if (!cellGet(dup)) vecPush(deduped, edge) else ();
+        if (!cellGet(dup)) vecPush(deduped, edge);
         cellSet(i, cellGet(i) + 1)
     };
     deduped
@@ -801,10 +793,10 @@ def canParseExactFull(exactFullEdges: Vec (Vec Int), start: Int, end: Int): Bool
                 let j = cellNew(0);
                 while (cellGet(j) < nn) {
                     let nextEnd = vecGetOr(nexts, cellGet(j), 0);
-                    if (nextEnd <= end) arraySet(dp, nextEnd - start, true) else ();
+                    if (nextEnd <= end) arraySet(dp, nextEnd - start, true);
                     cellSet(j, cellGet(j) + 1)
                 }
-            } else ();
+            };
             cellSet(i, iv + 1)
         };
         arrayGet(dp, len)
@@ -851,8 +843,8 @@ def addLatinLatticeEdges(
                             arraySet(coveredByExactFull, cellGet(p2), true);
                             cellSet(p2, cellGet(p2) + 1)
                         }
-                    } else ()
-                } else ();
+                    }
+                };
                 cellSet(ei, cellGet(ei) + 1)
             };
             cellSet(endIdx, endPos + 1)
@@ -930,8 +922,8 @@ def addLatinLatticeEdges(
                                             displaySyl: rawSlice,
                                         },
                                     )
-                                } else ()
-                            } else ()
+                                }
+                            }
                         } else if (l >= 2) {
                             let rawUserHit = userStoreLookupEnglishExact(decoder.user, lower);
                             let dictHit = enLookupWithMorphology(decoder.english, lower);
@@ -971,7 +963,7 @@ def addLatinLatticeEdges(
                                             let pp = cellNew(st);
                                             let ok = cellNew(true);
                                             while (cellGet(pp) < en && cellGet(ok)) {
-                                                if (!arrayGet(coveredByExactFull, cellGet(pp))) cellSet(ok, false) else ();
+                                                if (!arrayGet(coveredByExactFull, cellGet(pp))) cellSet(ok, false);
                                                 cellSet(pp, cellGet(pp) + 1)
                                             };
                                             cellGet(ok)
@@ -1037,7 +1029,7 @@ def addLatinLatticeEdges(
                                                 displaySyl: display,
                                             },
                                         )
-                                    } else ()
+                                    }
                                 }
                             } else if (!hasUpper && l >= (if (isShuangpin) 5 else 4)) {
                                 let hasVowel = strHasLatinVowel(lower);
@@ -1049,7 +1041,7 @@ def addLatinLatticeEdges(
                                         let w1 = strByteAt(lower, cellGet(wi) + 1);
                                         if (vecIsEmpty(xiaoheSpDecodePair(w0, w1, decoder.dict))) {
                                             cellSet(hasImpossibleSpPair, true)
-                                        } else ();
+                                        };
                                         cellSet(wi, cellGet(wi) + 1)
                                     };
                                     if (hasVowel && cellGet(hasImpossibleSpPair) && !exactPySpan) {
@@ -1070,12 +1062,12 @@ def addLatinLatticeEdges(
                                                 displaySyl: rawSlice,
                                             },
                                         )
-                                    } else ()
+                                    }
                                 } else {
                                     let hasUncovered = cellNew(false);
                                     let pp = cellNew(st);
                                     while (cellGet(pp) < en && !cellGet(hasUncovered)) {
-                                        if (!arrayGet(coveredByAnyFull, cellGet(pp))) cellSet(hasUncovered, true) else ();
+                                        if (!arrayGet(coveredByAnyFull, cellGet(pp))) cellSet(hasUncovered, true);
                                         cellSet(pp, cellGet(pp) + 1)
                                     };
                                     let hasImpossible = hasVowel && cellGet(hasUncovered);
@@ -1089,11 +1081,11 @@ def addLatinLatticeEdges(
                                                 let allCons = cellNew(true);
                                                 let ci = cellNew(kv);
                                                 while (cellGet(ci) < l && cellGet(allCons)) {
-                                                    if (isMandarinVowel(strByteAt(lower, cellGet(ci)))) cellSet(allCons, false) else ();
+                                                    if (isMandarinVowel(strByteAt(lower, cellGet(ci)))) cellSet(allCons, false);
                                                     cellSet(ci, cellGet(ci) + 1)
                                                 };
-                                                if (cellGet(allCons)) cellSet(canParseExactPlusInitials, true) else ()
-                                            } else ();
+                                                if (cellGet(allCons)) cellSet(canParseExactPlusInitials, true)
+                                            };
                                             cellSet(k1, kv + 1)
                                         };
 
@@ -1105,7 +1097,7 @@ def addLatinLatticeEdges(
                                             let allConsHead = cellNew(true);
                                             let ci = cellNew(0);
                                             while (cellGet(ci) < kv && cellGet(allConsHead)) {
-                                                if (isMandarinVowel(strByteAt(lower, cellGet(ci)))) cellSet(allConsHead, false) else ();
+                                                if (isMandarinVowel(strByteAt(lower, cellGet(ci)))) cellSet(allConsHead, false);
                                                 cellSet(ci, cellGet(ci) + 1)
                                             };
                                             if (cellGet(allConsHead)
@@ -1133,8 +1125,8 @@ def addLatinLatticeEdges(
                                                             || ((c0 == 116 || c0 == 115) && c1 == 104 && c2 == 114);
                                                         !latinOnset3
                                                     } else true;
-                                                if (blocked) cellSet(canParseInitialsPlusExact, true) else ()
-                                            } else ();
+                                                if (blocked) cellSet(canParseInitialsPlusExact, true)
+                                            };
                                             cellSet(k2, kv + 1)
                                         };
 
@@ -1147,10 +1139,10 @@ def addLatinLatticeEdges(
                                                 if (canParseExactFull(exactFullEdges, st, st + kv)) {
                                                     let p = cellNew(st + kv);
                                                     while (cellGet(p) < en && !cellGet(swallowsOuterMandarin)) {
-                                                        if (!arrayGet(coveredByAnyFull, cellGet(p))) cellSet(swallowsOuterMandarin, true) else ();
+                                                        if (!arrayGet(coveredByAnyFull, cellGet(p))) cellSet(swallowsOuterMandarin, true);
                                                         cellSet(p, cellGet(p) + 1)
                                                     }
-                                                } else ();
+                                                };
                                                 cellSet(k3, kv + 1)
                                             };
                                             let k4 = cellNew(4);
@@ -1159,13 +1151,13 @@ def addLatinLatticeEdges(
                                                 if (canParseExactFull(exactFullEdges, st + kv, en)) {
                                                     let p = cellNew(st);
                                                     while (cellGet(p) < st + kv && !cellGet(swallowsOuterMandarin)) {
-                                                        if (!arrayGet(coveredByAnyFull, cellGet(p))) cellSet(swallowsOuterMandarin, true) else ();
+                                                        if (!arrayGet(coveredByAnyFull, cellGet(p))) cellSet(swallowsOuterMandarin, true);
                                                         cellSet(p, cellGet(p) + 1)
                                                     }
-                                                } else ();
+                                                };
                                                 cellSet(k4, kv + 1)
                                             }
-                                        } else ();
+                                        };
 
                                         if (!cellGet(canParseExactPlusInitials)
                                             && !cellGet(canParseInitialsPlusExact)
@@ -1188,15 +1180,15 @@ def addLatinLatticeEdges(
                                                     displaySyl: rawSlice,
                                                 },
                                             )
-                                        } else ()
-                                    } else ()
+                                        }
+                                    }
                                 }
-                            } else ()
-                        } else ()
+                            }
+                        }
                     };
                     cellSet(len, l + 1)
                 }
-            } else ();
+            };
             cellSet(start, st + 1)
         }
     }
@@ -1258,10 +1250,10 @@ def buildShuangpinLattice(
                             let ch = vecGetOr(choices0, cellGet(ci), dummyKeyChoice());
                             if (!ch.isPressed && ch.isBoundary) {
                                 vecPush(singleHyps, (96 + ch.key, ch.relLogp, TouchBoundary))
-                            } else ();
+                            };
                             cellSet(ci, cellGet(ci) + 1)
                         }
-                    } else ();
+                    };
                     let hi = cellNew(0);
                     while (cellGet(hi) < vecLen(singleHyps)) {
                         let (chByte, spLp, corr) = vecGetOr(singleHyps, cellGet(hi), (0, 0.0, Exact));
@@ -1289,7 +1281,7 @@ def buildShuangpinLattice(
                                             displaySyl: initStr,
                                         },
                                     )
-                                } else ()
+                                }
                             },
                             None -> {
                                 if (actualEnd1 == n && (chByte == 97 || chByte == 101 || chByte == 111)) {
@@ -1307,13 +1299,13 @@ def buildShuangpinLattice(
                                                 displaySyl: s,
                                             },
                                         )
-                                    } else ()
-                                } else ()
+                                    }
+                                }
                             },
                         };
                         cellSet(hi, cellGet(hi) + 1)
                     }
-                } else ();
+                };
 
                 // 2-key full Shuangpin syllable edge
                 if (st + 1 < n) {
@@ -1337,7 +1329,7 @@ def buildShuangpinLattice(
                                 if (!c.isPressed) {
                                     let kind = if (c.isBoundary) TouchBoundary else NeighborKey;
                                     vecPush(pairHyps, (96 + c.key, k2, c.relLogp + lp2Exact, kind))
-                                } else ();
+                                };
                                 cellSet(c0i, cellGet(c0i) + 1)
                             };
                             let c1i = cellNew(0);
@@ -1346,7 +1338,7 @@ def buildShuangpinLattice(
                                 if (!c.isPressed) {
                                     let kind = if (c.isBoundary) TouchBoundary else NeighborKey;
                                     vecPush(pairHyps, (k1, 96 + c.key, lp1Exact + c.relLogp, kind))
-                                } else ();
+                                };
                                 cellSet(c1i, cellGet(c1i) + 1)
                             };
                             if (k1 != k2) {
@@ -1355,8 +1347,8 @@ def buildShuangpinLattice(
                                     if (obs1.timestampMs > intToI64(0) && dt <= intToI64(65)) -2.45
                                     else -3.45;
                                 vecPush(pairHyps, (k2, k1, transLp, Transposition))
-                            } else ()
-                        } else ();
+                            }
+                        };
 
                         let phi = cellNew(0);
                         while (cellGet(phi) < vecLen(pairHyps)) {
@@ -1388,9 +1380,9 @@ def buildShuangpinLattice(
                             };
                             cellSet(phi, cellGet(phi) + 1)
                         }
-                    } else ()
-                } else ()
-            } else ();
+                    }
+                }
+            };
             cellSet(start, st + 1)
         };
 
@@ -1481,7 +1473,7 @@ def buildLattice(
                                     vecPush(hyps, (orthoSyl, exactLpVal, Exact, orthoOff));
                                     cellSet(oi, cellGet(oi) + 1)
                                 }
-                            } else ();
+                            };
 
                             let isExactOrOrthoSyl = cellNew(false);
                             let chk = cellNew(0);
@@ -1492,7 +1484,7 @@ def buildLattice(
                                         Some(_) -> cellSet(isExactOrOrthoSyl, true),
                                         None -> (),
                                     }
-                                } else ();
+                                };
                                 cellSet(chk, cellGet(chk) + 1)
                             };
                             let exactOrOrtho = cellGet(isExactOrOrthoSyl);
@@ -1519,7 +1511,7 @@ def buildLattice(
                                                 };
                                                 let kind = if (c.isBoundary) TouchBoundary else NeighborKey;
                                                 vecPush(hyps, (bufToString(sb), otherLp + c.relLogp, kind, 0.0))
-                                            } else ();
+                                            };
                                             cellSet(ci, cellGet(ci) + 1)
                                         };
                                         cellSet(pos, p + 1)
@@ -1561,11 +1553,11 @@ def buildLattice(
                                                     if (!exactOrOrtho && !isCommonExactEn && t1 > intToI64(0) && dt <= intToI64(65)) -2.45
                                                     else -3.45;
                                                 vecPush(hyps, (bufToString(sb), transLp, Transposition, 0.0))
-                                            } else ();
+                                            };
                                             cellSet(pos, p + 1)
                                         }
-                                    } else ()
-                                } else ();
+                                    }
+                                };
 
                                 // Missing trailing 'g' in -ng finals
                                 if (l >= 2 && l <= 5
@@ -1579,13 +1571,13 @@ def buildLattice(
                                         Some(_) -> vecPush(hyps, (withG, exactLpVal, NeighborKey, -3.6)),
                                         None -> (),
                                     }
-                                } else ();
+                                };
 
                                 // Missing 1 letter anywhere inside a syllable
                                 let hasSylVowel = cellNew(false);
                                 let vi = cellNew(0);
                                 while (cellGet(vi) < l && !cellGet(hasSylVowel)) {
-                                    if (isMandarinVowel(vecGetOr(exactBytes, cellGet(vi), 0))) cellSet(hasSylVowel, true) else ();
+                                    if (isMandarinVowel(vecGetOr(exactBytes, cellGet(vi), 0))) cellSet(hasSylVowel, true);
                                     cellSet(vi, cellGet(vi) + 1)
                                 };
                                 if (l >= 2 && l <= 5 && (l >= 3 || cellGet(hasSylVowel)) && !exactOrOrtho) {
@@ -1602,16 +1594,16 @@ def buildLattice(
                                                 let curMi = cellGet(mi);
                                                 if (curMi < l && strByteAt(cand, cellGet(ci)) == vecGetOr(exactBytes, curMi, 0)) {
                                                     cellSet(mi, curMi + 1)
-                                                } else ();
+                                                };
                                                 cellSet(ci, cellGet(ci) + 1)
                                             };
                                             if (cellGet(mi) == l) {
                                                 vecPush(hyps, (cand, exactLpVal, NeighborKey, -4.6))
-                                            } else ()
-                                        } else ();
+                                            }
+                                        };
                                         cellSet(sid, cellGet(sid) + 1)
                                     }
-                                } else ();
+                                };
 
                                 // Extra letter (insertion / fat-finger double-tap)
                                 if (l >= 3 && l <= 7 && (l > maxSylLen() || !exactOrOrtho)) {
@@ -1622,13 +1614,13 @@ def buildLattice(
                                         let vLeft = cellNew(false);
                                         let a = cellNew(0);
                                         while (cellGet(a) < k && !cellGet(vLeft)) {
-                                            if (isMandarinVowel(vecGetOr(exactBytes, cellGet(a), 0))) cellSet(vLeft, true) else ();
+                                            if (isMandarinVowel(vecGetOr(exactBytes, cellGet(a), 0))) cellSet(vLeft, true);
                                             cellSet(a, cellGet(a) + 1)
                                         };
                                         let vRight = cellNew(false);
                                         let b = cellNew(k);
                                         while (cellGet(b) < l && !cellGet(vRight)) {
-                                            if (isMandarinVowel(vecGetOr(exactBytes, cellGet(b), 0))) cellSet(vRight, true) else ();
+                                            if (isMandarinVowel(vecGetOr(exactBytes, cellGet(b), 0))) cellSet(vRight, true);
                                             cellSet(b, cellGet(b) + 1)
                                         };
                                         if (cellGet(vLeft) && cellGet(vRight)) {
@@ -1641,7 +1633,7 @@ def buildLattice(
                                                 },
                                                 None -> (),
                                             }
-                                        } else ();
+                                        };
                                         cellSet(sp, k + 1)
                                     };
                                     let exactTwoSyl = cellGet(isExactTwoSyl);
@@ -1682,7 +1674,7 @@ def buildLattice(
                                                 let k = cellNew(0);
                                                 while (cellGet(k) < l) {
                                                     let kv = cellGet(k);
-                                                    if (kv != dp) bufPushByte(sb, vecGetOr(exactBytes, kv, 0)) else ();
+                                                    if (kv != dp) bufPushByte(sb, vecGetOr(exactBytes, kv, 0));
                                                     cellSet(k, kv + 1)
                                                 };
                                                 let s = bufToString(sb);
@@ -1696,12 +1688,12 @@ def buildLattice(
                                                     },
                                                     None -> (),
                                                 }
-                                            } else ()
-                                        } else ();
+                                            }
+                                        };
                                         cellSet(dropPos, dp + 1)
                                     }
-                                } else ()
-                            } else ();
+                                }
+                            };
 
                             let actualEnd =
                                 if (en < n && vecGetOr(observations, en, dummyKeyObs()).ch == 39) en + 1
@@ -1755,7 +1747,7 @@ def buildLattice(
                                                         displaySyl: s,
                                                     },
                                                 )
-                                            } else ()
+                                            }
                                         } else if (actualEnd == n
                                             && (isExactCorr(corr) || isTouchBoundaryCorr(corr))
                                             && !vecIsEmpty(syllablesWithPrefix(decoder.dict, s))
@@ -1772,7 +1764,7 @@ def buildLattice(
                                                     displaySyl: dispSyl,
                                                 },
                                             )
-                                        } else ()
+                                        }
                                     },
                                 };
                                 cellSet(hi, cellGet(hi) + 1)
@@ -1780,7 +1772,7 @@ def buildLattice(
                         };
                         cellSet(len, l + 1)
                     }
-                } else ();
+                };
                 cellSet(start, st + 1)
             };
 
@@ -1853,7 +1845,7 @@ def buildT9Lattice(
         };
 
         let t9m = t9Map(decoder.dict);
-        let t9Entries = strMapEntries(t9m);
+        let t9Entries = mapEntries(t9m);
         let perPosChoices: Vec (Vec KeyChoice) = vecWithCap(n);
         let pi = cellNew(0);
         while (cellGet(pi) < n) {
@@ -1904,7 +1896,7 @@ def buildT9Lattice(
                             else en;
 
                         let hadExactFull = cellNew(false);
-                        match strMapGet(t9m, exactStr) {
+                        match mapGet(t9m, exactStr) {
                             Some(sids) -> {
                                 cellSet(hadExactFull, true);
                                 let si = cellNew(0);
@@ -1949,7 +1941,7 @@ def buildT9Lattice(
                                             cellSet(k, kv + 1)
                                         };
                                         let candDigits = bufToString(sb);
-                                        match strMapGet(t9m, candDigits) {
+                                        match mapGet(t9m, candDigits) {
                                             Some(sids) -> {
                                                 let kind = if (c.isBoundary) TouchBoundary else NeighborKey;
                                                 let kindCost = if (c.isBoundary) -0.85 else -5.2;
@@ -1974,7 +1966,7 @@ def buildT9Lattice(
                                             },
                                             None -> (),
                                         }
-                                    } else ();
+                                    };
                                     cellSet(ci, cellGet(ci) + 1)
                                 };
                                 cellSet(pos, p + 1)
@@ -2004,7 +1996,7 @@ def buildT9Lattice(
                                                 bufPushByte(sb, byte);
                                                 cellSet(k, kv + 1)
                                             };
-                                            match strMapGet(t9m, bufToString(sb)) {
+                                            match mapGet(t9m, bufToString(sb)) {
                                                 Some(sids) -> {
                                                     let transLp = if (fastSwap) -3.2 else -4.2;
                                                     let si = cellNew(0);
@@ -2028,12 +2020,12 @@ def buildT9Lattice(
                                                 },
                                                 None -> (),
                                             }
-                                        } else ()
-                                    } else ();
+                                        }
+                                    };
                                     cellSet(pos, p + 1)
                                 }
-                            } else ()
-                        } else ();
+                            }
+                        };
 
                         // Initial-only abbreviations (`len == 1` single initial, `len == 2` zh/ch/sh)
                         if (decoder.config.pinyinInitialAbbr) {
@@ -2057,7 +2049,7 @@ def buildT9Lattice(
                                                 displaySyl: s,
                                             },
                                         )
-                                    } else ();
+                                    };
                                     cellSet(li2, cellGet(li2) + 1)
                                 }
                             } else if (l == 2) {
@@ -2084,16 +2076,16 @@ def buildT9Lattice(
                                                     displaySyl: dg,
                                                 },
                                             )
-                                        } else ()
+                                        }
                                     },
                                     None -> (),
                                 }
-                            } else ()
-                        } else ();
+                            }
+                        };
 
                         // Trailing partial-syllable prefix completion at end of input buffer
                         if (actualEnd == n && !cellGet(hadExactFull) && l >= 2) {
-                            let prefixWeights: StrMap Int64 = strMapNew();
+                            let prefixWeights: Map String Int64 = mapNew();
                             let tei = cellNew(0);
                             while (cellGet(tei) < vecLen(t9Entries)) {
                                 let (digitsKey, sids) = vecGetOr(t9Entries, cellGet(tei), ("", vecNew()));
@@ -2108,17 +2100,17 @@ def buildT9Lattice(
                                             let topW =
                                                 if (vecLen(chars) > 0) vecGetOr(chars, 0, MkPinyinEntryRef { text: "", weight: intToI64(0), flags: 0 }).weight
                                                 else intToI64(0);
-                                            let curW = match strMapGet(prefixWeights, pref) { Some(w) -> w, None -> intToI64(0) };
-                                            if (topW > curW || !strMapContains(prefixWeights, pref)) {
-                                                strMapInsert(prefixWeights, pref, if (topW > curW) topW else curW)
-                                            } else ()
-                                        } else ();
+                                            let curW = match mapGet(prefixWeights, pref) { Some(w) -> w, None -> intToI64(0) };
+                                            if (topW > curW || !mapContains(prefixWeights, pref)) {
+                                                mapInsert(prefixWeights, pref, if (topW > curW) topW else curW)
+                                            }
+                                        };
                                         cellSet(si, cellGet(si) + 1)
                                     }
-                                } else ();
+                                };
                                 cellSet(tei, cellGet(tei) + 1)
                             };
-                            let sortedPrefixes = strMapEntries(prefixWeights);
+                            let sortedPrefixes = mapEntries(prefixWeights);
                             vecSortBy(sortedPrefixes, ("", intToI64(0)), (a, b) -> {
                                 let (sa, wa) = a;
                                 let (sb, wb) = b;
@@ -2144,11 +2136,11 @@ def buildT9Lattice(
                                 );
                                 cellSet(spi, cellGet(spi) + 1)
                             }
-                        } else ();
+                        };
 
                         // Mixed Chinese-English in T9 (`2..=12` digits)
                         if (l >= 2 && l <= 12) {
-                            let seenT9En: StrMap Bool = strMapNew();
+                            let seenT9En: Map String Bool = mapNew();
                             let uHits = userStoreLookupEnglishT9(decoder.user, exactStr, 2);
                             let ui = cellNew(0);
                             while (cellGet(ui) < vecLen(uHits)) {
@@ -2157,8 +2149,8 @@ def buildT9Lattice(
                                 let dictDisp = match enLookupExact(decoder.english, lowerU) { Some(e) -> Some(e.display), None -> None };
                                 let disp = resolveEnglishDisplay("", Some(udisp), dictDisp);
                                 let dispLow = strToLowerAscii(disp);
-                                if (!strMapContains(seenT9En, dispLow)) {
-                                    strMapInsert(seenT9En, dispLow, true);
+                                if (!mapContains(seenT9En, dispLow)) {
+                                    mapInsert(seenT9En, dispLow, true);
                                     let w = minInt(54000 + minInt(ucnt, 10) * 1000, 65535);
                                     let kindCost =
                                         1.15 * intToFloat(l)
@@ -2181,15 +2173,15 @@ def buildT9Lattice(
                                             displaySyl: disp,
                                         },
                                     )
-                                } else ();
+                                };
                                 cellSet(ui, cellGet(ui) + 1)
                             };
                             let dHits = enLookupT9(decoder.english, exactStr, 2);
                             let di = cellNew(0);
                             while (cellGet(di) < vecLen(dHits)) {
                                 let e = vecGetOr(dHits, cellGet(di), MkEnEntry { key: "", display: "", weight: 0, flags: 0 });
-                                if (!strMapContains(seenT9En, e.key)) {
-                                    strMapInsert(seenT9En, e.key, true);
+                                if (!mapContains(seenT9En, e.key)) {
+                                    mapInsert(seenT9En, e.key, true);
                                     let wBonus = intToFloat(e.weight) / 65535.0;
                                     let kindCost =
                                         1.05 * intToFloat(l)
@@ -2212,14 +2204,14 @@ def buildT9Lattice(
                                             displaySyl: e.display,
                                         },
                                     )
-                                } else ();
+                                };
                                 cellSet(di, cellGet(di) + 1)
                             }
-                        } else ()
+                        }
                     };
                     cellSet(len, l + 1)
                 }
-            } else ();
+            };
             cellSet(start, st + 1)
         };
 
@@ -2298,7 +2290,7 @@ def nonPrefixEdgeSig(edges: Vec LatticeEdge): Int = {
                 SylMatchPrefix(_) -> (),
             };
             cellSet(h, cellGet(cur))
-        } else ();
+        };
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(h)
@@ -2320,7 +2312,7 @@ def t9LockedEq(a: Vec (Int, String), b: Vec (Int, String)): Bool = {
         while (cellGet(i) < na && cellGet(ok)) {
             let (ka, sa) = vecGetOr(a, cellGet(i), (0, ""));
             let (kb, sb) = vecGetOr(b, cellGet(i), (0, ""));
-            if (ka != kb || sa != sb) cellSet(ok, false) else ();
+            if (ka != kb || sa != sb) cellSet(ok, false);
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -2334,7 +2326,7 @@ def intVecEq(a: Vec Int, b: Vec Int): Bool = {
         let i = cellNew(0);
         let ok = cellNew(true);
         while (cellGet(i) < na && cellGet(ok)) {
-            if (vecGetOr(a, cellGet(i), 0) != vecGetOr(b, cellGet(i), 0)) cellSet(ok, false) else ();
+            if (vecGetOr(a, cellGet(i), 0) != vecGetOr(b, cellGet(i), 0)) cellSet(ok, false);
             cellSet(i, cellGet(i) + 1)
         };
         cellGet(ok)
@@ -2478,12 +2470,12 @@ def addMatReq(reqMap: Vec (Int, Int), layersLen: Int, pos: Int, limit: Int): Voi
         while (cellGet(i) < n && !cellGet(found)) {
             let (p, lim) = vecGetOr(reqMap, cellGet(i), (0, 0));
             if (p == pos) {
-                if (limit > lim) vecSet(reqMap, cellGet(i), (p, limit)) else ();
+                if (limit > lim) vecSet(reqMap, cellGet(i), (p, limit));
                 cellSet(found, true)
-            } else ();
+            };
             cellSet(i, cellGet(i) + 1)
         };
-        if (!cellGet(found)) vecPush(reqMap, (pos, limit)) else ()
+        if (!cellGet(found)) vecPush(reqMap, (pos, limit))
     }
 
 def collectEdgeCharsForRescue(
@@ -2511,7 +2503,7 @@ def collectEdgeCharsForRescue(
             let sids = syllablesWithPrefix(decoder.dict, edge.displaySyl);
             let headPerSyl: Vec (Int, Int64) = vecWithCap(128);
             let restPool: Vec (Int, Int64) = vecWithCap(256);
-            let seenC: IntMap Bool = intMapNew();
+            let seenC: Map Int Bool = mapNew();
             let si = cellNew(0);
             while (cellGet(si) < vecLen(sids)) {
                 let sid = vecGetOr(sids, cellGet(si), 0);
@@ -2524,17 +2516,17 @@ def collectEdgeCharsForRescue(
                         let e = vecGetOr(chars, cellGet(r), MkPinyinEntryRef { text: "", weight: intToI64(0), flags: 0 });
                         match utf8FirstChar(e.text) {
                             Some(cp) -> {
-                                if (isViableInitialReading(decoder.dict, cp, e.weight) && !intMapContains(seenC, cp)) {
-                                    intMapInsert(seenC, cp, true);
+                                if (isViableInitialReading(decoder.dict, cp, e.weight) && !mapContains(seenC, cp)) {
+                                    mapInsert(seenC, cp, true);
                                     if (cellGet(r) < 2) vecPush(headPerSyl, (cp, e.weight))
                                     else vecPush(restPool, (cp, e.weight))
-                                } else ()
+                                }
                             },
                             None -> (),
                         };
                         cellSet(r, cellGet(r) + 1)
                     }
-                } else ();
+                };
                 cellSet(si, cellGet(si) + 1)
             };
             let cmpW = (a: (Int, Int64), b: (Int, Int64)) -> {
@@ -2569,7 +2561,7 @@ def collectEdgeCharsForRescue(
                 if (wb > wa) 1 else if (wb < wa) -1 else sa - sb
             });
             let out: Vec (Int, Int64) = vecWithCap(maxN);
-            let seenC: IntMap Bool = intMapNew();
+            let seenC: Map Int Bool = mapNew();
             let slim = minInt(vecLen(sidWts), 6);
             let i = cellNew(0);
             while (cellGet(i) < slim && vecLen(out) < maxN) {
@@ -2581,10 +2573,10 @@ def collectEdgeCharsForRescue(
                     let e = vecGetOr(chars, cellGet(ci), MkPinyinEntryRef { text: "", weight: intToI64(0), flags: 0 });
                     match utf8FirstChar(e.text) {
                         Some(cp) -> {
-                            if (!intMapContains(seenC, cp)) {
-                                intMapInsert(seenC, cp, true);
+                            if (!mapContains(seenC, cp)) {
+                                mapInsert(seenC, cp, true);
                                 vecPush(out, (cp, e.weight))
-                            } else ()
+                            }
                         },
                         None -> (),
                     };
@@ -2611,8 +2603,8 @@ def insertTopCharScore(top: Vec (Int, Float, Bool), cap: Int, cp: Int, lp: Float
         if (vecLen(top) > cap) {
             let _ = vecPop(top);
             ()
-        } else ()
-    } else ()
+        }
+    }
 }
 
 def insertTopCharSimple(top: Vec (Int, Float), cap: Int, cp: Int, lp: Float): Void = {
@@ -2629,8 +2621,8 @@ def insertTopCharSimple(top: Vec (Int, Float), cap: Int, cp: Int, lp: Float): Vo
         if (vecLen(top) > cap) {
             let _ = vecPop(top);
             ()
-        } else ()
-    } else ()
+        }
+    }
 }
 
 def insertTopC1(top: Vec (Int, Int64, Float), cap: Int, cp: Int, wt: Int64, lp: Float): Void = {
@@ -2647,8 +2639,8 @@ def insertTopC1(top: Vec (Int, Int64, Float), cap: Int, cp: Int, wt: Int64, lp: 
         if (vecLen(top) > cap) {
             let _ = vecPop(top);
             ()
-        } else ()
-    } else ()
+        }
+    }
 }
 
 def insertTopRescue(rescues: Vec RescueCand, cap: Int, cand: RescueCand): Void = {
@@ -2665,8 +2657,8 @@ def insertTopRescue(rescues: Vec RescueCand, cap: Int, cand: RescueCand): Void =
         if (vecLen(rescues) > cap) {
             let _ = vecPop(rescues);
             ()
-        } else ()
-    } else ()
+        }
+    }
 }
 
 def collectEdgeChains(
@@ -2738,19 +2730,19 @@ def collectEdgeChains(
                                                 vecPush(c4, ePrev);
                                                 vecPush(c4, eLast);
                                                 vecPush(chains, c4)
-                                            } else ();
+                                            };
                                             cellSet(i3, cellGet(i3) + 1)
                                         }
-                                    } else ()
-                                } else ();
+                                    }
+                                };
                                 cellSet(i2, cellGet(i2) + 1)
                             }
-                        } else ()
-                    } else ();
+                        }
+                    };
                     cellSet(i1, cellGet(i1) + 1)
                 }
-            } else ()
-        } else ();
+            }
+        };
         cellSet(i0, cellGet(i0) + 1)
     };
     chains
@@ -2772,7 +2764,7 @@ def extendPinyinLayer(
         while (cellGet(apIdx) < vecLen(endEdges) && cellGet(allPrefix)) {
             if (!isSylMatchPrefix(vecGetOr(endEdges, cellGet(apIdx), dummyLatticeEdge()).syl)) {
                 cellSet(allPrefix, false)
-            } else ();
+            };
             cellSet(apIdx, cellGet(apIdx) + 1)
         };
         if (!includePrefixEdges && cellGet(allPrefix)) vecNew()
@@ -2784,7 +2776,7 @@ def extendPinyinLayer(
                 let edge = vecGetOr(endEdges, cellGet(ei), dummyLatticeEdge());
                 if (includePrefixEdges || !isSylMatchPrefix(edge.syl)) {
                     addMatReq(reqMap, layersLen, edge.start, edgeParentLimit(edge))
-                } else ();
+                };
                 cellSet(ei, cellGet(ei) + 1)
             };
             let hasModel = match decoder.model { Some(_) -> true, None -> false };
@@ -2826,21 +2818,21 @@ def extendPinyinLayer(
                                                     if (isExactCorr(em1.correction) && !isSylMatchLatin(em1.syl) && !isSylMatchPrefix(em1.syl)) {
                                                         cellSet(takenEm1, cellGet(takenEm1) + 1);
                                                         addMatReq(reqMap, layersLen, em1.start, 1)
-                                                    } else ();
+                                                    };
                                                     cellSet(im1, cellGet(im1) + 1)
                                                 }
-                                            } else ()
-                                        } else ();
+                                            }
+                                        };
                                         cellSet(i0, cellGet(i0) + 1)
                                     }
-                                } else ()
-                            } else ();
+                                }
+                            };
                             cellSet(i1, cellGet(i1) + 1)
                         }
-                    } else ();
+                    };
                     cellSet(i2, cellGet(i2) + 1)
                 }
-            } else ();
+            };
             materializeMultiLayersBatch(layers, reqMap, decoder.model);
 
             // 2. Character-level single-syllable expansion with contextual heteronym constraints
@@ -2938,8 +2930,8 @@ def extendPinyinLayer(
                                                                 if (vecLen(top) == perParentKeep) {
                                                                     let (_, lastLp, _) = vecGetOr(top, perParentKeep - 1, (0, negInf(), false));
                                                                     cellSet(floorSc, lastLp)
-                                                                } else ()
-                                                            } else ()
+                                                                }
+                                                            }
                                                         },
                                                     };
                                                     cellSet(ci, cellGet(ci) + 1)
@@ -2979,12 +2971,12 @@ def extendPinyinLayer(
                                         };
                                         cellSet(pi, cellGet(pi) + 1)
                                     }
-                                } else ()
+                                }
                             },
                             SylMatchInitial(initId, isDigraph) -> {
                                 let sids = syllablesWithPrefix(decoder.dict, edge.displaySyl);
                                 let candChars: Vec (Int, Int64) = vecWithCap(256);
-                                let seenCh: IntMap Bool = intMapNew();
+                                let seenCh: Map Int Bool = mapNew();
                                 let si = cellNew(0);
                                 while (cellGet(si) < vecLen(sids)) {
                                     let sid = vecGetOr(sids, cellGet(si), 0);
@@ -2997,16 +2989,16 @@ def extendPinyinLayer(
                                             let ce = vecGetOr(chars, cellGet(ci), MkPinyinEntryRef { text: "", weight: intToI64(0), flags: 0 });
                                             match utf8FirstChar(ce.text) {
                                                 Some(ch) -> {
-                                                    if (isViableInitialReading(decoder.dict, ch, ce.weight) && !intMapContains(seenCh, ch)) {
-                                                        intMapInsert(seenCh, ch, true);
+                                                    if (isViableInitialReading(decoder.dict, ch, ce.weight) && !mapContains(seenCh, ch)) {
+                                                        mapInsert(seenCh, ch, true);
                                                         vecPush(candChars, (ch, ce.weight))
-                                                    } else ()
+                                                    }
                                                 },
                                                 None -> (),
                                             };
                                             cellSet(ci, cellGet(ci) + 1)
                                         }
-                                    } else ();
+                                    };
                                     cellSet(si, cellGet(si) + 1)
                                 };
                                 let perParentKeep = if (edge.start == 0) 32 else 16;
@@ -3031,8 +3023,8 @@ def extendPinyinLayer(
                                                     if (vecLen(top) == perParentKeep) {
                                                         let (_, lastLp) = vecGetOr(top, perParentKeep - 1, (0, negInf()));
                                                         cellSet(floorSc, lastLp)
-                                                    } else ()
-                                                } else ();
+                                                    }
+                                                };
                                                 cellSet(ci, cellGet(ci) + 1)
                                             };
                                             let ti = cellNew(0);
@@ -3077,7 +3069,7 @@ def extendPinyinLayer(
                                     if (wb > wa) 1 else if (wb < wa) -1 else sa - sb
                                 });
                                 let candChars: Vec (Int, Int64) = vecWithCap(64);
-                                let seenCh: IntMap Bool = intMapNew();
+                                let seenCh: Map Int Bool = mapNew();
                                 let slim = minInt(vecLen(sidWts), 8);
                                 let i = cellNew(0);
                                 while (cellGet(i) < slim) {
@@ -3089,10 +3081,10 @@ def extendPinyinLayer(
                                         let ce = vecGetOr(chars, cellGet(ci), MkPinyinEntryRef { text: "", weight: intToI64(0), flags: 0 });
                                         match utf8FirstChar(ce.text) {
                                             Some(ch) -> {
-                                                if (!intMapContains(seenCh, ch)) {
-                                                    intMapInsert(seenCh, ch, true);
+                                                if (!mapContains(seenCh, ch)) {
+                                                    mapInsert(seenCh, ch, true);
                                                     vecPush(candChars, (ch, ce.weight))
-                                                } else ()
+                                                }
                                             },
                                             None -> (),
                                         };
@@ -3122,8 +3114,8 @@ def extendPinyinLayer(
                                                     if (vecLen(top) == perParentKeep) {
                                                         let (_, lastLp) = vecGetOr(top, perParentKeep - 1, (0, negInf()));
                                                         cellSet(floorSc, lastLp)
-                                                    } else ()
-                                                } else ();
+                                                    }
+                                                };
                                                 cellSet(ci, cellGet(ci) + 1)
                                             };
                                             let ti = cellNew(0);
@@ -3152,21 +3144,21 @@ def extendPinyinLayer(
                                 }
                             },
                         }
-                    } else ()
-                } else ();
+                    }
+                };
                 cellSet(eIdx, cellGet(eIdx) + 1)
             };
 
             vecSortBy(steps, dummyStepItem(), (a: StepItem, b: StepItem) -> cmpFloatDesc(a.score, b.score));
 
             let nextPaths: Vec (BeamPath PinyinBoundary) = vecWithCap(beamWidth());
-            let seenTexts: StrMap Bool = strMapNew();
+            let seenTexts: Map String Bool = mapNew();
             let sti = cellNew(0);
             while (cellGet(sti) < vecLen(steps) && vecLen(nextPaths) < beamWidth()) {
                 let step = vecGetOr(steps, cellGet(sti), dummyStepItem());
                 let fullText = strConcat(step.parent.text, step.text);
-                if (!strMapContains(seenTexts, fullText)) {
-                    strMapInsert(seenTexts, fullText, true);
+                if (!mapContains(seenTexts, fullText)) {
+                    mapInsert(seenTexts, fullText, true);
                     let scoreCell = cellNew(step.score);
                     let pathState =
                         match decoder.model {
@@ -3205,7 +3197,7 @@ def extendPinyinLayer(
                             anyCorrected: step.parent.anyCorrected || !isExactCorr(step.correction),
                         },
                     )
-                } else ();
+                };
                 cellSet(sti, cellGet(sti) + 1)
             };
 
@@ -3284,8 +3276,8 @@ def extendPinyinLayer(
                                                                     if (vecLen(topC1) == c1Keep) {
                                                                         let (_, _, fl) = vecGetOr(topC1, c1Keep - 1, (0, intToI64(0), negInf()));
                                                                         cellSet(c1Floor, fl)
-                                                                    } else ()
-                                                                } else ();
+                                                                    }
+                                                                };
                                                                 cellSet(k1, cellGet(k1) + 1)
                                                             };
 
@@ -3332,7 +3324,7 @@ def extendPinyinLayer(
                                                                         bufPushCodepoint(cb, c1);
                                                                         bufPushCodepoint(cb, c2);
                                                                         let candText = bufToString(cb);
-                                                                        if (!strMapContains(seenTexts, candText)) {
+                                                                        if (!mapContains(seenTexts, candText)) {
                                                                             let shouldIns =
                                                                                 vecLen(rescues) < rescueCap
                                                                                 || est > vecGetOr(rescues, vecLen(rescues) - 1, dummyRescueCand()).est;
@@ -3352,24 +3344,24 @@ def extendPinyinLayer(
                                                                                         est: est,
                                                                                     },
                                                                                 )
-                                                                            } else ()
-                                                                        } else ()
-                                                                    } else ();
+                                                                            }
+                                                                        }
+                                                                    };
                                                                     cellSet(k2, cellGet(k2) + 1)
                                                                 };
                                                                 cellSet(t1i, cellGet(t1i) + 1)
                                                             }
-                                                        } else ()
+                                                        }
                                                     },
                                                 };
                                                 cellSet(gpi, cellGet(gpi) + 1)
                                             }
-                                        } else ()
-                                    } else ();
+                                        }
+                                    };
                                     cellSet(i1, cellGet(i1) + 1)
                                 }
-                            } else ()
-                        } else ();
+                            }
+                        };
                         cellSet(i2, cellGet(i2) + 1)
                     };
 
@@ -3383,10 +3375,10 @@ def extendPinyinLayer(
                         bufPushCodepoint(fb, r.c1);
                         bufPushCodepoint(fb, r.c2);
                         let fullText = bufToString(fb);
-                        if (!strMapContains(seenTexts, fullText)) {
-                            strMapInsert(seenTexts, fullText, true);
+                        if (!mapContains(seenTexts, fullText)) {
+                            mapInsert(seenTexts, fullText, true);
                             vecPush(activeRescues, (r, fullText))
-                        } else ();
+                        };
                         cellSet(rbi, cellGet(rbi) + 1)
                     };
                     if (!vecIsEmpty(activeRescues)) {
@@ -3480,7 +3472,7 @@ def extendPinyinLayer(
                             );
                             cellSet(bi, cellGet(bi) + 1)
                         }
-                    } else ()
+                    }
                 },
             };
 
@@ -3508,7 +3500,7 @@ def extendPinyinLayer(
                                     while (cellGet(k) < cLen && cellGet(validChain)) {
                                         let ce = vecGetOr(chain, cellGet(k), dummyLatticeEdge());
                                         cellSet(sylSum, cellGet(sylSum) + 1.8 * ce.spatialLogp + ce.kindCost);
-                                        if (!isExactCorr(ce.correction)) cellSet(anyCorr, true) else ();
+                                        if (!isExactCorr(ce.correction)) cellSet(anyCorr, true);
                                         match ce.syl {
                                             SylMatchFull(sid) -> vecPush(constraints, ud.SylFull(sid)),
                                             SylMatchInitial(id, dg) -> {
@@ -3566,10 +3558,10 @@ def extendPinyinLayer(
                                                                                 let (sInit, sDg) = syllableInit(decoder.dict, sid);
                                                                                 if (sInit == initId && (!isDg || sDg)) {
                                                                                     match lookupCharWeight(decoder.dict, sid, ch) {
-                                                                                        Some(w) -> if (w > cellGet(bestW)) cellSet(bestW, w) else (),
+                                                                                        Some(w) -> if (w > cellGet(bestW)) cellSet(bestW, w),
                                                                                         None -> (),
                                                                                     }
-                                                                                } else ();
+                                                                                };
                                                                                 cellSet(si, cellGet(si) + 1)
                                                                             };
                                                                             cellGet(bestW)
@@ -3582,10 +3574,10 @@ def extendPinyinLayer(
                                                                                 let sid = vecGetOr(sids, cellGet(si), 0);
                                                                                 if (strStartsWith(syllableStr(decoder.dict, sid), pref)) {
                                                                                     match lookupCharWeight(decoder.dict, sid, ch) {
-                                                                                        Some(w) -> if (w > cellGet(bestW)) cellSet(bestW, w) else (),
+                                                                                        Some(w) -> if (w > cellGet(bestW)) cellSet(bestW, w),
                                                                                         None -> (),
                                                                                     }
-                                                                                } else ();
+                                                                                };
                                                                                 cellSet(si, cellGet(si) + 1)
                                                                             };
                                                                             cellGet(bestW)
@@ -3596,7 +3588,7 @@ def extendPinyinLayer(
                                                                 cellSet(accLp, cellGet(accLp) + scoreCharPureNeural(nv, st, ch, charW, decoder.dict));
                                                                 if (idx + 1 < cLen) {
                                                                     neuralStepToken(nv, neuralCharToToken(nv, ch), st)
-                                                                } else ();
+                                                                };
                                                                 cellSet(chIdx, idx + 1)
                                                             };
                                                             let lastCh = vecGetOr(chars, cLen - 1, 0);
@@ -3633,7 +3625,7 @@ def extendPinyinLayer(
                                                 while (cellGet(ni) < vecLen(nextPaths) && cellGet(exIdx) < 0) {
                                                     if (vecGetOr(nextPaths, cellGet(ni), dummyPath()).text == fullText) {
                                                         cellSet(exIdx, cellGet(ni))
-                                                    } else ();
+                                                    };
                                                     cellSet(ni, cellGet(ni) + 1)
                                                 };
                                                 if (cellGet(exIdx) >= 0) {
@@ -3650,9 +3642,9 @@ def extendPinyinLayer(
                                                                 anyCorrected: cellGet(anyCorr),
                                                             },
                                                         )
-                                                    } else ()
+                                                    }
                                                 } else {
-                                                    strMapInsert(seenTexts, fullText, true);
+                                                    mapInsert(seenTexts, fullText, true);
                                                     vecPush(
                                                         nextPaths,
                                                         BeamPath {
@@ -3664,17 +3656,17 @@ def extendPinyinLayer(
                                                         },
                                                     )
                                                 }
-                                            } else ();
+                                            };
                                             cellSet(hi, cellGet(hi) + 1)
                                         }
-                                    } else ()
+                                    }
                                 },
                             }
-                        } else ()
-                    } else ();
+                        }
+                    };
                     cellSet(ci, cellGet(ci) + 1)
                 }
-            } else ();
+            };
 
             // 5. Compact Core Lexicon (`PYDICT03`) phrase recall
             if (hasPhrases(decoder.dict)) {
@@ -3691,7 +3683,7 @@ def extendPinyinLayer(
                         while (cellGet(k0) < cLen) {
                             if (isSylMatchInitial(vecGetOr(chain, cellGet(k0), dummyLatticeEdge()).syl)) {
                                 cellSet(initCnt, cellGet(initCnt) + 1)
-                            } else ();
+                            };
                             cellSet(k0, cellGet(k0) + 1)
                         };
                         let allInit = cellGet(initCnt) == cLen;
@@ -3726,7 +3718,7 @@ def extendPinyinLayer(
                                             while (cellGet(pi) < vecLen(phrs)) {
                                                 let phr = vecGetOr(phrs, cellGet(pi), MkPinyinPhrase { text: "", logWt: 0.0, syl0: 0, syl1: 0, syl2: 0, syl3: 0, sylLen: 0 });
                                                 let fullText = strConcat(gp.text, phr.text);
-                                                if (!strMapContains(seenTexts, fullText) && cellGet(evaluatedUnseen) < 6) {
+                                                if (!mapContains(seenTexts, fullText) && cellGet(evaluatedUnseen) < 6) {
                                                     let chars = utf8ToCodepoints(phr.text);
                                                     if (vecLen(chars) == cLen) {
                                                         cellSet(evaluatedUnseen, cellGet(evaluatedUnseen) + 1);
@@ -3771,7 +3763,7 @@ def extendPinyinLayer(
                                                                         cellSet(prevCSid, Some((ch, Some(sid), curLic)));
                                                                         if (idx + 1 < cLen) {
                                                                             neuralStepToken(nv, neuralCharToToken(nv, ch), st)
-                                                                        } else ();
+                                                                        };
                                                                         cellSet(chIdx, idx + 1)
                                                                     };
                                                                     let lastCh = vecGetOr(chars, cLen - 1, 0);
@@ -3804,7 +3796,7 @@ def extendPinyinLayer(
                                                             );
                                                             cellSet(bi, idx + 1)
                                                         };
-                                                        strMapInsert(seenTexts, fullText, true);
+                                                        mapInsert(seenTexts, fullText, true);
                                                         vecPush(
                                                             nextPaths,
                                                             BeamPath {
@@ -3815,19 +3807,19 @@ def extendPinyinLayer(
                                                                 anyCorrected: gp.anyCorrected,
                                                             },
                                                         )
-                                                    } else ()
-                                                } else ();
+                                                    }
+                                                };
                                                 cellSet(pi, cellGet(pi) + 1)
                                             }
-                                        } else ()
+                                        }
                                     },
                                 }
-                            } else ()
-                        } else ()
-                    } else ();
+                            }
+                        }
+                    };
                     cellSet(ci, cellGet(ci) + 1)
                 }
-            } else ();
+            };
 
             vecSortBy(nextPaths, dummyPath(), (a: BeamPath PinyinBoundary, b: BeamPath PinyinBoundary) -> cmpFloatDesc(a.score, b.score));
             vecTruncate(nextPaths, beamWidth());
@@ -3888,7 +3880,7 @@ def buildPinyinCandidates(
     decoder: PinyinDecoder,
 ): (Vec PinyinCandidate, Vec (BeamPath PinyinBoundary)) = {
     let out: Vec PinyinCandidate = vecNew();
-    let seen: StrMap Bool = strMapNew();
+    let seen: Map String Bool = mapNew();
 
     let bestEnd = cellNew(0);
     let pos = cellNew(n);
@@ -3896,7 +3888,7 @@ def buildPinyinCandidates(
         let p = cellGet(pos);
         if (p < vecLen(layers) && !vecIsEmpty(vecGetOr(layers, p, vecNew()))) {
             cellSet(bestEnd, p)
-        } else ();
+        };
         cellSet(pos, p - 1)
     };
     let bestEndVal = cellGet(bestEnd);
@@ -3916,7 +3908,7 @@ def buildPinyinCandidates(
         let p = vecGetOr(rawFullPaths, cellGet(rfi), dummyPath());
         let cl = utf8CharCount(p.text);
         let bl = vecLen(p.boundaries);
-        if (cl >= 2 && cl <= 4 && bl >= 2) cellSet(hasShortCjk, true) else ();
+        if (cl >= 2 && cl <= 4 && bl >= 2) cellSet(hasShortCjk, true);
         if (bl >= 2) {
             let b1 = vecGetOr(p.boundaries, bl - 2, dummyBoundary());
             let b2 = vecGetOr(p.boundaries, bl - 1, dummyBoundary());
@@ -3924,8 +3916,8 @@ def buildPinyinCandidates(
             let b2None = match b2.sylId { None -> true, Some(_) -> false };
             if (b1None && b2None && isExactCorr(b1.correction) && isExactCorr(b2.correction)) {
                 cellSet(hasTrailingInitials, true)
-            } else ()
-        } else ();
+            }
+        };
         cellSet(rfi, cellGet(rfi) + 1)
     };
 
@@ -3950,7 +3942,7 @@ def buildPinyinCandidates(
             let blen = vecLen(path.boundaries);
             if (!path.anyCorrected && blen == clen && clen >= 2) {
                 let isUserLearned =
-                    decoder.config.dynamicWordFreq && strMapContains(decoder.user.phrases, path.text);
+                    decoder.config.dynamicWordFreq && mapContains(decoder.user.phrases, path.text);
                 let allFullSyl = cellNew(true);
                 let bi = cellNew(0);
                 while (cellGet(bi) < blen && cellGet(allFullSyl)) {
@@ -3983,7 +3975,7 @@ def buildPinyinCandidates(
                                 },
                                 None -> (),
                             }
-                        } else ()
+                        }
                     };
                     if (clen <= 3) {
                         match (decoder.model, pinyinPathReadyState(path)) {
@@ -3993,7 +3985,7 @@ def buildPinyinCandidates(
                             },
                             _ -> (),
                         }
-                    } else ()
+                    }
                 } else if (cellGet(hasTrailingInitials)) {
                     let initTail = cellNew(0);
                     let revIdx = cellNew(blen - 1);
@@ -4032,7 +4024,7 @@ def buildPinyinCandidates(
                                 let initId = baseInitialId(b.sylDisplay);
                                 if (initId > 0) {
                                     vecPush(cons, pd.SylInitial(initId, strLen(b.sylDisplay) == 2))
-                                } else ();
+                                };
                                 cellSet(bi2, cellGet(bi2) + 1)
                             };
                             if (vecLen(cons) == it) {
@@ -4043,11 +4035,11 @@ def buildPinyinCandidates(
                                     },
                                     None -> (),
                                 }
-                            } else ()
+                            }
                         }
-                    } else ()
-                } else ()
-            } else ();
+                    }
+                }
+            };
             vecPush(rankedVec, (path, cellGet(rankSc)));
             cellSet(i, cellGet(i) + 1)
         };
@@ -4094,8 +4086,8 @@ def buildPinyinCandidates(
         let allowInHead =
             fa < headFullCap && (!isLongSentence || fa == 0 || rankSc >= topScore - 4.5);
         if (!allowInHead && (vecLen(deferredFullCands) >= 12 || rankSc < topScore - 14.0)) ()
-        else if (!strMapContains(seen, path.text)) {
-            strMapInsert(seen, path.text, true);
+        else if (!mapContains(seen, path.text)) {
+            mapInsert(seen, path.text, true);
             let hint = pinyinPathCorrectionHint(path);
             let pc = MkPinyinCandidate {
                 candidate: MkCandidate {
@@ -4114,7 +4106,7 @@ def buildPinyinCandidates(
             } else {
                 vecPush(deferredFullCands, pc)
             }
-        } else ();
+        };
         cellSet(idx, iv + 1)
     };
 
@@ -4142,7 +4134,7 @@ def buildPinyinCandidates(
                     },
                 );
                 cellSet(takenAtEnd, cellGet(takenAtEnd) + 1)
-            } else ();
+            };
             cellSet(pi, cellGet(pi) + 1)
         };
         cellSet(endP, ep - 1)
@@ -4160,13 +4152,13 @@ def buildPinyinCandidates(
         if (!vecIsEmpty(fullPaths)) utf8FirstChar(vecGetOr(fullPaths, 0, dummyPath()).text)
         else None;
     let sameHeadPrefixCnt = cellNew(0);
-    let perSpanCounts: IntMap Int = intMapNew();
+    let perSpanCounts: Map Int Int = mapNew();
     let deferredPrefixCands: Vec PinyinCandidate = vecNew();
     let pwi = cellNew(0);
     while (cellGet(pwi) < vecLen(prefixWords) && cellGet(prefixWordsAdded) < maxPrefixWords) {
         let pw = vecGetOr(prefixWords, cellGet(pwi), dummyPrefixWordItem());
         let spanKey = pw.consumed * 16 + pw.charLen;
-        let spanCnt = match intMapGet(perSpanCounts, spanKey) { Some(c) -> c, None -> 0 };
+        let spanCnt = match mapGet(perSpanCounts, spanKey) { Some(c) -> c, None -> 0 };
         if (spanCnt < 2) {
             let sharesHead =
                 match (topFirstChar, utf8FirstChar(pw.text)) {
@@ -4174,10 +4166,10 @@ def buildPinyinCandidates(
                     _ -> false,
                 };
             if (!(sharesHead && cellGet(sameHeadPrefixCnt) >= 2)) {
-                if (!strMapContains(seen, pw.text)) {
-                    strMapInsert(seen, pw.text, true);
-                    intMapInsert(perSpanCounts, spanKey, spanCnt + 1);
-                    if (sharesHead) cellSet(sameHeadPrefixCnt, cellGet(sameHeadPrefixCnt) + 1) else ();
+                if (!mapContains(seen, pw.text)) {
+                    mapInsert(seen, pw.text, true);
+                    mapInsert(perSpanCounts, spanKey, spanCnt + 1);
+                    if (sharesHead) cellSet(sameHeadPrefixCnt, cellGet(sameHeadPrefixCnt) + 1);
                     vecPush(
                         deferredPrefixCands,
                         MkPinyinCandidate {
@@ -4193,9 +4185,9 @@ def buildPinyinCandidates(
                         },
                     );
                     cellSet(prefixWordsAdded, cellGet(prefixWordsAdded) + 1)
-                } else ()
-            } else ()
-        } else ();
+                }
+            }
+        };
         cellSet(pwi, cellGet(pwi) + 1)
     };
 
@@ -4215,7 +4207,7 @@ def buildPinyinCandidates(
             let edge = vecGetOr(elist, cellGet(ei), dummyLatticeEdge());
             if (edge.start == 0 && isSylMatchFull(edge.syl)) {
                 vecPush(headFullEdges, edge)
-            } else ();
+            };
             cellSet(ei, cellGet(ei) + 1)
         };
         cellSet(hePos, cellGet(hePos) - 1)
@@ -4240,14 +4232,14 @@ def buildPinyinCandidates(
                     let j = cellNew(0);
                     while (cellGet(j) < vecLen(beamHeadChars) && !cellGet(dup)) {
                         let (c, k) = vecGetOr(beamHeadChars, cellGet(j), (0, 0));
-                        if (c == ch && k == b0Keys) cellSet(dup, true) else ();
+                        if (c == ch && k == b0Keys) cellSet(dup, true);
                         cellSet(j, cellGet(j) + 1)
                     };
-                    if (!cellGet(dup)) vecPush(beamHeadChars, (ch, b0Keys)) else ()
+                    if (!cellGet(dup)) vecPush(beamHeadChars, (ch, b0Keys))
                 },
                 None -> (),
             }
-        } else ();
+        };
         cellSet(bhi, cellGet(bhi) + 1)
     };
 
@@ -4274,7 +4266,7 @@ def buildPinyinCandidates(
                                     let j = cellNew(0);
                                     while (cellGet(j) < vecLen(beamHeadChars) && !cellGet(found)) {
                                         let (c, k) = vecGetOr(beamHeadChars, cellGet(j), (0, 0));
-                                        if (c == ch && k == edge.end) cellSet(found, true) else ();
+                                        if (c == ch && k == edge.end) cellSet(found, true);
                                         cellSet(j, cellGet(j) + 1)
                                     };
                                     if (cellGet(found)) 1.8 else 0.0
@@ -4328,14 +4320,14 @@ def buildPinyinCandidates(
     if (isLongSentence && vecLen(deferredPrefixCands) > 0) {
         vecPush(out, vecGetOr(deferredPrefixCands, 0, dummyPinyinCandidate()));
         cellSet(prefCursor, 1)
-    } else ();
+    };
 
     let restSingles: Vec PinyinCandidate = vecNew();
     let si = cellNew(0);
     while (cellGet(si) < vecLen(singleItems)) {
         let item = vecGetOr(singleItems, cellGet(si), dummySingleCharItem());
-        if (!strMapContains(seen, item.text)) {
-            strMapInsert(seen, item.text, true);
+        if (!mapContains(seen, item.text)) {
+            mapInsert(seen, item.text, true);
             vecPush(
                 restSingles,
                 MkPinyinCandidate {
@@ -4350,7 +4342,7 @@ def buildPinyinCandidates(
                     boundaries: vecNew(),
                 },
             )
-        } else ();
+        };
         cellSet(si, cellGet(si) + 1)
     };
 
@@ -4365,11 +4357,11 @@ def buildPinyinCandidates(
         while (cellGet(singleCursor) < vecLen(restSingles) && cellGet(taken) < 5) {
             if (vecLen(out) < 80) {
                 vecPush(out, vecGetOr(restSingles, cellGet(singleCursor), dummyPinyinCandidate()))
-            } else ();
+            };
             cellSet(singleCursor, cellGet(singleCursor) + 1);
             cellSet(taken, cellGet(taken) + 1)
         }
-    } else ();
+    };
 
     let dfi = cellNew(0);
     while (cellGet(dfi) < vecLen(deferredFullCands) && vecLen(out) < 80) {
@@ -4410,13 +4402,13 @@ def buildPinyinCandidates(
                         let e = vecGetOr(elist, cellGet(ei), dummyLatticeEdge());
                         if (e.start == iv && isExactCorr(e.correction) && isSylMatchFull(e.syl)) {
                             cellSet(hit, true)
-                        } else ();
+                        };
                         cellSet(ei, cellGet(ei) + 1)
                     };
-                    if (cellGet(hit)) arraySet(dp, ep, true) else ();
+                    if (cellGet(hit)) arraySet(dp, ep, true);
                     cellSet(endPos, ep + 1)
                 }
-            } else ();
+            };
             cellSet(dpi, iv + 1)
         };
         let hasExactFullParse = arrayGet(dp, n);
@@ -4430,7 +4422,7 @@ def buildPinyinCandidates(
                 let e = vecGetOr(elist, cellGet(ei), dummyLatticeEdge());
                 if (isExactCorr(e.correction) && isSylMatchFull(e.syl)) {
                     cellSet(hasAnyFullSyl, true)
-                } else ();
+                };
                 cellSet(ei, cellGet(ei) + 1)
             };
             cellSet(afi, cellGet(afi) + 1)
@@ -4451,7 +4443,7 @@ def buildPinyinCandidates(
                 let uLow = strToLowerAscii(disp);
                 let dDisp = match enLookupExact(decoder.english, uLow) { Some(e) -> Some(e.display), None -> None };
                 vecPush(enCands, resolveEnglishDisplay(rawCode, Some(disp), dDisp))
-            } else ();
+            };
             cellSet(ui, cellGet(ui) + 1)
         };
         let dPrefs = enLookupPrefix(decoder.english, lower, 3);
@@ -4462,8 +4454,8 @@ def buildPinyinCandidates(
                 let disp =
                     if (e.key == lower) resolveEnglishDisplay(rawCode, None, Some(e.display))
                     else e.display;
-                if (!strVecContains(enCands, disp)) vecPush(enCands, disp) else ()
-            } else ();
+                if (!strVecContains(enCands, disp)) vecPush(enCands, disp)
+            };
             cellSet(di, cellGet(di) + 1)
         };
 
@@ -4474,8 +4466,8 @@ def buildPinyinCandidates(
         while (cellGet(eci) < takeCap) {
             let disp = vecGetOr(enCands, cellGet(eci), "");
             let posIns = minInt(insertAt + cellGet(inserted), vecLen(out));
-            if (!strMapContains(seen, disp)) {
-                strMapInsert(seen, disp, true);
+            if (!mapContains(seen, disp)) {
+                mapInsert(seen, disp, true);
                 vecInsertAt(
                     out,
                     posIns,
@@ -4499,7 +4491,7 @@ def buildPinyinCandidates(
                 while (cellGet(oi) < vecLen(out) && cellGet(exIdx) < 0) {
                     if (vecGetOr(out, cellGet(oi), dummyPinyinCandidate()).candidate.text == disp) {
                         cellSet(exIdx, cellGet(oi))
-                    } else ();
+                    };
                     cellSet(oi, cellGet(oi) + 1)
                 };
                 if (cellGet(exIdx) > posIns) {
@@ -4508,8 +4500,8 @@ def buildPinyinCandidates(
                     cellSet(inserted, cellGet(inserted) + 1)
                 } else if (cellGet(exIdx) >= 0) {
                     cellSet(inserted, cellGet(inserted) + 1)
-                } else ()
-            } else ();
+                }
+            };
             cellSet(eci, cellGet(eci) + 1)
         }
     } else if (n >= 2 && n <= 12 && strLen(rawCode) == n && strAllT9Digits(rawCode)) {
@@ -4521,7 +4513,7 @@ def buildPinyinCandidates(
             let uLow = strToLowerAscii(disp);
             let dDisp = match enLookupExact(decoder.english, uLow) { Some(e) -> Some(e.display), None -> None };
             let res = resolveEnglishDisplay("", Some(disp), dDisp);
-            if (!strVecContains(t9En, res)) vecPush(t9En, res) else ();
+            if (!strVecContains(t9En, res)) vecPush(t9En, res);
             cellSet(ui, cellGet(ui) + 1)
         };
         let dHits = enLookupT9(decoder.english, rawCode, 2);
@@ -4530,7 +4522,7 @@ def buildPinyinCandidates(
             let e = vecGetOr(dHits, cellGet(di), MkEnEntry { key: "", display: "", weight: 0, flags: 0 });
             if (e.weight >= 48000 && !strVecContains(t9En, e.display)) {
                 vecPush(t9En, e.display)
-            } else ();
+            };
             cellSet(di, cellGet(di) + 1)
         };
         let insertAt = minInt(vecLen(out), 3);
@@ -4540,8 +4532,8 @@ def buildPinyinCandidates(
         while (cellGet(ti) < takeCap) {
             let disp = vecGetOr(t9En, cellGet(ti), "");
             let posIns = minInt(insertAt + cellGet(inserted), vecLen(out));
-            if (!strMapContains(seen, disp)) {
-                strMapInsert(seen, disp, true);
+            if (!mapContains(seen, disp)) {
+                mapInsert(seen, disp, true);
                 vecInsertAt(
                     out,
                     posIns,
@@ -4565,7 +4557,7 @@ def buildPinyinCandidates(
                 while (cellGet(oi) < vecLen(out) && cellGet(exIdx) < 0) {
                     if (vecGetOr(out, cellGet(oi), dummyPinyinCandidate()).candidate.text == disp) {
                         cellSet(exIdx, cellGet(oi))
-                    } else ();
+                    };
                     cellSet(oi, cellGet(oi) + 1)
                 };
                 if (cellGet(exIdx) > posIns) {
@@ -4574,11 +4566,11 @@ def buildPinyinCandidates(
                     cellSet(inserted, cellGet(inserted) + 1)
                 } else if (cellGet(exIdx) >= 0) {
                     cellSet(inserted, cellGet(inserted) + 1)
-                } else ()
+                }
             };
             cellSet(ti, cellGet(ti) + 1)
         }
-    } else ();
+    };
 
     (out, fullPaths)
 }
@@ -4655,7 +4647,7 @@ def pinyinStreamRunIncremental(
             cellSet(s.layers, vecNew());
             cellSet(s.layerSigs, vecNew());
             cellSet(s.prevObs, vecNew())
-        } else ();
+        };
 
         let lattice =
             if (isT9) buildT9Lattice(observations, t9LockedSyls, decoder)
@@ -4722,14 +4714,14 @@ def pinyinStreamRunIncremental(
                         while (cellGet(pi) < cap && !cellGet(anyEv)) {
                             if (pinyinPathIsEvicted(vecGetOr(parentLayer, cellGet(pi), dummyPath()))) {
                                 cellSet(anyEv, true)
-                            } else ();
+                            };
                             cellSet(pi, cellGet(pi) + 1)
                         };
                         if (cellGet(anyEv)) {
                             let nextMin = match cellGet(minEvictedParent) { Some(m) -> minInt(m, e.start), None -> e.start };
                             cellSet(minEvictedParent, Some(nextMin))
-                        } else ()
-                    } else ();
+                        }
+                    };
                     cellSet(i, cellGet(i) + 1)
                 };
                 cellSet(endPos, cellGet(endPos) + 1)
@@ -4747,14 +4739,14 @@ def pinyinStreamRunIncremental(
                     while (cellGet(pi) < cap && !cellGet(anyEv)) {
                         if (pinyinPathIsEvicted(vecGetOr(parentLayer, cellGet(pi), dummyPath()))) {
                             cellSet(anyEv, true)
-                        } else ();
+                        };
                         cellSet(pi, cellGet(pi) + 1)
                     };
                     if (cellGet(anyEv)) {
                         let nextMin = match cellGet(minEvictedParent) { Some(m) -> minInt(m, e.start), None -> e.start };
                         cellSet(minEvictedParent, Some(nextMin))
-                    } else ()
-                } else ();
+                    }
+                };
                 cellSet(ni, cellGet(ni) + 1)
             };
 
@@ -4770,7 +4762,7 @@ def pinyinStreamRunIncremental(
                         while (cellGet(pi) < vecLen(lay) && !cellGet(anyEv)) {
                             if (pinyinPathIsEvicted(vecGetOr(lay, cellGet(pi), dummyPath()))) {
                                 cellSet(anyEv, true)
-                            } else ();
+                            };
                             cellSet(pi, cellGet(pi) + 1)
                         };
                         if (!vecIsEmpty(lay) && !cellGet(anyEv)) {
@@ -4788,18 +4780,18 @@ def pinyinStreamRunIncremental(
                                 let pi = cellNew(0);
                                 while (cellGet(pi) < vecLen(lay)) {
                                     let p = vecGetOr(lay, cellGet(pi), dummyPath());
-                                    if (!pinyinPathIsEvicted(p)) vecPush(kept, p) else ();
+                                    if (!pinyinPathIsEvicted(p)) vecPush(kept, p);
                                     cellSet(pi, cellGet(pi) + 1)
                                 };
                                 vecSet(layers, aligned, kept);
                                 cellSet(cp, aligned)
-                            } else ()
-                        } else ()
-                    } else ();
+                            }
+                        }
+                    };
                     cellSet(keepLayers, cellGet(cp) + 1)
                 },
             }
-        } else ();
+        };
 
         vecTruncate(layers, cellGet(keepLayers));
         vecTruncate(layerSigs, cellGet(keepLayers));
@@ -4818,7 +4810,7 @@ def pinyinStreamRunIncremental(
             );
             vecPush(layers, rootLayer);
             vecPush(layerSigs, 0)
-        } else ();
+        };
 
         let startEnd = maxInt(vecLen(layers), 1);
         let curEnd = cellNew(startEnd);
@@ -4845,8 +4837,8 @@ def pinyinStreamRunIncremental(
                         else if (kv + top2StateWindow() >= n) minInt(2, llen)
                         else if (kv + top1StateWindow() >= n) minInt(1, llen)
                         else 0;
-                    if (keepN > 0) vecPush(evictReqs, (kv, keepN)) else ()
-                } else ();
+                    if (keepN > 0) vecPush(evictReqs, (kv, keepN))
+                };
                 cellSet(k, kv + 1)
             };
             materializeMultiLayersBatch(layers, evictReqs, decoder.model);
@@ -4867,10 +4859,10 @@ def pinyinStreamRunIncremental(
                         cellSet(p.state, BeamEvicted);
                         cellSet(pi, cellGet(pi) + 1)
                     }
-                } else ();
+                };
                 cellSet(k2, kv + 1)
             }
-        } else ();
+        };
 
         cellSet(s.prevObs, vecClone(observations, dummyKeyObs()));
         cellSet(s.prevT9Locked, vecClone(t9LockedSyls, (0, "")));
@@ -4886,7 +4878,7 @@ def pinyinStreamRunIncremental(
         while (cellGet(tpi) < vecLen(endNEdges) && !cellGet(hasTerminalPrefix)) {
             if (isSylMatchPrefix(vecGetOr(endNEdges, cellGet(tpi), dummyLatticeEdge()).syl)) {
                 cellSet(hasTerminalPrefix, true)
-            } else ();
+            };
             cellSet(tpi, cellGet(tpi) + 1)
         };
 
@@ -4903,10 +4895,10 @@ def pinyinStreamRunIncremental(
                     if (!vecIsEmpty(lay)) {
                         materializePathsBatch(lay, decoder.model, matLimit);
                         cellSet(foundBp, true)
-                    } else ();
+                    };
                     cellSet(bp, cellGet(bp) - 1)
                 }
-            } else ();
+            };
             let res = buildPinyinCandidates(n, rawCode, lattice, layers, decoder);
             vecSet(layers, n, savedN);
             res
@@ -4918,7 +4910,7 @@ def pinyinStreamRunIncremental(
                 if (!vecIsEmpty(lay)) {
                     materializePathsBatch(lay, decoder.model, matLimit);
                     cellSet(foundBp, true)
-                } else ();
+                };
                 cellSet(bp, cellGet(bp) - 1)
             };
             buildPinyinCandidates(n, rawCode, lattice, layers, decoder)
@@ -5005,10 +4997,10 @@ pub def shuangpinNextKeyPriors(
                 let idx = bv - 97;
                 cellSet(mask, cellGet(mask) | (1 << idx));
                 arraySet(scores, idx, arrayGet(scores, idx) + 2.0)
-            } else ();
+            };
             cellSet(b, bv + 1)
         }
-    } else ();
+    };
 
     if (!expectFinal || cellGet(mask) == 0) {
         let b = cellNew(97);
@@ -5028,13 +5020,13 @@ pub def shuangpinNextKeyPriors(
             arraySet(scores, idx, arrayGet(scores, idx) + 1.0 + 4.5 * rwkvW);
             cellSet(b, bv + 1)
         }
-    } else ();
+    };
 
     let maxS = cellNew(0.0);
     let i = cellNew(0);
     while (cellGet(i) < 26) {
         let v = arrayGet(scores, cellGet(i));
-        if (v > cellGet(maxS)) cellSet(maxS, v) else ();
+        if (v > cellGet(maxS)) cellSet(maxS, v);
         cellSet(i, cellGet(i) + 1)
     };
     let priors: Vec Int = vecWithCap(26);
@@ -5075,7 +5067,7 @@ pub def pinyinNextKeyPriors(
         let isFull = match lookupSyllableId(dict, sub) { Some(_) -> true, None -> false };
         if (isFull || strVecContains(orthoSyls, sub)) {
             cellSet(canEndSyllable, true)
-        } else ();
+        };
 
         let sids = syllablesWithPrefix(dict, sub);
         let si = cellNew(0);
@@ -5087,8 +5079,8 @@ pub def pinyinNextKeyPriors(
                     let idx = nextB - 97;
                     cellSet(mask, cellGet(mask) | (1 << idx));
                     arraySet(scores, idx, arrayGet(scores, idx) + 2.0)
-                } else ()
-            } else ();
+                }
+            };
             cellSet(si, cellGet(si) + 1)
         };
 
@@ -5101,8 +5093,8 @@ pub def pinyinNextKeyPriors(
                     let idx = nextB - 97;
                     cellSet(mask, cellGet(mask) | (1 << idx));
                     arraySet(scores, idx, arrayGet(scores, idx) + 2.0)
-                } else ()
-            } else ();
+                }
+            };
             cellSet(oi, cellGet(oi) + 1)
         };
         cellSet(l, lv + 1)
@@ -5119,13 +5111,13 @@ pub def pinyinNextKeyPriors(
             arraySet(scores, idx, arrayGet(scores, idx) + 1.0 + 4.5 * rwkvW);
             cellSet(i, cellGet(i) + 1)
         }
-    } else ();
+    };
 
     let maxS = cellNew(0.0);
     let i = cellNew(0);
     while (cellGet(i) < 26) {
         let v = arrayGet(scores, cellGet(i));
-        if (v > cellGet(maxS)) cellSet(maxS, v) else ();
+        if (v > cellGet(maxS)) cellSet(maxS, v);
         cellSet(i, cellGet(i) + 1)
     };
     let priors: Vec Int = vecWithCap(26);
@@ -5168,7 +5160,7 @@ pub def t9SyllableOptions(
                 cellSet(start, minInt(cellGet(start) + klen, n));
                 if (cellGet(start) < n && vecGetOr(observations, cellGet(start), dummyKeyObs()).ch == 39) {
                     cellSet(start, cellGet(start) + 1)
-                } else ()
+                }
             };
             cellSet(li, cellGet(li) + 1)
         };
@@ -5200,7 +5192,7 @@ pub def t9SyllableOptions(
                             Some(_) ->
                                 if (!strVecContains(beamPreferred, firstSyl)) {
                                     vecPush(beamPreferred, firstSyl)
-                                } else (),
+                                },
                             None -> (),
                         };
                         cellSet(matched, true)
@@ -5214,7 +5206,7 @@ pub def t9SyllableOptions(
 
             let maxLen = minInt(n - st, maxSylLen());
             let items: Vec (String, Int, Int64, Bool) = vecNew();
-            let seen: StrMap Bool = strMapNew();
+            let seen: Map String Bool = mapNew();
             let len = cellNew(maxLen);
             while (cellGet(len) >= 1) {
                 let lv = cellGet(len);
@@ -5230,27 +5222,27 @@ pub def t9SyllableOptions(
                 };
                 if (cellGet(allDigits)) {
                     let digits = bufToString(sb);
-                    match strMapGet(t9m, digits) {
+                    match mapGet(t9m, digits) {
                         Some(sids) -> {
                             let si = cellNew(0);
                             while (cellGet(si) < vecLen(sids)) {
                                 let sid = vecGetOr(sids, cellGet(si), 0);
                                 let sylStr = syllableStr(dict, sid);
-                                if (!strMapContains(seen, sylStr)) {
-                                    strMapInsert(seen, sylStr, true);
+                                if (!mapContains(seen, sylStr)) {
+                                    mapInsert(seen, sylStr, true);
                                     let chars = lookupChars(dict, sid, false);
                                     let topW =
                                         if (vecLen(chars) > 0) vecGetOr(chars, 0, MkPinyinEntryRef { text: "", weight: intToI64(0), flags: 0 }).weight
                                         else intToI64(0);
                                     let inBeam = strVecContains(beamPreferred, sylStr);
                                     vecPush(items, (sylStr, lv, topW, inBeam))
-                                } else ();
+                                };
                                 cellSet(si, cellGet(si) + 1)
                             }
                         },
                         None -> (),
                     }
-                } else ();
+                };
                 cellSet(len, lv - 1)
             };
 
@@ -5295,7 +5287,7 @@ pub def t9NextKeyPriors(
     let tailLen = strLen(tail);
     let maxTail = minInt(tailLen, maxSylLen());
     let t9m = t9Map(dict);
-    let t9Entries = strMapEntries(t9m);
+    let t9Entries = mapEntries(t9m);
 
     let canEndSyllable = cellNew(tailLen == 0);
     let l = cellNew(1);
@@ -5303,7 +5295,7 @@ pub def t9NextKeyPriors(
         let lv = cellGet(l);
         let sub = strSlice(tail, tailLen - lv, tailLen);
         if (strAllT9Digits(sub)) {
-            if (strMapContains(t9m, sub)) cellSet(canEndSyllable, true) else ();
+            if (mapContains(t9m, sub)) cellSet(canEndSyllable, true);
             let tei = cellNew(0);
             while (cellGet(tei) < vecLen(t9Entries)) {
                 let (digitsKey, _) = vecGetOr(t9Entries, cellGet(tei), ("", vecNew()));
@@ -5313,11 +5305,11 @@ pub def t9NextKeyPriors(
                         let idx = nextB - 50;
                         cellSet(mask, cellGet(mask) | (1 << idx));
                         arraySet(scores, idx, arrayGet(scores, idx) + 2.0)
-                    } else ()
-                } else ();
+                    }
+                };
                 cellSet(tei, cellGet(tei) + 1)
             }
-        } else ();
+        };
         cellSet(l, lv + 1)
     };
 
@@ -5328,14 +5320,12 @@ pub def t9NextKeyPriors(
         let i = cellNew(0);
         while (cellGet(i) < ssLen) {
             let b = strByteAt(sylStarts, cellGet(i));
-            match letterToT9Digit(b) {
-                Some(d) -> {
-                    let idx = d - 50;
-                    cellSet(mask, cellGet(mask) | (1 << idx));
-                    let w = match rwkvStartPriors { Some(p) -> vecGetOr(p, b - 97, 0.0), None -> 0.0 };
-                    if (w > arrayGet(rwkvT9, idx)) arraySet(rwkvT9, idx, w) else ()
-                },
-                None -> (),
+            let d = letterToT9Digit(b);
+            if (d >= 2) {
+                let idx = d - 2;
+                cellSet(mask, cellGet(mask) | (1 << idx));
+                let w = match rwkvStartPriors { Some(p) -> vecGetOr(p, b - 97, 0.0), None -> 0.0 };
+                if (w > arrayGet(rwkvT9, idx)) arraySet(rwkvT9, idx, w)
             };
             cellSet(i, cellGet(i) + 1)
         };
@@ -5344,16 +5334,16 @@ pub def t9NextKeyPriors(
             let jv = cellGet(j);
             if ((cellGet(mask) & (1 << jv)) != 0) {
                 arraySet(scores, jv, arrayGet(scores, jv) + 1.0 + 4.5 * arrayGet(rwkvT9, jv))
-            } else ();
+            };
             cellSet(j, jv + 1)
         }
-    } else ();
+    };
 
     let maxS = cellNew(0.0);
     let i = cellNew(0);
     while (cellGet(i) < 8) {
         let v = arrayGet(scores, cellGet(i));
-        if (v > cellGet(maxS)) cellSet(maxS, v) else ();
+        if (v > cellGet(maxS)) cellSet(maxS, v);
         cellSet(i, cellGet(i) + 1)
     };
     let priors: Vec Int = vecWithCap(8);

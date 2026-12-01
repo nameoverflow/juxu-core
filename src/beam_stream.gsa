@@ -201,7 +201,7 @@ pub def beamMaterializePathsBatch(
                     cellSet(p.state, BeamReady(st));
                     cellSet(k, cellGet(k) + 1)
                 }
-            } else ()
+            }
         },
     }
 }
@@ -232,7 +232,7 @@ pub def beamMaterializeMultiLayersBatch(
                             };
                             cellSet(i, cellGet(i) + 1)
                         }
-                    } else ();
+                    };
                     cellSet(ri, cellGet(ri) + 1)
                 }
             },
@@ -259,7 +259,7 @@ pub def beamMaterializeMultiLayersBatch(
                             };
                             cellSet(idx, iv + 1)
                         }
-                    } else ();
+                    };
                     cellSet(ri, cellGet(ri) + 1)
                 };
                 if (!vecIsEmpty(coords)) {
@@ -273,7 +273,7 @@ pub def beamMaterializeMultiLayersBatch(
                         cellSet(p.state, BeamReady(st));
                         cellSet(k, cellGet(k) + 1)
                     }
-                } else ()
+                }
             },
         }
     }
@@ -286,14 +286,14 @@ pub def beamPushDedup(paths: Vec (BeamPath b), newPath: BeamPath b): Void = {
     while (cellGet(pi) < vecLen(paths) && cellGet(foundIdx) < 0) {
         if (vecGetOr(paths, cellGet(pi), dPath).text == newPath.text) {
             cellSet(foundIdx, cellGet(pi))
-        } else ();
+        };
         cellSet(pi, cellGet(pi) + 1)
     };
     if (cellGet(foundIdx) >= 0) {
         let ex = vecGetOr(paths, cellGet(foundIdx), dPath);
         if (newPath.score > ex.score) {
             vecSet(paths, cellGet(foundIdx), newPath)
-        } else ()
+        }
     } else {
         vecPush(paths, newPath)
     }
@@ -351,7 +351,7 @@ pub def beamLiveStateCount(layers: Vec (Vec (BeamPath b))): Int = {
         let j = cellNew(0);
         while (cellGet(j) < vecLen(layer)) {
             let p = vecGetOr(layer, cellGet(j), dPath);
-            if (beamPathIsLive(p)) cellSet(cnt, cellGet(cnt) + 1) else ();
+            if (beamPathIsLive(p)) cellSet(cnt, cellGet(cnt) + 1);
             cellSet(j, cellGet(j) + 1)
         };
         cellSet(i, cellGet(i) + 1)
@@ -373,7 +373,7 @@ pub def beamBestReadyState(layers: Vec (Vec (BeamPath b))): Option RwkvState = {
                 Some(st) -> cellSet(found, Some(st)),
                 None -> (),
             }
-        } else ();
+        };
         cellSet(i, cellGet(i) - 1)
     };
     cellGet(found)
@@ -393,7 +393,7 @@ pub def beamStreamPreview(layers: Vec (Vec (BeamPath b)), first: Int, code: Stri
             let tailStart = first + idx;
             let tail = if (tailStart < strLen(code)) strSlice(code, tailStart, strLen(code)) else "";
             cellSet(found, Some(best.text + tail))
-        } else ();
+        };
         cellSet(i, idx - 1)
     };
     match cellGet(found) {
@@ -427,7 +427,7 @@ pub def beamJoinStrings(parts: Vec String, sep: String): String = {
         let b = bufNew();
         let i = cellNew(0);
         while (cellGet(i) < n) {
-            if (cellGet(i) > 0) bufPushStr(b, sep) else ();
+            if (cellGet(i) > 0) bufPushStr(b, sep);
             bufPushStr(b, vecGetOr(parts, cellGet(i), ""));
             cellSet(i, cellGet(i) + 1)
         };

@@ -66,7 +66,7 @@ pub def engineNewHandle(): Int64 =
     gcHandleNew(engineNew())
 
 pub def engineFreeHandle(h: Int64): Void =
-    if (h != intToI64(0)) gcHandleFree(h) else ()
+    if (h != intToI64(0)) gcHandleFree(h)
 
 // ============================================================================
 // Dictionary & Aux Loading (3..9)
@@ -93,7 +93,7 @@ pub def loadAuxMmap(h: Int64, path: String): Int =
     else okToInt(loadDict(getEngine(h), AuxModel, path))
 
 pub def retainOnlySchemaDict(h: Int64, sId: Int): Void =
-    if (h != intToI64(0)) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId)) else ()
+    if (h != intToI64(0)) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId))
 
 pub def hasActiveDict(h: Int64): Int =
     if (h == intToI64(0)) 0
@@ -112,13 +112,13 @@ pub def saveConfig(h: Int64, path: String): Int =
     else okToInt(jcSaveConfig(getEngine(h), path))
 
 pub def setConfigToml(h: Int64, tomlStr: String): Void =
-    if (h != intToI64(0)) applyConfig(getEngine(h), Toml, tomlStr) else ()
+    if (h != intToI64(0)) applyConfig(getEngine(h), Toml, tomlStr)
 
 pub def getConfigToml(h: Int64): String =
     if (h == intToI64(0)) "" else exportConfig(getEngine(h), Toml)
 
 pub def setConfigJson(h: Int64, jsonStr: String): Void =
-    if (h != intToI64(0)) applyConfig(getEngine(h), Json, jsonStr) else ()
+    if (h != intToI64(0)) applyConfig(getEngine(h), Json, jsonStr)
 
 pub def getConfigJson(h: Int64): String =
     if (h == intToI64(0)) "{}" else exportConfig(getEngine(h), Json)
@@ -208,7 +208,7 @@ pub def setKeyLayout(
 ): Void =
     if (h != intToI64(0)) {
         jcSetKeyLayout(getEngine(h), readPairsF32(centersXy52, 26), originX, originY, pitchX, pitchY)
-    } else ()
+    }
 
 pub def setT9Layout(
     h: Int64,
@@ -220,10 +220,10 @@ pub def setT9Layout(
 ): Void =
     if (h != intToI64(0)) {
         jcSetT9Layout(getEngine(h), readPairsF32(centersXy16, 8), originX, originY, pitchX, pitchY)
-    } else ()
+    }
 
 pub def resetTouchProfile(h: Int64): Void =
-    if (h != intToI64(0)) jcResetTouchProfile(getEngine(h)) else ()
+    if (h != intToI64(0)) jcResetTouchProfile(getEngine(h))
 
 pub def setTouchProfile(h: Int64, offsetsXy52Opt: Option Ptr, counts26Opt: Option Ptr): Void =
     if (h == intToI64(0)) ()
@@ -255,16 +255,16 @@ pub def touchProfileJson(h: Int64): String =
 // ============================================================================
 
 pub def clearComposition(h: Int64): Void =
-    if (h != intToI64(0)) clear(getEngine(h)) else ()
+    if (h != intToI64(0)) clear(getEngine(h))
 
 pub def trimMemory(h: Int64): Void =
     if (h != intToI64(0)) jcTrimMemory(getEngine(h)) else gcTrim()
 
 pub def abandonComposition(h: Int64, timestampMs: Int64): Void =
-    if (h != intToI64(0)) abandon(getEngine(h), timestampMs) else ()
+    if (h != intToI64(0)) abandon(getEngine(h), timestampMs)
 
 pub def notifyPostCommitBackspace(h: Int64, timestampMs: Int64): Void =
-    if (h != intToI64(0)) jcNotifyPostCommitBackspace(getEngine(h), timestampMs) else ()
+    if (h != intToI64(0)) jcNotifyPostCommitBackspace(getEngine(h), timestampMs)
 
 pub def commitPendingJson(h: Int64, timestampMs: Int64): String =
     if (h == intToI64(0)) "{}"
@@ -274,7 +274,7 @@ pub def commitPendingJson(h: Int64, timestampMs: Int64): String =
     }
 
 pub def resetQuoteState(h: Int64): Void =
-    if (h != intToI64(0)) jcResetQuoteState(getEngine(h)) else ()
+    if (h != intToI64(0)) jcResetQuoteState(getEngine(h))
 
 pub def handleKeyJson(
     h: Int64,
@@ -373,10 +373,10 @@ pub def stateJson(h: Int64): String =
     }
 
 pub def setContext(h: Int64, contextUtf8: String): Void =
-    if (h != intToI64(0)) jcSetContext(getEngine(h), contextUtf8) else ()
+    if (h != intToI64(0)) jcSetContext(getEngine(h), contextUtf8)
 
 pub def acceptPrediction(h: Int64, textUtf8: String, timestampMs: Int64): Void =
-    if (h != intToI64(0)) jcAcceptPrediction(getEngine(h), textUtf8, timestampMs) else ()
+    if (h != intToI64(0)) jcAcceptPrediction(getEngine(h), textUtf8, timestampMs)
 
 pub def predictNextJson(h: Int64, maxCount: Int): String =
     if (h == intToI64(0)) "[]"

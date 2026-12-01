@@ -4,9 +4,9 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGetOr, vecSet}
-use std.map.{IntMap, intMapNew, intMapGet, intMapInsert}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy}
+use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy, matchMagic8}
 use code.{
     PackedCode, MkPackedCode, packedEmpty, packedFromAscii, packedLen, packedPrefixRange,
     Stem2, MkStem2, stem2IsValid, composePhraseCode
@@ -36,19 +36,6 @@ def u32Mask64(): Int64 = (intToI64(1) << 32) - intToI64(1)
 def u32ToI64(v: Int): Int64 = intToI64(v) & u32Mask64()
 
 def readU32AsI64(ptr: Ptr, off: Int): Int64 = u32ToI64(ptrReadU32Le(ptr, off))
-
-def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
-    if (byteLen < 8 || strLen(magic) < 8) false
-    else {
-        ptrByteAt(ptr, 0) == strByteAt(magic, 0)
-        && ptrByteAt(ptr, 1) == strByteAt(magic, 1)
-        && ptrByteAt(ptr, 2) == strByteAt(magic, 2)
-        && ptrByteAt(ptr, 3) == strByteAt(magic, 3)
-        && ptrByteAt(ptr, 4) == strByteAt(magic, 4)
-        && ptrByteAt(ptr, 5) == strByteAt(magic, 5)
-        && ptrByteAt(ptr, 6) == strByteAt(magic, 6)
-        && ptrByteAt(ptr, 7) == strByteAt(magic, 7)
-    }
 
 def schemaIsWubi(schemaId: Int): Bool =
     schemaId == 86 || schemaId == 98 || schemaId == 6 || schemaId == 2006
@@ -269,7 +256,7 @@ pub def lookupExact(d: DictView, code: PackedCode, includeRare: Bool): Vec DictE
                     Some(e) ->
                         if (includeRare || !dictEntryIsExtRare(e)) {
                             vecPush(out, e)
-                        } else (),
+                        },
                     None -> (),
                 };
                 cellSet(i, cellGet(i) + 1)
@@ -293,7 +280,7 @@ pub def hasExact(d: DictView, code: PackedCode, includeRare: Bool): Bool = {
             while (cellGet(i) < end && !cellGet(found)) {
                 match entryAt(d, cellGet(i), code) {
                     Some(e) ->
-                        if (!dictEntryIsExtRare(e)) cellSet(found, true) else (),
+                        if (!dictEntryIsExtRare(e)) cellSet(found, true),
                     None -> (),
                 };
                 cellSet(i, cellGet(i) + 1)
@@ -338,7 +325,7 @@ pub def validNextLettersMask(d: DictView, prefix: String, includeRare: Bool): In
                             if (count > 0) {
                                 cellSet(mask, cellGet(mask) | (1 << li));
                                 cellSet(done, true)
-                            } else ()
+                            }
                         } else {
                             let found = cellNew(false);
                             let i = cellNew(start);
@@ -346,7 +333,7 @@ pub def validNextLettersMask(d: DictView, prefix: String, includeRare: Bool): In
                             while (cellGet(i) < end && !cellGet(found)) {
                                 match entryAt(d, cellGet(i), c) {
                                     Some(e) ->
-                                        if (!dictEntryIsExtRare(e)) cellSet(found, true) else (),
+                                        if (!dictEntryIsExtRare(e)) cellSet(found, true),
                                     None -> (),
                                 };
                                 cellSet(i, cellGet(i) + 1)
@@ -354,7 +341,7 @@ pub def validNextLettersMask(d: DictView, prefix: String, includeRare: Bool): In
                             if (cellGet(found)) {
                                 cellSet(mask, cellGet(mask) | (1 << li));
                                 cellSet(done, true)
-                            } else ()
+                            }
                         };
                         cellSet(bIdx, cellGet(bIdx) + 1)
                     }
@@ -423,7 +410,7 @@ pub def bestContinuationPerLetter(d: DictView, prefix: String, includeRare: Bool
                                                         else if (c.raw != ext.raw && prev.code.raw == ext.raw) false
                                                         else e.weight > prev.weight,
                                                 };
-                                            if (replace) cellSet(bestE, Some(e)) else ();
+                                            if (replace) cellSet(bestE, Some(e));
                                             cellSet(picked, true)
                                         },
                                 };
@@ -434,7 +421,7 @@ pub def bestContinuationPerLetter(d: DictView, prefix: String, includeRare: Bool
                                     Some(x) -> x.code.raw == ext.raw && n == 3,
                                     None -> false,
                                 };
-                            if (exactDone) cellSet(stop, true) else ();
+                            if (exactDone) cellSet(stop, true);
                             cellSet(bIdx, cellGet(bIdx) + 1)
                         }
                     };
@@ -472,13 +459,13 @@ pub def lookupLongerPrefix(d: DictView, prefix: PackedCode, limit: Int, includeR
                             Some(e) ->
                                 if (includeRare || !dictEntryIsExtRare(e)) {
                                     vecPush(collected, e)
-                                } else (),
+                                },
                             None -> (),
                         };
                         cellSet(i, cellGet(i) + 1)
                     }
-                } else ();
-                if (vecLen(collected) >= capLimit) cellSet(stop, true) else ();
+                };
+                if (vecLen(collected) >= capLimit) cellSet(stop, true);
                 cellSet(bIdx, cellGet(bIdx) + 1)
             }
         };
@@ -511,7 +498,7 @@ pub def hasPrefixOrExact(d: DictView, prefix: PackedCode, includeRare: Bool): Bo
             if (count > 0) {
                 cellSet(found, true);
                 cellSet(stop, true)
-            } else ()
+            }
         } else {
             let i = cellNew(start);
             let end = start + count;
@@ -521,7 +508,7 @@ pub def hasPrefixOrExact(d: DictView, prefix: PackedCode, includeRare: Bool): Bo
                         if (!dictEntryIsExtRare(e)) {
                             cellSet(found, true);
                             cellSet(stop, true)
-                        } else (),
+                        },
                     None -> (),
                 };
                 cellSet(i, cellGet(i) + 1)
@@ -578,11 +565,11 @@ pub def topPrefixEntries(d: DictView, prefix: PackedCode, limit: Int, includeRar
                                     if (vecLen(best) > limit) {
                                         let _ = vecPop(best);
                                         ()
-                                    } else ();
+                                    };
                                     if (vecLen(best) == limit) {
                                         cellSet(floorWt, vecGetOr(best, limit - 1, dummy).weight)
-                                    } else ()
-                                } else ()
+                                    }
+                                }
                             },
                     };
                     cellSet(i, cellGet(i) + 1)
@@ -686,7 +673,7 @@ pub def containsExactWord(d: DictView, text: String): Option Int64 =
             let found: Cell (Option Int64) = cellNew(None);
             while (cellGet(i) < n && match cellGet(found) { None -> true, Some(_) -> false }) {
                 let e = vecGetOr(entries, cellGet(i), dummy);
-                if (e.text == text) cellSet(found, Some(e.weight)) else ();
+                if (e.text == text) cellSet(found, Some(e.weight));
                 cellSet(i, cellGet(i) + 1)
             };
             cellGet(found)
@@ -902,7 +889,7 @@ pub def lookupPinyin(a: AuxView, query: String, limit: Int): Vec PinyinReverseHi
                 if (py < loPy) cellSet(lo, mid + 1) else cellSet(hi, mid)
             };
             let results: Vec PinyinReverseHit = vecNew();
-            let seen: IntMap Bool = intMapNew();
+            let seen: Map Int Bool = mapNew();
             let idx = cellNew(cellGet(lo));
             let capLimit = limit * 6;
             let stop = cellNew(false);
@@ -920,10 +907,10 @@ pub def lookupPinyin(a: AuxView, query: String, limit: Int): Vec PinyinReverseHi
                     while (cellGet(i) < end && vecLen(results) < capLimit) {
                         let ioff = a.pyItemsOff + cellGet(i) * pyItemStride();
                         let cp = ptrReadU32Le(a.ptr, ioff);
-                        match intMapGet(seen, cp) {
+                        match mapGet(seen, cp) {
                             Some(_) -> (),
                             None -> {
-                                intMapInsert(seen, cp, true);
+                                mapInsert(seen, cp, true);
                                 let wt = readU32AsI64(a.ptr, ioff + 4);
                                 let so = ptrReadU16Le(a.ptr, ioff + 8);
                                 let sl = ptrReadU16Le(a.ptr, ioff + 10);
@@ -943,7 +930,7 @@ pub def lookupPinyin(a: AuxView, query: String, limit: Int): Vec PinyinReverseHi
                         };
                         cellSet(i, cellGet(i) + 1)
                     };
-                    if (vecLen(results) >= capLimit) cellSet(stop, true) else ();
+                    if (vecLen(results) >= capLimit) cellSet(stop, true);
                     cellSet(idx, cellGet(idx) + 1)
                 }
             };

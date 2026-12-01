@@ -2,7 +2,7 @@
 
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet, vecClear}
-use std.map.{StrMap, strMapNew, strMapContains, strMapInsert}
+use std.map.{Map, mapNew, mapContains, mapInsert}
 use std.str.{intToStr, strStartsWith}
 use std.math.{exp, log, floor}
 use util.{
@@ -217,7 +217,7 @@ def strContainsByte(s: String, target: Int): Bool = {
     let i = cellNew(0);
     let found = cellNew(false);
     while (cellGet(i) < n && !cellGet(found)) {
-        if (strByteAt(s, cellGet(i)) == target) cellSet(found, true) else ();
+        if (strByteAt(s, cellGet(i)) == target) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -229,7 +229,7 @@ def candidatesContainsText(cands: Vec DecodeCandidate, text: String): Bool = {
     let i = cellNew(0);
     let found = cellNew(false);
     while (cellGet(i) < n && !cellGet(found)) {
-        if (vecGetOr(cands, cellGet(i), dummy).text == text) cellSet(found, true) else ();
+        if (vecGetOr(cands, cellGet(i), dummy).text == text) cellSet(found, true);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
@@ -272,7 +272,7 @@ def stepRwkvText(nv: NeuralView, base: RwkvState, text: String): RwkvState = {
         if (isCjkIdeograph(cp)) {
             let tok = neuralCharToToken(nv, cp);
             neuralStepToken(nv, tok, st)
-        } else ();
+        };
         cellSet(pos, next)
     };
     st
@@ -449,9 +449,9 @@ pub def lmWordLogp(
                     let lp1 = neuralCachePhraseLogp(
                         nvRef, st, ctxChars, codepointToString(c1), false, env.config, env.user,
                     );
-                    if (cellGet(rwkvLp) > lp1) cellSet(rwkvLp, lp1) else ()
-                } else ()
-            } else ();
+                    if (cellGet(rwkvLp) > lp1) cellSet(rwkvLp, lp1)
+                }
+            };
             let dictAdj = if (dictWeight > intToI64(0)) {
                 0.08 * clampFloat(log(intToFloat(i64ToInt(dictWeight)) + 50.0) - 14.0, -3.5, 0.8)
             } else {
@@ -539,7 +539,7 @@ pub def lmPrefixLogp(
                                         let fMatch = strLen(f0) > 0 && strByteAt(f0, 0) == keyByte;
                                         if (sMatch || fMatch) {
                                             cellSet(acc, logsumexpPair(cellGet(acc), clampFloat(lp, -13.5, -0.05)))
-                                        } else ()
+                                        }
                                     },
                                     None -> (),
                                 };
@@ -571,13 +571,13 @@ pub def lmPrefixLogp(
                                                             None -> -7.5,
                                                         };
                                                         cellSet(best, maxFloat(cellGet(best), minFloat(u + 0.5 * hit.boost, -0.5)))
-                                                    } else ()
+                                                    }
                                                 },
                                                 None -> (),
                                             };
                                             cellSet(bi, cellGet(bi) + 1)
                                         }
-                                    } else ()
+                                    }
                                 },
                                 None -> (),
                             };
@@ -598,7 +598,7 @@ pub def lmPrefixLogp(
                 if (!hasUser && !hasDict) {
                     None
                 } else {
-                    let seen: StrMap Bool = strMapNew();
+                    let seen: Map String Bool = mapNew();
                     let lse = cellNew(negInf());
                     let dummyEntry = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
 
@@ -606,13 +606,13 @@ pub def lmPrefixLogp(
                     let ui = cellNew(0);
                     while (cellGet(ui) < uLim) {
                         let (utext, _, _) = vecGetOr(uExactAll, cellGet(ui), ("", 0, intToI64(0)));
-                        if (!strMapContains(seen, utext)) {
-                            strMapInsert(seen, utext, true);
+                        if (!mapContains(seen, utext)) {
+                            mapInsert(seen, utext, true);
                             let lp = lmWordLogp(
                                 env, nv, state, ctxChars, lastComm, utext, intToI64(50000000), rlen == 4,
                             );
                             cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                        } else ();
+                        };
                         cellSet(ui, cellGet(ui) + 1)
                     };
 
@@ -621,29 +621,29 @@ pub def lmPrefixLogp(
                         let upi = cellNew(0);
                         while (cellGet(upi) < vecLen(uPref)) {
                             let (_, utext, _) = vecGetOr(uPref, cellGet(upi), (packedEmpty(), "", 0));
-                            if (!strMapContains(seen, utext)) {
-                                strMapInsert(seen, utext, true);
+                            if (!mapContains(seen, utext)) {
+                                mapInsert(seen, utext, true);
                                 let lp = lmWordLogp(
                                     env, nv, state, ctxChars, lastComm, utext, intToI64(50000000), false,
                                 );
                                 cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                            } else ();
+                            };
                             cellSet(upi, cellGet(upi) + 1)
                         }
-                    } else ();
+                    };
 
                     let dExact = lookupExact(dict, rightCode, false);
                     let dLim = minInt(vecLen(dExact), 4);
                     let di = cellNew(0);
                     while (cellGet(di) < dLim) {
                         let e = vecGetOr(dExact, cellGet(di), dummyEntry);
-                        if (!strMapContains(seen, e.text)) {
-                            strMapInsert(seen, e.text, true);
+                        if (!mapContains(seen, e.text)) {
+                            mapInsert(seen, e.text, true);
                             let lp = lmWordLogp(
                                 env, nv, state, ctxChars, lastComm, e.text, e.weight, rlen == 4,
                             );
                             cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                        } else ();
+                        };
                         cellSet(di, cellGet(di) + 1)
                     };
 
@@ -652,13 +652,13 @@ pub def lmPrefixLogp(
                         let dpi = cellNew(0);
                         while (cellGet(dpi) < vecLen(dPref)) {
                             let e = vecGetOr(dPref, cellGet(dpi), dummyEntry);
-                            if (!strMapContains(seen, e.text)) {
-                                strMapInsert(seen, e.text, true);
+                            if (!mapContains(seen, e.text)) {
+                                mapInsert(seen, e.text, true);
                                 let lp = lmWordLogp(
                                     env, nv, state, ctxChars, lastComm, e.text, e.weight, false,
                                 );
                                 cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                            } else ();
+                            };
                             cellSet(dpi, cellGet(dpi) + 1)
                         };
 
@@ -674,15 +674,15 @@ pub def lmPrefixLogp(
                                             let f0 = packedAsString(meta.fullCode);
                                             if (strStartsWith(s0, rightStr) || strStartsWith(f0, rightStr)) {
                                                 let s = codepointToString(ch);
-                                                if (!strMapContains(seen, s)) {
-                                                    strMapInsert(seen, s, true);
+                                                if (!mapContains(seen, s)) {
+                                                    mapInsert(seen, s, true);
                                                     let ctxNg = computeContextBoost(
                                                         env.user, env.aux, lastComm, ctxChars, s, env.lmWeights,
                                                     );
                                                     let lp = clampFloat(rawLp, -13.5, -0.02) + 0.22 * minFloat(ctxNg, 7.0);
                                                     cellSet(lse, logsumexpPair(cellGet(lse), lp))
-                                                } else ()
-                                            } else ()
+                                                }
+                                            }
                                         },
                                         None -> (),
                                     };
@@ -691,7 +691,7 @@ pub def lmPrefixLogp(
                             },
                             _ -> (),
                         }
-                    } else ();
+                    };
 
                     let finalLse = cellGet(lse);
                     if (!isFiniteScore(finalLse)) None
@@ -783,7 +783,7 @@ pub def evaluateMissedSpaceOnRebuild(
                                     };
                                     if (better) {
                                         cellSet(bestPair, Some((cut, c1 + c2, pairNats)))
-                                    } else ()
+                                    }
                                 },
                                 _ -> (),
                             }
@@ -807,8 +807,8 @@ pub def evaluateMissedSpaceOnRebuild(
                             } else if (pairNats >= typoNats - 1.5) {
                                 let pos = minInt(vecLen(candidates), 1);
                                 vecInsertCandidate(candidates, pos, cand)
-                            } else ()
-                        } else ()
+                            }
+                        }
                     },
                     None -> (),
                 }
@@ -896,7 +896,7 @@ pub def evaluateMissedSpaceOnRebuild(
                                                         };
                                                         if (betterP) {
                                                             cellSet(bestPair, Some((cut, comb, pairNats)))
-                                                        } else ()
+                                                        }
                                                     },
                                                     None -> (),
                                                 };
@@ -906,11 +906,11 @@ pub def evaluateMissedSpaceOnRebuild(
                                                 };
                                                 if (betterS) {
                                                     cellSet(bestSplit, Some((cut, c1, splitNats)))
-                                                } else ()
+                                                }
                                             },
                                             None -> (),
                                         }
-                                    } else ()
+                                    }
                                 },
                                 None -> (),
                             }
@@ -954,7 +954,7 @@ pub def evaluateMissedSpaceOnRebuild(
                                                 0.94
                                             };
                                             vecInsertCandidate(candidates, 0, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                        } else ()
+                                        }
                                     },
                                     None -> (),
                                 }
@@ -967,7 +967,7 @@ pub def evaluateMissedSpaceOnRebuild(
                                             let conf = softmaxPairFirst(pnats, typoNats);
                                             let pos = minInt(vecLen(candidates), 1);
                                             vecInsertCandidate(candidates, pos, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                        } else ()
+                                        }
                                     },
                                     None -> (),
                                 }
@@ -980,7 +980,7 @@ pub def evaluateMissedSpaceOnRebuild(
                             } else {
                                 if (bsSplitNats >= exactNats + holdFourthMargin) {
                                     cellSet(msState.holdFourthForSplit, true)
-                                } else ();
+                                };
                                 match cellGet(bestPair) {
                                     Some((pcut, ptext, pnats)) -> {
                                         if (!candidatesContainsText(candidates, ptext)) {
@@ -992,8 +992,8 @@ pub def evaluateMissedSpaceOnRebuild(
                                                 let conf = softmaxPairFirst(pnats, exactNats);
                                                 let pos = minInt(vecLen(candidates), 1);
                                                 vecInsertCandidate(candidates, pos, makeSplitCandidate(rawCode, pcut, ptext, conf))
-                                            } else ()
-                                        } else ()
+                                            }
+                                        }
                                     },
                                     None -> (),
                                 }
@@ -1047,7 +1047,7 @@ pub def tryResolveFifthKeySplit(
                     let ci = cellNew(0);
                     while (cellGet(ci) < vecLen(candidates) && match cellGet(exactCand) { None -> true, Some(_) -> false }) {
                         let c = vecGetOr(candidates, cellGet(ci), dummyCand);
-                        if (c.isExact) cellSet(exactCand, Some(c)) else ();
+                        if (c.isExact) cellSet(exactCand, Some(c));
                         cellSet(ci, cellGet(ci) + 1)
                     };
 
@@ -1064,7 +1064,7 @@ pub def tryResolveFifthKeySplit(
                                 if (e.text == ec.text) {
                                     cellSet(foundWt, e.weight);
                                     cellSet(found, true)
-                                } else ();
+                                };
                                 cellSet(di, cellGet(di) + 1)
                             };
                             cellGet(foundWt)
@@ -1117,7 +1117,7 @@ pub def tryResolveFifthKeySplit(
                                                 if (isCjkIdeograph(ch)) {
                                                     cellSet(sumLp, cellGet(sumLp) + clampFloat(neuralScoreNextChar(nvRef, tmp, ch), -13.5, -0.02));
                                                     neuralStepToken(nvRef, neuralCharToToken(nvRef, ch), tmp)
-                                                } else ();
+                                                };
                                                 cellSet(pos, next)
                                             };
                                             cellGet(sumLp)
@@ -1155,9 +1155,9 @@ pub def tryResolveFifthKeySplit(
                                 if (sFirst > cellGet(score4)) {
                                     cellSet(score4, sFirst);
                                     cellSet(pair4BetterThanExact, true)
-                                } else ()
-                            } else ()
-                        } else ();
+                                }
+                            }
+                        };
 
                         let bestSplit5: Cell (Option (Int, String, Float)) = cellNew(None);
                         let cuts = vecWithCap(3);
@@ -1196,11 +1196,11 @@ pub def tryResolveFifthKeySplit(
                                                         };
                                                         if (better) {
                                                             cellSet(bestSplit5, Some((cut, c1, sc)))
-                                                        } else ()
+                                                        }
                                                     },
                                                     None -> (),
                                                 }
-                                            } else ()
+                                            }
                                         },
                                         None -> (),
                                     }
@@ -1243,18 +1243,18 @@ pub def tryResolveFifthKeySplit(
                                                     let c = vecGetOr(candidates, cellGet(k), dummyCand);
                                                     if (c.isExact && c.text == ec.text) {
                                                         cellSet(foundIdx, cellGet(k))
-                                                    } else ();
+                                                    };
                                                     cellSet(k, cellGet(k) + 1)
                                                 };
                                                 if (cellGet(foundIdx) >= 0) {
                                                     let item = vecRemoveCandidate(candidates, cellGet(foundIdx));
                                                     vecInsertCandidate(candidates, 0, item)
-                                                } else ()
-                                            } else ()
+                                                }
+                                            }
                                         },
                                         None -> (),
                                     }
-                                } else ();
+                                };
                                 NoSplit
                             },
                         }
