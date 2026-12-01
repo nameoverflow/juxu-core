@@ -102,9 +102,15 @@ def entryAt(d: EnDictView, idx: Int): EnEntry = {
     MkEnEntry { key: key, display: display, weight: ptrReadU16Le(d.ptr, off + 12), flags: ptrReadU16Le(d.ptr, off + 14) }
 }
 
+def entryKeyAt(d: EnDictView, idx: Int): String = {
+    let off = d.entriesOff + idx * 16;
+    let keyOff = d.strOff + ptrReadU32Le(d.ptr, off); let keyLen = ptrReadU16Le(d.ptr, off + 8);
+    if (keyOff >= 0 && keyOff + keyLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, keyOff), keyLen) else ""
+}
+
 def lowerBound(d: EnDictView, lower: String): Int = {
     let lo = cellNew(0); let hi = cellNew(d.entryCount);
-    while (cellGet(lo) < cellGet(hi)) { let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2; if (entryAt(d, mid).key < lower) cellSet(lo, mid + 1) else cellSet(hi, mid) };
+    while (cellGet(lo) < cellGet(hi)) { let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2; if (entryKeyAt(d, mid) < lower) cellSet(lo, mid + 1) else cellSet(hi, mid) };
     cellGet(lo)
 }
 

@@ -662,13 +662,14 @@ pub def userStorePromoteAssembledImmediately(
 // ============================================================================
 
 pub def userStoreUnigramBoost(s: UserStore, text: String): Float =
-    match mapGet(s.unigramCounts, text) { Some(c) if (c > 0) -> log(intToFloat(c) + 1.0) * 0.65, _ -> 0.0 }
+    if (mapLen(s.unigramCounts) == 0) 0.0
+    else match mapGet(s.unigramCounts, text) { Some(c) if (c > 0) -> log(intToFloat(c) + 1.0) * 0.65, _ -> 0.0 }
 
 pub def userStoreContextBoost(s: UserStore, prevCommitted: String, candidate: String): Float = {
     let boost = cellNew(userStoreUnigramBoost(s, candidate) * 0.5);
     if (strLen(prevCommitted) > 0 && strLen(candidate) > 0) {
-        match mapGet(s.wordBigrams, wordBigramKey(prevCommitted, candidate)) { Some(wc) -> cellSet(boost, cellGet(boost) + log(intToFloat(wc) + 1.0) * 1.45), None -> () };
-        match (lastCodepoint(prevCommitted), firstCodepoint(candidate)) {
+        if (mapLen(s.wordBigrams) > 0) match mapGet(s.wordBigrams, wordBigramKey(prevCommitted, candidate)) { Some(wc) -> cellSet(boost, cellGet(boost) + log(intToFloat(wc) + 1.0) * 1.45), None -> () };
+        if (mapLen(s.charBigrams) > 0) match (lastCodepoint(prevCommitted), firstCodepoint(candidate)) {
             (Some(cp), Some(cn)) -> match mapGet(s.charBigrams, charBigramKey(cp, cn)) { Some(cc) -> cellSet(boost, cellGet(boost) + log(intToFloat(cc) + 1.0) * 0.85), None -> () },
             _ -> (),
         }
