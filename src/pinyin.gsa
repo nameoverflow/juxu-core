@@ -3929,9 +3929,14 @@ def buildPinyinCandidates(
         cellSet(rfi, cellGet(rfi) + 1)
     };
 
+    let isSingleFullSylNoApos =
+        !schemaIsShuangpin(decoder.config.schema)
+        && !decoder.config.pinyinT9Layout
+        && match lookupSyllableId(decoder.dict, rawCode) { Some(_) -> true, None -> false };
+
     let doRerank =
         !vecIsEmpty(rawFullPaths)
-        && ((vecIsEmpty(decoder.context) && ((rawTopCharLen >= 2 && rawTopCharLen <= 4) || cellGet(hasShortCjk)))
+        && ((vecIsEmpty(decoder.context) && !isSingleFullSylNoApos && ((rawTopCharLen >= 2 && rawTopCharLen <= 4) || cellGet(hasShortCjk)))
             || cellGet(hasTrailingInitials));
 
     let rankedVec: Vec (BeamPath PinyinBoundary, Float) = vecWithCap(vecLen(rawFullPaths));

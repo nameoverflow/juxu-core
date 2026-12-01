@@ -176,6 +176,25 @@ def main(): Void = {
     let sZbin = typeAscii(eng, "zbin", intToI64(4600), intToI64(50));
     assertEqStr(vecGetOr(sZbin.pageCandidates, 0, emptyCandidate()).text, "鬓", "而是正常垂下来长+zbin top1 == 鬓");
 
+    // 9. Pinyin single-syllable guard (`jie` / `xian` must not be hijacked by `ji'e`/`xi'an`) & Emoji placement
+    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\nemoji_candidates = true\n");
+    clear(eng);
+    setContext(eng, "");
+    let sJie = typeAscii(eng, "jie", intToI64(5000), intToI64(50));
+    assertTrue(vecGetOr(sJie.pageCandidates, 0, emptyCandidate()).text != "饥饿", "jie top1 must not be 饥饿");
+    clear(eng);
+    setContext(eng, "");
+    let sXian = typeAscii(eng, "xian", intToI64(5200), intToI64(50));
+    assertTrue(vecGetOr(sXian.pageCandidates, 0, emptyCandidate()).text != "西安", "xian top1 must not be 西安");
+    clear(eng);
+    setContext(eng, "");
+    let sXiAn = typeAscii(eng, "xi'an", intToI64(5400), intToI64(50));
+    assertEqStr(vecGetOr(sXiAn.pageCandidates, 0, emptyCandidate()).text, "西安", "xi'an with apostrophe top1 == 西安");
+    clear(eng);
+    setContext(eng, "");
+    let sYou = typeAscii(eng, "you", intToI64(5600), intToI64(50));
+    assertTrue(vecGetOr(sYou.pageCandidates, 1, emptyCandidate()).badge != 6, "you rank2 must not be emoji");
+
     // 9. Clear & trimMemory
     clear(eng);
     trimMemory(eng);

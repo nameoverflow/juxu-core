@@ -453,7 +453,13 @@ def injectEmojiDecodeCandidates(t: EmojiTable, candidates: Vec DecodeCandidate):
                 });
                 cellSet(k, cellGet(k) + 1)
             };
-            insertVecItemsAt(candidates, cellGet(idx) + 1, items, dummy);
+            let ins = cellNew(cellGet(idx) + 1);
+            if (cellGet(idx) == 0) {
+                while (cellGet(ins) < vecLen(candidates) && cellGet(ins) < 3 && vecGetOr(candidates, cellGet(ins), dummy).confidence >= 0.08) {
+                    cellSet(ins, cellGet(ins) + 1)
+                }
+            } else ();
+            insertVecItemsAt(candidates, cellGet(ins), items, dummy);
             cellSet(injected, true)
         } else {
             cellSet(idx, cellGet(idx) + 1)
@@ -490,8 +496,14 @@ def injectEmojiSpacelessDecodeCandidates(
                 vecPush(noneItems, None);
                 cellSet(k, cellGet(k) + 1)
             };
-            insertVecItemsAt(candidates, cellGet(idx) + 1, items, dummy);
-            insertVecItemsAt(starts, cellGet(idx) + 1, noneItems, None);
+            let ins = cellNew(cellGet(idx) + 1);
+            if (cellGet(idx) == 0) {
+                while (cellGet(ins) < vecLen(candidates) && cellGet(ins) < 3 && vecGetOr(candidates, cellGet(ins), dummy).confidence >= 0.08) {
+                    cellSet(ins, cellGet(ins) + 1)
+                }
+            } else ();
+            insertVecItemsAt(candidates, cellGet(ins), items, dummy);
+            insertVecItemsAt(starts, cellGet(ins), noneItems, None);
             cellSet(injected, true)
         } else {
             cellSet(idx, cellGet(idx) + 1)
@@ -532,7 +544,13 @@ def injectEmojiPinyinCandidates(t: EmojiTable, cands: Vec PinyinCandidate, obsLe
                 });
                 cellSet(k, cellGet(k) + 1)
             };
-            insertVecItemsAt(cands, cellGet(idx) + 1, items, dummy);
+            let ins = cellNew(cellGet(idx) + 1);
+            if (cellGet(idx) == 0) {
+                while (cellGet(ins) < vecLen(cands) && cellGet(ins) < 3 && vecGetOr(cands, cellGet(ins), dummy).candidate.confidence >= 0.08) {
+                    cellSet(ins, cellGet(ins) + 1)
+                }
+            } else ();
+            insertVecItemsAt(cands, cellGet(ins), items, dummy);
             cellSet(injected, true)
         } else {
             cellSet(idx, cellGet(idx) + 1)
