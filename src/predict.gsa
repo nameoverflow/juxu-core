@@ -11,7 +11,7 @@ use std.buf.{bufNew, bufToString}
 use std.math.{log}
 use util.{
     utf8Next, utf8CharCount, bufPushCodepoint, codepointToString,
-    clampInt, clampFloat, minInt, vecSortBy, markSeenStr,
+    clampInt, clampFloat, minInt, vecStableSortBy, markSeenStr,
 }
 use code.{isCjkIdeograph}
 use format.{
@@ -237,7 +237,7 @@ pub def predictNextWords(
                     };
                     cellSet(fei, cellGet(fei) + 1)
                 };
-                vecSortBy(firstRanked, dummyFirst, (a: FirstRankItem, b: FirstRankItem) -> cmpFDesc(a.cond, b.cond));
+                vecStableSortBy(firstRanked, dummyFirst, (a: FirstRankItem, b: FirstRankItem) -> cmpFDesc(a.cond, b.cond));
 
                 let strongKeys: MutArray Int = arrayNewZeroed(32); let strongVals: MutArray Float = arrayNewZeroed(32); let strongLen = cellNew(0);
                 let secMap = flatMapNew(256); let dummySec = MkSecRankItem { ch: 0, raw: 0.0, uni2: 0.0, bi12: 0.0, tri12: 0.0 };
@@ -289,7 +289,7 @@ pub def predictNextWords(
                             };
                             cellSet(sei, cellGet(sei) + 1)
                         };
-                        vecSortBy(secRanked, dummySec, (a: SecRankItem, b: SecRankItem) -> cmpFDesc(a.raw, b.raw));
+                        vecStableSortBy(secRanked, dummySec, (a: SecRankItem, b: SecRankItem) -> cmpFDesc(a.raw, b.raw));
 
                         let emittedForC1 = cellNew(0); let secCap = minInt(8, vecLen(secRanked)); let si = cellNew(0); let doneSec = cellNew(false);
                         while (cellGet(si) < secCap && !cellGet(doneSec)) {
@@ -341,7 +341,7 @@ pub def predictNextWords(
             },
         };
 
-        vecSortBy(pool, dummyCand, (a: PredCand, b: PredCand) -> cmpFDesc(cellGet(a.score), cellGet(b.score)));
+        vecStableSortBy(pool, dummyCand, (a: PredCand, b: PredCand) -> cmpFDesc(cellGet(a.score), cellGet(b.score)));
         let result: Vec String = vecNew(); let seen: Map String Bool = mapNew();
         let pfKeys: MutArray Int = arrayNewZeroed(32); let pfCounts: MutArray Int = arrayNewZeroed(32); let pfLen = cellNew(0);
         let ci = cellNew(0);

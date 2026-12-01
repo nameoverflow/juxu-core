@@ -6,7 +6,7 @@ use std.generic
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr}
 use std.buf.{bufNew, bufPushByte, bufToString}
 use std.math.{exp, abs}
-use util.{clampFloat, vecSortBy, negInf, asciiToLowerByte, isAsciiUpperByte, isAsciiLowerByte, letterToT9Digit, syllableToT9Digits}
+use util.{clampFloat, vecStableSortBy, negInf, asciiToLowerByte, isAsciiUpperByte, isAsciiLowerByte, letterToT9Digit, syllableToT9Digits}
 use code.{PackedCode, MkPackedCode, b0, b1, b2, b3, packedFromAscii}
 
 pub use util.{letterToT9Digit, syllableToT9Digits}
@@ -155,7 +155,7 @@ pub data KeyChoice { MkKeyChoice { key: Int, relLogp: Float, isPressed: Bool, is
 
 def cmpFloatDesc(a: Float, b: Float): Int = if (a > b) -1 else if (a < b) 1 else 0
 def sortIntFloatDesc(v: Vec (Int, Float)): Void =
-    vecSortBy(v, (0, negInf()), (a, b) -> { let (_, al) = a; let (_, bl) = b; cmpFloatDesc(al, bl) })
+    vecStableSortBy(v, (0, negInf()), (a, b) -> { let (_, al) = a; let (_, bl) = b; cmpFloatDesc(al, bl) })
 
 def buildTouchChoicesSorted(
     rawScores: Vec (Int, Float), topLp: Float, pressedId: Int,
@@ -314,7 +314,7 @@ pub def generateHypothesesWithOptions(
                         };
                         cellSet(bi, cellGet(bi) + 1)
                     };
-                    vecSortBy(nextBeam, dummyBeam, (a: BeamItem, b: BeamItem) -> cmpFloatDesc(a.cumLogp, b.cumLogp));
+                    vecStableSortBy(nextBeam, dummyBeam, (a: BeamItem, b: BeamItem) -> cmpFloatDesc(a.cumLogp, b.cumLogp));
                     let trimmed: Vec BeamItem = vecNew(); let keep = if (vecLen(nextBeam) < 24) vecLen(nextBeam) else 24; let ki = cellNew(0);
                     while (cellGet(ki) < keep) { vecPush(trimmed, vecGetOr(nextBeam, cellGet(ki), dummyBeam)); cellSet(ki, cellGet(ki) + 1) };
                     cellSet(beamCell, trimmed); cellSet(stepIdx, cellGet(stepIdx) + 1)

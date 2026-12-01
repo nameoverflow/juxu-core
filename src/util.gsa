@@ -200,10 +200,41 @@ def mergeSortRange(v: Vec t, tmp: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, 
         }
     }
 
+def quickSortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
+    if (hi - lo <= 16) insertionSortRange(v, dummy, cmp, lo, hi)
+    else {
+        let mid = lo + (hi - lo) / 2;
+        let pivot = vecGetOr(v, mid, dummy);
+        let l = cellNew(lo);
+        let r = cellNew(hi);
+        while (cellGet(l) <= cellGet(r)) {
+            while (cmp(vecGetOr(v, cellGet(l), dummy), pivot) < 0) cellSet(l, cellGet(l) + 1);
+            while (cmp(vecGetOr(v, cellGet(r), dummy), pivot) > 0) cellSet(r, cellGet(r) - 1);
+            let lv = cellGet(l);
+            let rv = cellGet(r);
+            if (lv <= rv) {
+                let tmp = vecGetOr(v, lv, dummy);
+                vecSet(v, lv, vecGetOr(v, rv, dummy));
+                vecSet(v, rv, tmp);
+                cellSet(l, lv + 1);
+                cellSet(r, rv - 1)
+            }
+        };
+        if (lo < cellGet(r)) quickSortRange(v, dummy, cmp, lo, cellGet(r));
+        if (cellGet(l) < hi) quickSortRange(v, dummy, cmp, cellGet(l), hi)
+    }
+
+/// In-place sort for `Vec t` (zero scratch allocation; insertion sort for `n <= 17`, quicksort above).
+/// `cmp(a, b)` returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
+pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
+    let n = vecLen(v);
+    if (n > 1) quickSortRange(v, dummy, cmp, 0, n - 1)
+}
+
 /// Stable sort for `Vec t`: in-place insertion sort for small slices (`n <= 26`)
 /// and single-buffer top-down merge sort for larger slices.
 /// `cmp(a, b)` returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
-pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
+pub def vecStableSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
     let n = vecLen(v);
     if (n > 1) {
         if (n <= 26) insertionSortRange(v, dummy, cmp, 0, n - 1)

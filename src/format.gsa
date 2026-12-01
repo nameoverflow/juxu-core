@@ -6,7 +6,7 @@ use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGetOr, vecSet}
 use std.map.{Map, mapNew, mapGet, mapInsert}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy, matchMagic8}
+use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy, vecStableSortBy, matchMagic8}
 use code.{PackedCode, MkPackedCode, packedEmpty, packedFromAscii, packedLen, packedPrefixRange, Stem2, MkStem2, stem2IsValid, composePhraseCode}
 
 pub def entryFlagSingleChar(): Int = 1
@@ -454,7 +454,7 @@ pub def lookupPinyin(a: AuxView, query: String, limit: Int): Vec PinyinReverseHi
                     cellSet(idx, cellGet(idx) + 1)
                 }
             };
-            vecSortBy(results, MkPinyinReverseHit { cp: 0, weight: 0i64, pinyin: "", exact: false }, (x: PinyinReverseHit, y: PinyinReverseHit) -> {
+            vecStableSortBy(results, MkPinyinReverseHit { cp: 0, weight: 0i64, pinyin: "", exact: false }, (x: PinyinReverseHit, y: PinyinReverseHit) -> {
                 let ex = if (x.exact) 1 else 0; let ey = if (y.exact) 1 else 0;
                 if (ex != ey) ey - ex else if (y.weight > x.weight) 1 else if (y.weight < x.weight) -1 else 0
             });
