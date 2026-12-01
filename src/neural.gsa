@@ -6,7 +6,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.vec.{Vec, vecNew, vecLen, vecPush, vecPop, vecGetOr, vecSet, vecClear}
+use std.vec.{Vec, vecNew, vecLen, vecPush, vecPop, vecGet, vecGetOr, vecSet, vecClear}
 use std.math.{exp, log, sqrt, pow, floor}
 use std.bits.{popCount}
 use util.{clampFloat, minInt, maxInt, utf8Next}
@@ -18,8 +18,8 @@ use util.{clampFloat, minInt, maxInt, utf8Next}
 extern noalloc "juxu_quantize_act_i8" def c_quantize_act_i8(x: Ptr, len: Int, outQ: Ptr): Float
 extern noalloc "juxu_rms_norm" def c_rms_norm(x: Ptr, wBytes: Ptr, out: Ptr, d: Int): Void
 extern noalloc "juxu_int8_dot_row" def c_int8_dot_row(rowU8: Ptr, rowScale: Float, xQ: Ptr, xScale: Float, cols: Int): Float
-extern noalloc "juxu_int8_matvec" def c_int8_matvec(wU8: Ptr, scales: Ptr, bias: Ptr, xQ: Ptr, xScale: Float, rows: Int, cols: Int, out: Ptr): Void
-extern noalloc "juxu_int8_matmul_batch" def c_int8_matmul_batch(wU8: Ptr, scales: Ptr, bias: Ptr, xQBatch: Ptr, xScales: Ptr, batch: Int, rows: Int, cols: Int, outBatch: Ptr): Void
+extern noalloc "juxu_int8_matvec" def c_int8_matvec(wU8: Ptr, scales: Ptr, bias: Option Ptr, xQ: Ptr, xScale: Float, rows: Int, cols: Int, out: Ptr): Void
+extern noalloc "juxu_int8_matmul_batch" def c_int8_matmul_batch(wU8: Ptr, scales: Ptr, bias: Option Ptr, xQBatch: Ptr, xScales: Ptr, batch: Int, rows: Int, cols: Int, outBatch: Ptr): Void
 extern noalloc "juxu_wkv7_head_step" def c_wkv7_head_step(state: Ptr, rH: Ptr, wH: Ptr, kH: Ptr, vH: Ptr, aH: Ptr, bH: Ptr, outH: Ptr, headDim: Int): Void
 extern noalloc "juxu_f32_to_row_i8" def c_f32_to_row_i8(src: Ptr, dstQ: Ptr, dstSc: Ptr, n: Int): Void
 extern noalloc "juxu_row_i8_to_f32" def c_row_i8_to_f32(srcQ: Ptr, srcSc: Ptr, dst: Ptr, n: Int): Void
@@ -104,10 +104,11 @@ pub def asciiTrieBuild(extBaseId: Int, entries: Vec (Ptr, Int)): AsciiTrie = {
     let extCount = vecLen(entries);
     let dummyNode = trieNodeEmpty();
 
+    let dummyPtr = ptrAllocBytes(1);
     let idx = cellNew(0);
     while (cellGet(idx) < extCount) {
         let i = cellGet(idx);
-        let (ePtr, eLen) = vecGetOr(entries, i, (ptrNull(), 0));
+        let (ePtr, eLen) = vecGetOr(entries, i, (dummyPtr, 0));
         if (eLen > 0) {
             let tok = extBaseId + i;
             if (eLen == 1) {
@@ -387,7 +388,7 @@ def takeQmat(cur: Cell Int, total: Int, rows: Int, cols: Int, hasBias: Bool): Re
 }
 
 pub def neuralOffsetsParse(blob: Ptr, blobLen: Int): Result NeuralOffsets String = {
-    if (ptrIsNull(blob) || blobLen < headerLen()) Err("invalid WBLM0002/WBLM0003 magic")
+    if (blobLen < headerLen()) Err("invalid WBLM0002/WBLM0003 magic")
     else {
         let isV3 = checkMagic(blob, "WBLM0003");
         let isV2 = if (isV3) false else checkMagic(blob, "WBLM0002");
@@ -588,20 +589,22 @@ def allocZeroBytes(count: Int): Ptr = {
     p
 }
 
-pub def rwkvStateEmpty(): RwkvState =
+pub def rwkvStateEmpty(): RwkvState = {
+    let p = ptrAllocBytes(1);
     MkRwkvState {
-        matState: ptrNull(),
+        matState: p,
         matStateLen: 0,
-        prevTm: ptrNull(),
+        prevTm: p,
         prevTmLen: 0,
-        prevCm: ptrNull(),
+        prevCm: p,
         prevCmLen: 0,
-        p1Q: ptrNull(),
+        p1Q: p,
         p1QLen: 0,
         p1Scale: cellNew(0.0),
-        mtpH: ptrNull(),
+        mtpH: p,
         mtpHLen: 0,
     }
+}
 
 def rwkvMatPackedBytes(matLen: Int): Int =
     matLen + (matLen / headDim()) * 2
@@ -690,14 +693,14 @@ def roundFloat(x: Float): Float =
 def evalQmat(nv: NeuralView, qm: QuantMatOff, xQ: Ptr, xScale: Float, rows: Int, cols: Int, out: Ptr): Void = {
     let wPtr = ptrOffset(nv.blob, qm.wOff);
     let scPtr = ptrOffset(nv.blob, qm.scOff);
-    let biasPtr = if (qm.hasBias) ptrOffset(nv.blob, qm.biasOff) else ptrNull();
+    let biasPtr = if (qm.hasBias) Some(ptrOffset(nv.blob, qm.biasOff)) else None;
     c_int8_matvec(wPtr, scPtr, biasPtr, xQ, xScale, rows, cols, out)
 }
 
 def evalQmatBatch(nv: NeuralView, qm: QuantMatOff, xQBatch: Ptr, xScales: Ptr, batch: Int, rows: Int, cols: Int, outBatch: Ptr): Void = {
     let wPtr = ptrOffset(nv.blob, qm.wOff);
     let scPtr = ptrOffset(nv.blob, qm.scOff);
-    let biasPtr = if (qm.hasBias) ptrOffset(nv.blob, qm.biasOff) else ptrNull();
+    let biasPtr = if (qm.hasBias) Some(ptrOffset(nv.blob, qm.biasOff)) else None;
     c_int8_matmul_batch(wPtr, scPtr, biasPtr, xQBatch, xScales, batch, rows, cols, outBatch)
 }
 
@@ -715,7 +718,7 @@ def evalVocabScores(nv: NeuralView, state: RwkvState, count: Int): Ptr = {
     let embW = ptrOffset(nv.blob, nv.offs.embWOff);
     let embSc = ptrOffset(nv.blob, nv.offs.embScOff);
     let uniB = ptrOffset(nv.blob, nv.offs.uniBiasOff);
-    c_int8_matvec(embW, embSc, uniB, state.p1Q, cellGet(state.p1Scale), count, r, scores);
+    c_int8_matvec(embW, embSc, Some(uniB), state.p1Q, cellGet(state.p1Scale), count, r, scores);
     scores
 }
 

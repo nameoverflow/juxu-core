@@ -306,8 +306,7 @@ data CharMaxWt {
 
 pub data PinyinDictView {
     MkPinyinDictView {
-        mmap: Mmap,
-        hasMmap: Bool,
+        mmap: Option Mmap,
         ptr: Ptr,
         byteLen: Int,
         isV3: Bool,
@@ -336,7 +335,7 @@ pub def pinyinDictOpenMmap(path: String): Result PinyinDictView String =
         Err(e) -> Err(e),
         Ok(m) -> {
             let blen = i64ToInt(m.len);
-            match parsePinyinDictView(m, true, m.ptr, blen) {
+            match parsePinyinDictView(Some(m), m.ptr, blen) {
                 Ok(v) -> Ok(v),
                 Err(e) -> {
                     mmapClose(m);
@@ -347,10 +346,10 @@ pub def pinyinDictOpenMmap(path: String): Result PinyinDictView String =
     }
 
 pub def pinyinDictFromPtr(ptr: Ptr, byteLen: Int): Result PinyinDictView String =
-    parsePinyinDictView(Mmap { ptr: ptrNull(), len: intToI64(0) }, false, ptr, byteLen)
+    parsePinyinDictView(None, ptr, byteLen)
 
 pub def pinyinDictClose(d: PinyinDictView): Void =
-    if (d.hasMmap) mmapClose(d.mmap) else ()
+    match d.mmap { Some(m) -> mmapClose(m), None -> () }
 
 def readSylNameAt(ptr: Ptr, sylTableOff: Int, sid: Int): String = {
     let off = sylTableOff + sid * sylStride();
@@ -361,8 +360,8 @@ def readSylNameAt(ptr: Ptr, sylTableOff: Int, sid: Int): String = {
     ptrSliceToString(ptrOffset(ptr, off), cellGet(len))
 }
 
-def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result PinyinDictView String =
-    if (ptrIsNull(ptr) || byteLen < headerLenV2()) {
+def parsePinyinDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result PinyinDictView String =
+    if (byteLen < headerLenV2()) {
         Err("invalid PYDICT02/PYDICT03 magic")
     } else {
         let isV3 = byteLen >= headerLenV3() && matchMagic8(ptr, byteLen, "PYDICT03");
@@ -530,7 +529,6 @@ def parsePinyinDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result 
 
                 Ok(MkPinyinDictView {
                     mmap: m,
-                    hasMmap: hasMmap,
                     ptr: ptr,
                     byteLen: byteLen,
                     isV3: isV3,

@@ -12,7 +12,7 @@ pub data BytesView {
 }
 
 pub def viewToString(v: BytesView): String =
-    if (v.len <= 0 || ptrIsNull(v.ptr)) ""
+    if (v.len <= 0) ""
     else ptrSliceToString(ptrOffset(v.ptr, v.off), v.len)
 
 pub def fmtFloat(v: Float, decimals: Int): String = {

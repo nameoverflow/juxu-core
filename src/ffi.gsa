@@ -181,24 +181,26 @@ pub def toggleAsciiJson(h: Int64): String =
         snapshotToJson(eng, step(eng, ToggleAscii))
     }
 
-def readPairsF32(ptr: Ptr, count: Int): Option (Vec (Float, Float)) =
-    if (ptrIsNull(ptr)) None
-    else {
-        let out: Vec (Float, Float) = vecWithCap(count);
-        let i = cellNew(0);
-        while (cellGet(i) < count) {
-            let idx = cellGet(i);
-            let cx = ptrReadF32Le(ptr, idx * 8);
-            let cy = ptrReadF32Le(ptr, idx * 8 + 4);
-            vecPush(out, (cx, cy));
-            cellSet(i, idx + 1)
-        };
-        Some(out)
+def readPairsF32(ptrOpt: Option Ptr, count: Int): Option (Vec (Float, Float)) =
+    match ptrOpt {
+        None -> None,
+        Some(ptr) -> {
+            let out: Vec (Float, Float) = vecWithCap(count);
+            let i = cellNew(0);
+            while (cellGet(i) < count) {
+                let idx = cellGet(i);
+                let cx = ptrReadF32Le(ptr, idx * 8);
+                let cy = ptrReadF32Le(ptr, idx * 8 + 4);
+                vecPush(out, (cx, cy));
+                cellSet(i, idx + 1)
+            };
+            Some(out)
+        },
     }
 
 pub def setKeyLayout(
     h: Int64,
-    centersXy52: Ptr,
+    centersXy52: Option Ptr,
     originX: Float,
     originY: Float,
     pitchX: Float,
@@ -210,7 +212,7 @@ pub def setKeyLayout(
 
 pub def setT9Layout(
     h: Int64,
-    centersXy16: Ptr,
+    centersXy16: Option Ptr,
     originX: Float,
     originY: Float,
     pitchX: Float,
@@ -223,22 +225,25 @@ pub def setT9Layout(
 pub def resetTouchProfile(h: Int64): Void =
     if (h != intToI64(0)) jcResetTouchProfile(getEngine(h)) else ()
 
-pub def setTouchProfile(h: Int64, offsetsXy52: Ptr, counts26: Ptr): Void =
-    if (h == intToI64(0) || ptrIsNull(offsetsXy52) || ptrIsNull(counts26)) ()
-    else {
-        let offsets: Vec TouchKeyOffset = vecWithCap(26);
-        let i = cellNew(0);
-        while (cellGet(i) < 26) {
-            let idx = cellGet(i);
-            vecPush(offsets, MkTouchKeyOffset {
-                dx: ptrReadF32Le(offsetsXy52, idx * 8),
-                dy: ptrReadF32Le(offsetsXy52, idx * 8 + 4),
-                samples: ptrReadU32Le(counts26, idx * 4),
-            });
-            cellSet(i, idx + 1)
-        };
-        let _ = jcSetTouchProfile(getEngine(h), offsets);
-        ()
+pub def setTouchProfile(h: Int64, offsetsXy52Opt: Option Ptr, counts26Opt: Option Ptr): Void =
+    if (h == intToI64(0)) ()
+    else match (offsetsXy52Opt, counts26Opt) {
+        (Some(offsetsXy52), Some(counts26)) -> {
+            let offsets: Vec TouchKeyOffset = vecWithCap(26);
+            let i = cellNew(0);
+            while (cellGet(i) < 26) {
+                let idx = cellGet(i);
+                vecPush(offsets, MkTouchKeyOffset {
+                    dx: ptrReadF32Le(offsetsXy52, idx * 8),
+                    dy: ptrReadF32Le(offsetsXy52, idx * 8 + 4),
+                    samples: ptrReadU32Le(counts26, idx * 4),
+                });
+                cellSet(i, idx + 1)
+            };
+            let _ = jcSetTouchProfile(getEngine(h), offsets);
+            ()
+        },
+        _ -> (),
     }
 
 pub def touchProfileJson(h: Int64): String =

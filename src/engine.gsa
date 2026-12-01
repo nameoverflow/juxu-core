@@ -182,9 +182,8 @@ pub def emptyOutput(): EngineOutput =
 
 def emptyEnDictView(): EnDictView =
     MkEnDictView {
-        mmap: Mmap { ptr: ptrNull(), len: intToI64(0) },
-        hasMmap: false,
-        ptr: ptrNull(),
+        mmap: None,
+        ptr: ptrAllocBytes(1),
         byteLen: 0,
         entryCount: 0,
         entriesOff: 0,

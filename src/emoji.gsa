@@ -148,7 +148,7 @@ def vecContainsStr(v: Vec String, target: String): Bool = {
 /// Look up up to `maxEmojiPerWord()` emoji strings for an exact word, most relevant first.
 pub def emojiTableLookup(t: EmojiTable, word: String): Vec String = {
     let out: Vec String = vecWithCap(maxEmojiPerWord());
-    if (strLen(word) == 0 || t.len <= 0 || ptrIsNull(t.mmap.ptr)) out
+    if (strLen(word) == 0 || t.len <= 0) out
     else {
         match findLineBounds(t, word) {
             None -> out,

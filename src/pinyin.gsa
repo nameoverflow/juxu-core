@@ -4627,7 +4627,7 @@ pub def pinyinStreamLiveStateCount(s: PinyinStream): Int =
 def computeInitSig(initialState: RwkvState): Int = {
     let scaleHash = strHash(floatToHex16(cellGet(initialState.p1Scale)));
     let b0 =
-        if (initialState.p1QLen > 0 && !ptrIsNull(initialState.p1Q)) ptrByteAt(initialState.p1Q, 0)
+        if (initialState.p1QLen > 0) ptrByteAt(initialState.p1Q, 0)
         else 0;
     scaleHash ^ (b0 << 16)
 }

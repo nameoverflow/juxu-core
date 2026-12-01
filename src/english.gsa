@@ -136,8 +136,7 @@ pub data EnMorphHit {
 
 pub data EnDictView {
     MkEnDictView {
-        mmap: Mmap,
-        hasMmap: Bool,
+        mmap: Option Mmap,
         ptr: Ptr,
         byteLen: Int,
         entryCount: Int,
@@ -152,7 +151,7 @@ pub def enDictOpenMmap(path: String): Result EnDictView String =
         Err(e) -> Err(e),
         Ok(m) -> {
             let blen = i64ToInt(m.len);
-            match parseEnDictView(m, true, m.ptr, blen) {
+            match parseEnDictView(Some(m), m.ptr, blen) {
                 Ok(v) -> Ok(v),
                 Err(e) -> {
                     mmapClose(m);
@@ -163,13 +162,13 @@ pub def enDictOpenMmap(path: String): Result EnDictView String =
     }
 
 pub def enDictFromPtr(ptr: Ptr, byteLen: Int): Result EnDictView String =
-    parseEnDictView(Mmap { ptr: ptrNull(), len: intToI64(0) }, false, ptr, byteLen)
+    parseEnDictView(None, ptr, byteLen)
 
 pub def enDictClose(d: EnDictView): Void =
-    if (d.hasMmap) mmapClose(d.mmap) else ()
+    match d.mmap { Some(m) -> mmapClose(m), None -> () }
 
-def parseEnDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result EnDictView String =
-    if (ptrIsNull(ptr) || byteLen < headerLen() || !matchMagic8(ptr, byteLen, "ENDICT01")) {
+def parseEnDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result EnDictView String =
+    if (byteLen < headerLen() || !matchMagic8(ptr, byteLen, "ENDICT01")) {
         Err("invalid ENDICT01 magic")
     } else {
         let version = ptrReadU32Le(ptr, 8);
@@ -187,7 +186,6 @@ def parseEnDictView(m: Mmap, hasMmap: Bool, ptr: Ptr, byteLen: Int): Result EnDi
             } else {
                 Ok(MkEnDictView {
                     mmap: m,
-                    hasMmap: hasMmap,
                     ptr: ptr,
                     byteLen: byteLen,
                     entryCount: entryCount,

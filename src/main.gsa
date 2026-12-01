@@ -76,7 +76,7 @@ pub def gs_juxu_engine_toggle_ascii_json(h: Int64): String =
 
 pub def gs_juxu_engine_set_key_layout(
     h: Int64,
-    centersXy52: Ptr,
+    centersXy52: Option Ptr,
     originX: Float,
     originY: Float,
     pitchX: Float,
@@ -86,7 +86,7 @@ pub def gs_juxu_engine_set_key_layout(
 
 pub def gs_juxu_engine_set_t9_layout(
     h: Int64,
-    centersXy16: Ptr,
+    centersXy16: Option Ptr,
     originX: Float,
     originY: Float,
     pitchX: Float,
@@ -97,7 +97,7 @@ pub def gs_juxu_engine_set_t9_layout(
 pub def gs_juxu_engine_reset_touch_profile(h: Int64): Void =
     ffi.resetTouchProfile(h)
 
-pub def gs_juxu_engine_set_touch_profile(h: Int64, offsetsXy52: Ptr, counts26: Ptr): Void =
+pub def gs_juxu_engine_set_touch_profile(h: Int64, offsetsXy52: Option Ptr, counts26: Option Ptr): Void =
     ffi.setTouchProfile(h, offsetsXy52, counts26)
 
 pub def gs_juxu_engine_add_user_phrase(h: Int64, phrase: String): String =
