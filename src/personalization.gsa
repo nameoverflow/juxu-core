@@ -383,6 +383,60 @@ pub def personalObservePresteppedSigs(
             None -> (),
         })
 
+def countsScore(c: Counts, ch: Int, limit: Float, now: Int64): Float = {
+    let optWt = cellNew(-1.0); let i = cellNew(0);
+    while (cellGet(i) < 4) {
+        let opt = arrayGet(c.options, cellGet(i));
+        if (opt.ch == ch && cellGet(optWt) < 0.0) cellSet(optWt, opt.weight);
+        cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(optWt) < 0.0) 0.0
+    else {
+        let decay = countsDecay(c, now); let weight = cellGet(optWt) * decay;
+        limit * (weight / (weight + 3.0)) * (weight / (cellGet(c.total) * decay + 1.0))
+    }
+}
+
+def countsStateBonus(c: Counts, ch: Int, state: RwkvState, now: Int64): Float = {
+    let hasCh = cellNew(false); let i = cellNew(0);
+    while (cellGet(i) < 4) {
+        if (arrayGet(c.states, cellGet(i)).continuation.ch == ch) cellSet(hasCh, true);
+        cellSet(i, cellGet(i) + 1)
+    };
+    if (!cellGet(hasCh)) 0.0
+    else match countsKnnStateStats(c, stateSignature(state), ch, countsDecay(c, now)) {
+        None -> 0.0,
+        Some((nearest, support, matches)) ->
+            2.25 * (1.0 - intToFloat(nearest) / 32.0) * (support / (support + 3.0)) * (matches / (support + 1.0)),
+    }
+}
+
+pub def personalScore(p: PersonalContinuations, context: Context, text: String): Float = {
+    let ctx = cellNew(context); let score = cellNew(0.0); let now = cellGet(p.tick);
+    let cps = utf8ToCodepoints(text); let n = vecLen(cps); let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let ch = vecGetOr(cps, cellGet(i), 0);
+        if (isHan(ch)) {
+            let best = cellNew(0.0); let sufs = contextSuffixes(cellGet(ctx)); let si = cellNew(0);
+            while (cellGet(si) < vecLen(sufs)) {
+                let (key, limit) = vecGetOr(sufs, cellGet(si), (0i64, 0.0));
+                match rowMapGet(p.rows, key) { Some(row) -> cellSet(best, maxFloat(cellGet(best), countsScore(row, ch, limit, now))), None -> () };
+                cellSet(si, cellGet(si) + 1)
+            };
+            cellSet(score, cellGet(score) + cellGet(best))
+        };
+        cellSet(ctx, contextPush(cellGet(ctx), ch)); cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(score)
+}
+
+pub def personalStateBonus(p: PersonalContinuations, context: Context, ch: Int, state: RwkvState): Float =
+    if (!isHan(ch)) 0.0
+    else match contextThreeChars(context) {
+        None -> 0.0,
+        Some(key) -> match rowMapGet(p.rows, key) { None -> 0.0, Some(row) -> countsStateBonus(row, ch, state, cellGet(p.tick)) },
+    }
+
 pub def personalInterpolateLogp(p: PersonalContinuations, rwkvLogp: Float, context: Context, ch: Int, state: Option RwkvState): Float =
     if (personalIsEmpty(p) || !isHan(ch)) rwkvLogp
     else {

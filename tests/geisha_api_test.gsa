@@ -8,7 +8,10 @@ use sys.proc.{exit}
 use util.{u32I64ToFloat, codepointToString}
 use config.{configFromTomlStr, configFromJsonStr}
 use format.{auxOpenMmap, lookupPinyin, MkPinyinReverseHit}
-use typo.{keyLayoutDefault, touchProfileNew, keyObsTouch, keyChoicesForObs, MkKeyChoice}
+use typo.{keyLayoutDefault, touchProfileNew, keyObsTouch, keyChoicesForObs, MkKeyChoice, letterToT9Digit}
+use emoji.{emojiInjectCandidates, emojiInjectSpacelessCandidates}
+use neural.{neuralEvalNextCharCalibration, rwkvStateEmpty}
+use personalization.{personalContinuationsNew, personalScore, personalStateBonus, contextEmpty}
 use juxu_core.{
     JuxuEngine, JuxuError, EmptyPath, formatError,
     InputSchema, Pinyin, Wubi86, Wubi98,
@@ -240,6 +243,17 @@ def main(): Void = {
     assertTrue(strContains(exportedRt, "CONT_MODEL\t1234"), "roundtrip preserves CONT_MODEL");
     assertTrue(strContains(exportedRt, "CONT_UNI\t42"), "roundtrip preserves CONT_UNI");
     assertTrue(strContains(exportedRt, "CONT\t4e2d\t42"), "roundtrip preserves CONT row");
+    // 10f. Submodule public API compatibility
+    let t9a = match letterToT9Digit(97) { Some(d) -> d, None -> -1 };
+    assertTrue(t9a == 50, "letterToT9Digit('a') == Some(50)");
+    let t9bad = match letterToT9Digit(48) { Some(_) -> false, None -> true };
+    assertTrue(t9bad, "letterToT9Digit('0') == None");
+    let pEmpty = personalContinuationsNew();
+    assertTrue(personalScore(pEmpty, contextEmpty(), "你好") == 0.0, "personalScore empty == 0.0");
+    assertTrue(personalStateBonus(pEmpty, contextEmpty(), 20320, rwkvStateEmpty()) == 0.0, "personalStateBonus empty == 0.0");
+    let _ = emojiInjectCandidates;
+    let _ = emojiInjectSpacelessCandidates;
+    let _ = neuralEvalNextCharCalibration;
 
     // 11. Clear & trimMemory
     clear(eng);

@@ -160,46 +160,6 @@ def insertionSortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int)
     }
 }
 
-def mergeSortRange(v: Vec t, tmp: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
-    if (hi - lo <= 16) insertionSortRange(v, dummy, cmp, lo, hi)
-    else {
-        let mid = lo + (hi - lo) / 2;
-        mergeSortRange(v, tmp, dummy, cmp, lo, mid);
-        mergeSortRange(v, tmp, dummy, cmp, mid + 1, hi);
-        if (cmp(vecGetOr(v, mid, dummy), vecGetOr(v, mid + 1, dummy)) > 0) {
-            let i = cellNew(lo);
-            let j = cellNew(mid + 1);
-            let k = cellNew(lo);
-            while (cellGet(i) <= mid && cellGet(j) <= hi) {
-                let a = vecGetOr(v, cellGet(i), dummy);
-                let b = vecGetOr(v, cellGet(j), dummy);
-                if (cmp(a, b) <= 0) {
-                    vecSet(tmp, cellGet(k), a);
-                    cellSet(i, cellGet(i) + 1)
-                } else {
-                    vecSet(tmp, cellGet(k), b);
-                    cellSet(j, cellGet(j) + 1)
-                };
-                cellSet(k, cellGet(k) + 1)
-            };
-            while (cellGet(i) <= mid) {
-                vecSet(tmp, cellGet(k), vecGetOr(v, cellGet(i), dummy));
-                cellSet(i, cellGet(i) + 1);
-                cellSet(k, cellGet(k) + 1)
-            };
-            while (cellGet(j) <= hi) {
-                vecSet(tmp, cellGet(k), vecGetOr(v, cellGet(j), dummy));
-                cellSet(j, cellGet(j) + 1);
-                cellSet(k, cellGet(k) + 1)
-            };
-            let c = cellNew(lo);
-            while (cellGet(c) <= hi) {
-                vecSet(v, cellGet(c), vecGetOr(tmp, cellGet(c), dummy));
-                cellSet(c, cellGet(c) + 1)
-            }
-        }
-    }
-
 def quickSortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void =
     if (hi - lo <= 16) insertionSortRange(v, dummy, cmp, lo, hi)
     else {
@@ -231,20 +191,11 @@ pub def vecSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
     if (n > 1) quickSortRange(v, dummy, cmp, 0, n - 1)
 }
 
-/// Stable sort for `Vec t`: in-place insertion sort for small slices (`n <= 26`)
-/// and single-buffer top-down merge sort for larger slices.
+/// Zero-allocation in-place stable sort for `Vec t` (insertion sort, matching baseline behavior).
 /// `cmp(a, b)` returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
 pub def vecStableSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
     let n = vecLen(v);
-    if (n > 1) {
-        if (n <= 26) insertionSortRange(v, dummy, cmp, 0, n - 1)
-        else {
-            let tmp: Vec t = vecWithCap(n);
-            let i = cellNew(0);
-            while (cellGet(i) < n) { vecPush(tmp, dummy); cellSet(i, cellGet(i) + 1) };
-            mergeSortRange(v, tmp, dummy, cmp, 0, n - 1)
-        }
-    }
+    if (n > 1) insertionSortRange(v, dummy, cmp, 0, n - 1)
 }
 
 /// Convert a non-negative `Int64` (such as an unsigned 32-bit dict weight) to `Float`
@@ -372,7 +323,8 @@ pub def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
         cellGet(ok)
     }
 
-pub def letterToT9Digit(b: Int): Int = {
+/// Internal numeric T9 digit (`2..9`, or `0` for non-ASCII-letter).
+pub def letterToT9Num(b: Int): Int = {
     let lo = asciiToLowerByte(b);
     if (lo < 97 || lo > 122) 0
     else if (lo <= 99) 2
@@ -385,12 +337,18 @@ pub def letterToT9Digit(b: Int): Int = {
     else 9
 }
 
+/// Map an ASCII letter byte to its T9 digit ASCII byte (`'2'..'9'`, i.e. `50..57`).
+pub def letterToT9Digit(b: Int): Option Int = {
+    let d = letterToT9Num(b);
+    if (d > 0) Some(d + 48) else None
+}
+
 pub def syllableToT9Digits(s: String): String = {
     let n = strLen(s);
     let sb = bufNew();
     let i = cellNew(0);
     while (cellGet(i) < n) {
-        let d = letterToT9Digit(strByteAt(s, cellGet(i)));
+        let d = letterToT9Num(strByteAt(s, cellGet(i)));
         if (d >= 2 && d <= 9) bufPushByte(sb, 48 + d);
         cellSet(i, cellGet(i) + 1)
     };
@@ -405,7 +363,7 @@ pub def packWordToT9Key(word: String): Option String = {
         let i = cellNew(0);
         let ok = cellNew(true);
         while (cellGet(i) < n && cellGet(ok)) {
-            let d = letterToT9Digit(strByteAt(word, cellGet(i)));
+            let d = letterToT9Num(strByteAt(word, cellGet(i)));
             if (d == 0) cellSet(ok, false) else bufPushByte(sb, 48 + d);
             cellSet(i, cellGet(i) + 1)
         };

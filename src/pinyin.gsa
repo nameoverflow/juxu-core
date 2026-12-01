@@ -15,7 +15,7 @@ use std.math.{log, floor}
 use util.{
     clampFloat, clampInt, maxInt, minInt, maxFloat, minFloat, negInf,
     utf8Next, bufPushCodepoint, codepointToString, utf8CharCount, utf8ToCodepoints,
-    strToLowerAscii, vecSortBy, vecInsertAt, strVecContains, letterToT9Digit,
+    strToLowerAscii, vecSortBy, vecInsertAt, strVecContains, letterToT9Num,
 }
 use config.{JuxuConfig, schemaIsShuangpin}
 use format.{AuxView, bigramBoost}
@@ -3507,7 +3507,7 @@ pub def t9NextKeyPriors(rawCode: String, lockedKeys: Int, dict: PinyinDictView, 
     if (cellGet(canEndSyllable) || cellGet(mask) == 0) {
         let sylStarts = "abcdefghjklmnopqrstwxyz"; let rwkvT9 = arrayNew(8, 0.0); let i = cellNew(0);
         while (cellGet(i) < strLen(sylStarts)) {
-            let b = strByteAt(sylStarts, cellGet(i)); let d = letterToT9Digit(b);
+            let b = strByteAt(sylStarts, cellGet(i)); let d = letterToT9Num(b);
             if (d >= 2) {
                 let idx = d - 2; cellSet(mask, cellGet(mask) | (1 << idx));
                 let w = match rwkvStartPriors { Some(p) -> vecGetOr(p, b - 97, 0.0), None -> 0.0 };

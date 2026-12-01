@@ -1458,6 +1458,23 @@ pub def neuralScoreAndStepLatin(
         }
     }
 
+pub def neuralEvalNextCharCalibration(nv: NeuralView, state: RwkvState, cp: Int): (Float, Float) = {
+    let v = nv.offs.summary.vocabSize;
+    let scores = evalVocabScores(nv, state, v);
+    let maxS = cellNew(negInf()); let i = cellNew(0);
+    while (cellGet(i) < v) {
+        let sc = ptrReadF32Le(scores, cellGet(i) * 4);
+        if (sc > cellGet(maxS)) cellSet(maxS, sc);
+        cellSet(i, cellGet(i) + 1)
+    };
+    let top = cellGet(maxS); let sumExp = cellNew(0.0); let j = cellNew(0);
+    while (cellGet(j) < v) {
+        cellSet(sumExp, cellGet(sumExp) + exp(ptrReadF32Le(scores, cellGet(j) * 4) - top));
+        cellSet(j, cellGet(j) + 1)
+    };
+    (ptrReadF32Le(scores, neuralCharToToken(nv, cp) * 4), top + log(cellGet(sumExp)))
+}
+
 pub def neuralTopNextChars(nv: NeuralView, state: RwkvState, topK: Int): Vec (Int, Float) = {
     let vCjk = minInt(nv.offs.asciiTrie.extBaseId, nv.offs.summary.vocabSize);
     let out: Vec (Int, Float) = vecNew();

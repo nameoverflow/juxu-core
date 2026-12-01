@@ -14,7 +14,7 @@ use std.path.{pathDirname}
 use sys.fs.{readFile, writeFile, mkdirAll}
 use util.{
     utf8CharCount, utf8ToCodepoints, utf8Next, codepointToString,
-    strToLowerAscii, strTrim, minFloat, clampFloat, fmtFloat, vecSortBy, letterToT9Digit,
+    strToLowerAscii, strTrim, minFloat, clampFloat, fmtFloat, vecSortBy, letterToT9Num,
     cloneIntVec, intVecEq, strVecContains, hasUpperAscii,
     isAsciiAlphaByte, isAsciiDigitByte, isAsciiLowerByte, isAsciiUpperByte,
 }
@@ -818,7 +818,7 @@ def packT9Key(str: String, isDigits: Bool): Option Int64 = {
         let acc = cellNew(0i64); let ok = cellNew(true); let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
             let b = strByteAt(str, cellGet(i));
-            let d = if (isDigits) (if (b >= 50 && b <= 57) b - 48 else 0) else letterToT9Digit(b);
+            let d = if (isDigits) (if (b >= 50 && b <= 57) b - 48 else 0) else letterToT9Num(b);
             if (d >= 2) cellSet(acc, cellGet(acc) * 10i64 + intToI64(d)) else cellSet(ok, false);
             cellSet(i, cellGet(i) + 1)
         };

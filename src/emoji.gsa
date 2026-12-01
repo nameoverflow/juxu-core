@@ -5,7 +5,7 @@ use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr, vecSet, vecClear}
 use std.str.{strIndexOfByte}
 use sys.fs.{Mmap, mmapOpen, mmapLen, mmapClose}
-use util.{utf8Next, minInt, strVecContains}
+use util.{utf8Next, minInt, strVecContains, vecInsertAt}
 use code.{isCjkIdeograph}
 use json_out.{Candidate, MkCandidate, emptyCandidate, badgeEmoji}
 
@@ -191,4 +191,39 @@ pub def emojiBuildCandidates(emojis: Vec String): Vec Candidate = {
         cellSet(i, cellGet(i) + 1)
     };
     out
+}
+
+def insertVecAt(dst: Vec t, pos: Int, items: Vec t, dummy: t): Void = {
+    let k = cellNew(vecLen(items) - 1);
+    while (cellGet(k) >= 0) {
+        vecInsertAt(dst, pos, vecGetOr(items, cellGet(k), dummy), dummy);
+        cellSet(k, cellGet(k) - 1)
+    }
+}
+
+pub def emojiInjectCandidates(t: EmojiTable, candidates: Vec Candidate): Void = {
+    let limit = minInt(vecLen(candidates), emojiScanCandidates());
+    let dummy = emptyCandidate(); let idx = cellNew(0); let injected = cellNew(false);
+    while (cellGet(idx) < limit && !cellGet(injected)) {
+        let emojis = emojiTableLookup(t, vecGetOr(candidates, cellGet(idx), dummy).text);
+        if (vecLen(emojis) > 0) {
+            insertVecAt(candidates, cellGet(idx) + 1, emojiBuildCandidates(emojis), dummy);
+            cellSet(injected, true)
+        } else cellSet(idx, cellGet(idx) + 1)
+    }
+}
+
+pub def emojiInjectSpacelessCandidates(t: EmojiTable, candidates: Vec Candidate, starts: Vec (Option Int)): Void = {
+    let limit = minInt(vecLen(candidates), emojiScanCandidates());
+    let dummy = emptyCandidate(); let idx = cellNew(0); let injected = cellNew(false);
+    while (cellGet(idx) < limit && !cellGet(injected)) {
+        let emojis = emojiTableLookup(t, vecGetOr(candidates, cellGet(idx), dummy).text);
+        if (vecLen(emojis) > 0) {
+            let items = emojiBuildCandidates(emojis); let count = vecLen(items);
+            insertVecAt(candidates, cellGet(idx) + 1, items, dummy);
+            let k = cellNew(0);
+            while (cellGet(k) < count) { vecInsertAt(starts, cellGet(idx) + 1, None, None); cellSet(k, cellGet(k) + 1) };
+            cellSet(injected, true)
+        } else cellSet(idx, cellGet(idx) + 1)
+    }
 }

@@ -8,7 +8,7 @@ use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.buf.{bufNew, bufPushByte, bufToString}
 use std.str.{strStartsWith, strEndsWith}
 use sys.fs.{Mmap, mmapOpen, mmapClose}
-use util.{minInt, vecSortBy, matchMagic8, letterToT9Digit, hasUpperAscii, isAsciiLowerByte}
+use util.{minInt, vecSortBy, matchMagic8, letterToT9Num, hasUpperAscii, isAsciiLowerByte}
 
 pub def enFlagAbbr(): Int = 1
 def u32ToI64(v: Int): Int64 = intToI64(v) & ((1i64 << 32) - 1i64)
@@ -33,7 +33,7 @@ pub def packWordToT9Key(word: String): Option Int64 = {
     else {
         let acc = cellNew(1i64); let ok = cellNew(true); let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
-            let d = letterToT9Digit(strByteAt(word, cellGet(i)));
+            let d = letterToT9Num(strByteAt(word, cellGet(i)));
             if (d == 0) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
             cellSet(i, cellGet(i) + 1)
         };
@@ -47,7 +47,7 @@ def wordToT9Digits(word: String): Option String = {
     else {
         let out = bufNew(); let ok = cellNew(true); let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
-            let d = letterToT9Digit(strByteAt(word, cellGet(i)));
+            let d = letterToT9Num(strByteAt(word, cellGet(i)));
             if (d == 0) cellSet(ok, false) else bufPushByte(out, 48 + d);
             cellSet(i, cellGet(i) + 1)
         };
