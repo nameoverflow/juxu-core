@@ -3308,15 +3308,28 @@ def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
                 cellSet(si, cellGet(si) + 1)
             };
             let idx = cellGet(bestSingleIdx);
-            if (idx > 0 && cellGet(bestSingleScore) >= p0.score - 3.5) {
-                let promoted = vecGetOr(paths, idx, dummyPath);
-                let k = cellNew(idx);
-                while (cellGet(k) > 0) {
-                    let cur = cellGet(k);
-                    vecSet(paths, cur, vecGetOr(paths, cur - 1, dummyPath));
-                    cellSet(k, cur - 1)
+            if (idx > 0) {
+                let singleMargin = match (engineActiveDict(eng), packedFromAscii(raw)) {
+                    (Some(dict), Some(pc)) -> {
+                        let exHits = lookupExact(dict, pc, false);
+                        if (vecLen(exHits) > 0) {
+                            let dummyE = MkDictEntryRef { text: "", weight: intToI64(0), flags: 0, code: packedEmpty() };
+                            let w0 = vecGetOr(exHits, 0, dummyE).weight;
+                            if (w0 >= intToI64(20000000)) 10.0 else 3.5
+                        } else 3.5
+                    },
+                    _ -> 3.5,
                 };
-                vecSet(paths, 0, promoted)
+                if (cellGet(bestSingleScore) >= p0.score - singleMargin) {
+                    let promoted = vecGetOr(paths, idx, dummyPath);
+                    let k = cellNew(idx);
+                    while (cellGet(k) > 0) {
+                        let cur = cellGet(k);
+                        vecSet(paths, cur, vecGetOr(paths, cur - 1, dummyPath));
+                        cellSet(k, cur - 1)
+                    };
+                    vecSet(paths, 0, promoted)
+                } else ()
             } else ()
         } else ()
     } else ();
@@ -3815,7 +3828,7 @@ def rebuildCandidatesInner(eng: JuxuEngine): Void = {
                 } else if (strHasAsciiUpper(raw)) {
                     buildEnglishBufferCandidates(raw, cellGet(eng.user), cellGet(eng.englishDict), eng.candidates)
                 } else if (engineIsZLookupMode(eng)) {
-                    buildZModeCandidates(dict, cellGet(eng.aux), cfg, raw, eng.candidates)
+                    buildZModeCandidates(dict, cellGet(eng.aux), cellGet(eng.neuralView), cellGet(eng.neuralTracker), cfg, raw, eng.candidates)
                 } else if (strLen(raw) > schemaMaxCodeLen(cfg.schema)) {
                     buildEnglishBufferCandidates(raw, cellGet(eng.user), cellGet(eng.englishDict), eng.candidates)
                 } else if (schemaIsWubi(cfg.schema) && cfg.zOmnipotent && strContainsByte(raw, 122)) {

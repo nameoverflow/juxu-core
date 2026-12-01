@@ -1324,9 +1324,12 @@ pub def userStoreRecordCommit(
                                                             };
                                                             (1, thr)
                                                         }
+                                                    } else if (isoPmi < 0.0 || (candLen >= 3 && isoPmi < 0.5)) {
+                                                        cellSet(skipPassive, true);
+                                                        (0, autoThreshold)
                                                     } else if (candLen == 2 && cellGet(allSingle) && isoCond > -3.85 && isoPmi > 4.0) {
                                                         (if (autoThreshold > 2) autoThreshold else 2, autoThreshold)
-                                                    } else if (isoPmi < -1.5) {
+                                                    } else if (isoPmi < 1.0) {
                                                         (1, if (autoThreshold > 3) autoThreshold else 3)
                                                     } else (1, autoThreshold),
                                                 None -> {

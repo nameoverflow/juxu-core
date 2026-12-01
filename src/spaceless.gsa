@@ -664,10 +664,10 @@ def streamExtend(
                                 };
                                 let rankPen = if (len <= 2) {
                                     1.6 * intToFloat(rank)
-                                } else if (topW >= intToI64(10000) && logGap <= 1.8) {
-                                    0.68 * log(1.0 + intToFloat(rank))
+                                } else if (topW >= intToI64(10000) && (logGap <= 2.2 || weight >= intToI64(1000000))) {
+                                    0.45 * log(1.0 + intToFloat(rank))
                                 } else {
-                                    0.8 * log(1.0 + intToFloat(rank))
+                                    0.68 * log(1.0 + intToFloat(rank))
                                 };
                                 cellSet(bias, cellGet(bias) - rankPen);
 
@@ -678,7 +678,7 @@ def streamExtend(
                                     else if (weight < intToI64(500)) 0.8
                                     else 0.0
                                 } else {
-                                    let cliff = 0.72 * minFloat(maxFloat(logGap - 0.9, 0.0), 6.5);
+                                    let cliff = 0.50 * minFloat(maxFloat(logGap - 1.3, 0.0), 6.5);
                                     let rareTail = if (weight < intToI64(50000)) 1.2 else 0.0;
                                     cliff + rareTail
                                 };
@@ -699,8 +699,8 @@ def streamExtend(
                                 match secondOpt {
                                     Some(secondCp) -> {
                                         cellSet(bias, cellGet(bias) + 0.02 * bigramBoost(decoder.aux, firstCp, secondCp));
-                                        if (len == maxCodeLen && (rank == 0 || logGap <= 1.5)) {
-                                            cellSet(bias, cellGet(bias) + if (rank == 0) 0.72 else 0.32)
+                                        if (len == maxCodeLen && (rank == 0 || weight >= intToI64(500000) || logGap <= 2.2)) {
+                                            cellSet(bias, cellGet(bias) + if (rank == 0) 0.72 else 0.45)
                                         } else ()
                                     },
                                     None -> (),

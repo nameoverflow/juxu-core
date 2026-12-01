@@ -157,6 +157,24 @@ def main(): Void = {
     setContext(eng, "");
     let sGme = typeAscii(eng, "gme", intToI64(3800), intToI64(50));
     assertEqStr(vecGetOr(sGme.pageCandidates, 0, emptyCandidate()).text, "现有", "gme top1 == 现有");
+    // High-freq 3-code single char protected even under strong context (`到+tmh -> 币`), while `dhe -> 还有` stays intact
+    clear(eng);
+    setContext(eng, "搞点丰富的因子到");
+    let sTmhCtx = typeAscii(eng, "tmh", intToI64(4000), intToI64(50));
+    assertEqStr(vecGetOr(sTmhCtx.pageCandidates, 0, emptyCandidate()).text, "币", "到+tmh top1 == 币");
+    clear(eng);
+    setContext(eng, "");
+    let sDhe = typeAscii(eng, "dhe", intToI64(4200), intToI64(50));
+    assertEqStr(vecGetOr(sDhe.pageCandidates, 0, emptyCandidate()).text, "还有", "dhe top1 == 还有");
+    // z-key pinyin reverse lookup RWKV context reranking
+    clear(eng);
+    setContext(eng, "发型的麻花");
+    let sZbian = typeAscii(eng, "zbian", intToI64(4400), intToI64(50));
+    assertEqStr(vecGetOr(sZbian.pageCandidates, 0, emptyCandidate()).text, "辫", "发型的麻花+zbian top1 == 辫");
+    clear(eng);
+    setContext(eng, "而是正常垂下来长");
+    let sZbin = typeAscii(eng, "zbin", intToI64(4600), intToI64(50));
+    assertEqStr(vecGetOr(sZbin.pageCandidates, 0, emptyCandidate()).text, "鬓", "而是正常垂下来长+zbin top1 == 鬓");
 
     // 9. Clear & trimMemory
     clear(eng);

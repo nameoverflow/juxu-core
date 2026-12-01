@@ -38,7 +38,8 @@ use user_data.{
 }
 use neural.{
     NeuralView, RwkvState, NeuralContextTracker,
-    neuralScorePhraseFast, neuralTrackerIsReady, neuralTrackerActiveState,
+    neuralCharToToken, neuralScoreNextChar, neuralScorePhraseFast,
+    neuralTrackerIsReady, neuralTrackerActiveState,
 }
 use json_out.{
     badgeNone, badgeShortcode, badgeTypoCorrected, badgeWildcard,
@@ -512,6 +513,8 @@ pub def shouldAutoCommitFourth(
 pub def buildZModeCandidates(
     dict: DictView,
     aux: Option AuxView,
+    neuralView: Option NeuralView,
+    neuralTracker: NeuralContextTracker,
     config: JuxuConfig,
     rawCode: String,
     candidates: Vec DecodeCandidate,
@@ -600,6 +603,11 @@ pub def buildZModeCandidates(
                     let pyQuery = strSlice(rawCode, 1, rawLen);
                     let pyHits = lookupPinyin(auxV, pyQuery, 200);
                     let dummyPy = MkPinyinReverseHit { cp: 0, weight: intToI64(0), pinyin: "", exact: false };
+                    let useNeural = match neuralView {
+                        Some(_) -> neuralTrackerIsReady(neuralTracker),
+                        None -> false,
+                    };
+                    let scored: Vec (DecodeCandidate, Float) = vecWithCap(vecLen(pyHits));
                     let hi = cellNew(0);
                     while (cellGet(hi) < vecLen(pyHits)) {
                         let hit = vecGetOr(pyHits, cellGet(hi), dummyPy);
@@ -629,19 +637,52 @@ pub def buildZModeCandidates(
                                     } else {
                                         fullS + " (" + pyDisp + ")"
                                     };
-                                    vecPush(candidates, MkDecodeCandidate {
+                                    let cand = MkDecodeCandidate {
                                         text: s,
                                         matchedCode: meta.fullCode,
                                         comment: codeDesc,
                                         badge: badgePinyinLookup(),
                                         confidence: 1.0,
                                         isExact: true,
-                                    })
+                                    };
+                                    let sc = if (useNeural) {
+                                        match neuralView {
+                                            Some(nv) -> {
+                                                let lp = if (neuralCharToToken(nv, hit.cp) <= 1) {
+                                                    -16.0
+                                                } else {
+                                                    neuralScoreNextChar(nv, neuralTrackerActiveState(neuralTracker), hit.cp)
+                                                };
+                                                let exB = if (hit.exact) 12.0 else 0.0;
+                                                let wtB = 0.15 * log(intToFloat(i64ToInt(hit.weight)) + 1.0);
+                                                lp + exB + wtB
+                                            },
+                                            None -> intToFloat(i64ToInt(hit.weight)),
+                                        }
+                                    } else {
+                                        intToFloat(i64ToInt(hit.weight)) + if (hit.exact) 1.0e9 else 0.0
+                                    };
+                                    vecPush(scored, (cand, sc))
                                 },
                                 None -> (),
                             }
                         } else ();
                         cellSet(hi, cellGet(hi) + 1)
+                    };
+                    if (useNeural && vecLen(scored) > 1) {
+                        let dummySc = (emptyDecodeCandidate(), -1.0e30);
+                        vecSortBy(scored, dummySc, (a: (DecodeCandidate, Float), b: (DecodeCandidate, Float)) -> {
+                            let (_, sa) = a;
+                            let (_, sb) = b;
+                            if (sb > sa) 1 else if (sb < sa) -1 else 0
+                        })
+                    } else ();
+                    let si = cellNew(0);
+                    let dummySc = (emptyDecodeCandidate(), 0.0);
+                    while (cellGet(si) < vecLen(scored)) {
+                        let (cand, _) = vecGetOr(scored, cellGet(si), dummySc);
+                        vecPush(candidates, cand);
+                        cellSet(si, cellGet(si) + 1)
                     }
                 } else ()
             },
