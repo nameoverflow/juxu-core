@@ -19,7 +19,7 @@ use juxu_core.{
     DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
     ConfigFormat, Toml, Json,
     PagePrev, PageNext,
-    SpecialKey, KeyBackspace,
+    SpecialKey, KeyBackspace, KeyReturn,
     InputEvent, SelectPage, TurnPage, ToggleAscii, keySpecial,
     CandidateBadge, NoBadge, candidateBadge, emptyCandidate,
     EngineSnapshot, formatSnapshot, snapConsumed, snapCommitText,
@@ -257,7 +257,54 @@ def main(): Void = {
     let _ = emojiInjectSpacelessCandidates;
     let _ = neuralEvalNextCharCalibration;
 
-    // 11. Clear & trimMemory
+    // 11. Unified mixed Chinese-English & sentence escape hatches (Pinyin + Spaceless Wubi98)
+    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\npage_size = 9\n");
+    clear(eng); setContext(eng, "");
+    let sGit = typeAscii(eng, "yonggittijiaoyixia", intToI64(7000), intToI64(50));
+    assertEqStr(vecGetOr(sGit.pageCandidates, 0, emptyCandidate()).text, "用Git提交一下", "mid-sentence Git top1");
+    clear(eng); setContext(eng, "");
+    let sApiBug = typeAscii(eng, "zhegeapiyoubug", intToI64(7200), intToI64(50));
+    assertEqStr(vecGetOr(sApiBug.pageCandidates, 0, emptyCandidate()).text, "这个API有bug", "mid-sentence API+bug top1");
+    clear(eng); setContext(eng, "");
+    let sQuoted = typeAscii(eng, "wogangcaikandao'juxu'zhegewenti", intToI64(7400), intToI64(50));
+    assertEqStr(vecGetOr(sQuoted.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "quoted mid-sentence English top1");
+    clear(eng); setContext(eng, "");
+    let sLong = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7600), intToI64(50));
+    let longPrefIdx = cellNew(-1); let lpi = cellNew(0);
+    while (cellGet(lpi) < vecLen(sLong.pageCandidates)) {
+        if (vecGetOr(sLong.pageCandidates, cellGet(lpi), emptyCandidate()).text == "我刚才看到" && cellGet(longPrefIdx) < 0) cellSet(longPrefIdx, cellGet(lpi));
+        cellSet(lpi, cellGet(lpi) + 1)
+    };
+    assertTrue(cellGet(longPrefIdx) >= 0, "long-sentence >=5 char prefix available");
+    let sAfterPref = step(eng, SelectPage { index: cellGet(longPrefIdx), atMs: intToI64(7700) });
+    assertEqStr(snapCommitText(sAfterPref), "我刚才看到", "partial commit 5-char prefix");
+    let escIdx = cellNew(-1); let ei2 = cellNew(0);
+    while (cellGet(ei2) < vecLen(sAfterPref.pageCandidates)) {
+        if (vecGetOr(sAfterPref.pageCandidates, cellGet(ei2), emptyCandidate()).text == "juxu这个问题" && cellGet(escIdx) < 0) cellSet(escIdx, cellGet(ei2));
+        cellSet(ei2, cellGet(ei2) + 1)
+    };
+    assertTrue(cellGet(escIdx) >= 0, "head-English + Chinese-tail escape available");
+    let sEsc = step(eng, SelectPage { index: cellGet(escIdx), atMs: intToI64(7800) });
+    assertEqStr(snapCommitText(sEsc), "juxu这个问题", "commit head-English + Chinese-tail escape");
+    clear(eng); setContext(eng, "");
+    let s1Shot = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7900), intToI64(50));
+    assertEqStr(vecGetOr(s1Shot.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "1-shot lowercase English learned");
+    // Spaceless Wubi98 partial commit + Return trailing English
+    applyConfig(eng, Toml, "[general]\nschema = \"98\"\npage_size = 9\n[typing]\nspaceless = true\nsemicolon_quote_select = false\n");
+    clear(eng); setContext(eng, "");
+    let sWubiMix = typeAscii(eng, "tmhejuxu", intToI64(8000), intToI64(50));
+    let wbPrefIdx = cellNew(-1); let wi2 = cellNew(0);
+    while (cellGet(wi2) < vecLen(sWubiMix.pageCandidates)) {
+        if (vecGetOr(sWubiMix.pageCandidates, cellGet(wi2), emptyCandidate()).text == "身上有" && cellGet(wbPrefIdx) < 0) cellSet(wbPrefIdx, cellGet(wi2));
+        cellSet(wi2, cellGet(wi2) + 1)
+    };
+    assertTrue(cellGet(wbPrefIdx) >= 0, "spaceless Wubi98 prefix candidate available");
+    let sWbRem = step(eng, SelectPage { index: cellGet(wbPrefIdx), atMs: intToI64(8100) });
+    assertEqStr(snapCommitText(sWbRem), "身上有", "spaceless Wubi98 partial commit prefix");
+    let sWbRet = step(eng, keySpecial(KeyReturn, intToI64(8200)));
+    assertEqStr(snapCommitText(sWbRet), "juxu", "spaceless Wubi98 Return commits remaining English");
+
+    // 12. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
     printLn("geisha_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")

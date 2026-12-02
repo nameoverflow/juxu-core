@@ -66,7 +66,11 @@ use beam_stream.{
 use latin_edge.{
     maxLatinEdgeLen, isLatinAsciiLower, isLatinAsciiUpper, isLatinAsciiAlpha,
     isLatinVowelByte, latinAllAsciiAlpha, latinHasAsciiUpper, latinHasAsciiAlpha,
-    latinHasVowel, latinShouldSkipMidUpper, latinLookupUpperAnchored, latinResolveKnownHit,
+    latinHasVowel, latinShouldSkipMidUpper, latinLookupUpperAnchored,
+    latinScoreKnownOrOov, MkLatinScoredEdge,
+    SentenceBoundarySpan, MkSentenceBoundarySpan,
+    SentenceEscapeItem, MkSentenceEscapeItem,
+    collectLongSentencePrefixes, collectSentenceEnglishEscapes,
 }
 use json_out.{Candidate, MkCandidate, badgeNone, badgeTypoCorrected}
 
@@ -131,12 +135,17 @@ def trimApostrophes(s: String): String = {
     strSlice(s, cellGet(a), cellGet(b))
 }
 
-def tailAfterLastApostrophe(s: String): String = {
-    let n = strLen(s); let i = cellNew(n - 1); let pos = cellNew(-1);
+def findLastApostrophe(s: String): Int = {
+    let i = cellNew(strLen(s) - 1); let pos = cellNew(-1);
     while (cellGet(i) >= 0 && cellGet(pos) < 0) {
         if (strByteAt(s, cellGet(i)) == 39) cellSet(pos, cellGet(i)) else cellSet(i, cellGet(i) - 1)
     };
-    if (cellGet(pos) < 0) s else strSlice(s, cellGet(pos) + 1, n)
+    cellGet(pos)
+}
+
+def tailAfterLastApostrophe(s: String): String = {
+    let pos = findLastApostrophe(s);
+    if (pos < 0) s else strSlice(s, pos + 1, strLen(s))
 }
 
 def firstBeforeApostrophe(s: String): String = {
@@ -708,29 +717,6 @@ def pushEdge(edgesByEnd: Vec (Vec LatticeEdge), st: Int, en: Int, syl: SylMatch,
 def pushLatinEdge(edgesByEnd: Vec (Vec LatticeEdge), st: Int, en: Int, disp: String, wt: Int, oov: Bool, upper: Bool, kc: Float): Void =
     pushEdge(edgesByEnd, st, en, SylMatchLatin { display: disp, weight: wt, isOov: oov, isExplicitUpper: upper }, 0.0, kc, Exact, disp)
 
-def markRangeTrue(arr: MutArray Bool, a: Int, b: Int): Void = {
-    let p = cellNew(a);
-    while (cellGet(p) < b) { arraySet(arr, cellGet(p), true); cellSet(p, cellGet(p) + 1) }
-}
-
-def rangeHasFalse(arr: MutArray Bool, a: Int, b: Int): Bool = {
-    let p = cellNew(a); let hit = cellNew(false);
-    while (cellGet(p) < b && !cellGet(hit)) {
-        if (!arrayGet(arr, cellGet(p))) cellSet(hit, true);
-        cellSet(p, cellGet(p) + 1)
-    };
-    cellGet(hit)
-}
-
-def rangeAllMandarinCons(s: String, a: Int, b: Int): Bool = {
-    let p = cellNew(a); let ok = cellNew(true);
-    while (cellGet(p) < b && cellGet(ok)) {
-        if (isMandarinVowel(strByteAt(s, cellGet(p)))) cellSet(ok, false);
-        cellSet(p, cellGet(p) + 1)
-    };
-    cellGet(ok)
-}
-
 def addLatinLatticeEdges(
     observations: Vec KeyObs,
     rawCode: String,
@@ -743,8 +729,6 @@ def addLatinLatticeEdges(
         let exactFullEdges: Vec (Vec Int) = vecWithCap(n + 1);
         let z = cellNew(0);
         while (cellGet(z) <= n) { vecPush(exactFullEdges, vecNew()); cellSet(z, cellGet(z) + 1) };
-        let coveredByExactFull = arrayNew(n, false);
-        let coveredByAnyFull = arrayNew(n, false);
 
         let endIdx = cellNew(1);
         while (cellGet(endIdx) <= n) {
@@ -753,12 +737,8 @@ def addLatinLatticeEdges(
             let ei = cellNew(0);
             while (cellGet(ei) < vecLen(elist)) {
                 let e = vecGetOr(elist, cellGet(ei), dummyLatticeEdge());
-                if (isSylMatchFull(e.syl)) {
-                    markRangeTrue(coveredByAnyFull, e.start, endPos);
-                    if (isExactCorr(e.correction)) {
-                        vecPush(vecGetOr(exactFullEdges, e.start, vecNew()), endPos);
-                        markRangeTrue(coveredByExactFull, e.start, endPos)
-                    }
+                if (isSylMatchFull(e.syl) && isExactCorr(e.correction)) {
+                    vecPush(vecGetOr(exactFullEdges, e.start, vecNew()), endPos)
                 };
                 cellSet(ei, cellGet(ei) + 1)
             };
@@ -770,6 +750,7 @@ def addLatinLatticeEdges(
             let st = cellGet(start);
             let obsSt = vecGetOr(observations, st, dummyKeyObs());
             if (obsSt.ch != 39) {
+                let hasLeadApos = st > 0 && vecGetOr(observations, st - 1, dummyKeyObs()).ch == 39;
                 let maxLen = minInt(n - st, maxEnLen());
                 let len = cellNew(1);
                 let broken = cellNew(false);
@@ -787,7 +768,7 @@ def addLatinLatticeEdges(
                         let hasTrailApos = en < n && vecGetOr(observations, en, dummyKeyObs()).ch == 39;
                         let actualEnd = if (hasTrailApos) en + 1 else en;
                         if (latinShouldSkipMidUpper(decoder.english, decoder.user, lower, hasUpper, startsUpper)) ()
-                        else if (startsUpper) {
+                        else if (startsUpper && !(hasLeadApos && hasTrailApos)) {
                             let upperRun = cellNew(0);
                             while (cellGet(upperRun) < l && vecGetOr(observations, st + cellGet(upperRun), dummyKeyObs()).isUpper) {
                                 cellSet(upperRun, cellGet(upperRun) + 1)
@@ -800,121 +781,20 @@ def addLatinLatticeEdges(
                                 let (isKnown, weight) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
                                 if (isKnown || actualEnd == n || l >= 2) {
                                     let wNorm = clampFloat((intToFloat(weight) - 36000.0) / 24000.0, 0.0, 1.0);
-                                    let kc = 1.38 * intToFloat(l) + 2.4 + 1.8 * wNorm + (if (hasTrailApos) 1.2 else 0.0);
+                                    let kc = 1.25 * intToFloat(l) + 2.6 + 1.2 * wNorm + (if (hasTrailApos) 1.0 else 0.0);
                                     pushLatinEdge(edgesByEnd, st, actualEnd, rawSlice, weight, !isKnown, true, kc)
                                 }
                             }
-                        } else if (l >= 2) {
-                            let dictHit = enLookupWithMorphology(decoder.english, lower);
-                            let hasDictHit = match dictHit { Some(_) -> true, None -> false };
+                        } else {
                             let exactPy = !hasUpper && canParseExactFull(exactFullEdges, st, en);
-                            let userHit: Option (String, Int) = match userStoreLookupEnglishExact(decoder.user, lower) {
-                                None -> None,
-                                Some((disp, cnt)) ->
-                                    if (hasUpper || strHasAsciiUpper(disp) || hasDictHit || (if (exactPy) cnt >= 3 else l > 3 || cnt >= 2)) Some((disp, cnt))
-                                    else None,
-                            };
-                            let isUser = match userHit { Some(_) -> true, None -> false };
-                            if (isUser || hasDictHit) {
-                                let weight = match userHit {
-                                    Some((_, cnt)) -> {
-                                        let dictW = match dictHit { Some(dh) -> dh.weight, None -> 48000 };
-                                        minInt(maxInt(dictW, 54000) + minInt(cnt, 10) * 1000, 65535)
-                                    },
-                                    None -> match dictHit { Some(dh) -> dh.weight, None -> 0 },
-                                };
-                                let display = resolveEnglishDisplay(
-                                    rawSlice,
-                                    match userHit { Some((d, _)) -> Some(d), None -> None },
-                                    match dictHit { Some(dh) -> Some(dh.display), None -> None },
-                                );
-                                if (!hasUpper && !isUser && l == 2 && weight < 48000) ()
-                                else {
-                                    let hasVowel = strHasLatinVowel(lower);
-                                    let allPosCovered = !hasUpper && !rangeHasFalse(coveredByExactFull, st, en);
-                                    let wBonus = (intToFloat(weight) / 65535.0) * 1.1 + (if (isUser) 1.6 else 0.0);
-                                    let emitEdge = cellNew(true);
-                                    let kc =
-                                        if (hasUpper) 1.42 * intToFloat(l) + 2.5
-                                        else if (!exactPy && allPosCovered) 0.95 * intToFloat(l) - 6.8 + (if (isUser) 1.5 else 0.0)
-                                        else if (!exactPy) {
-                                            let prefixIsExactPy = l >= 3 && canParseExactFull(exactFullEdges, st, en - 1) && baseInitialId(strSlice(lower, l - 1, l)) > 0;
-                                            if (!isUser && l == 2) 0.85 * intToFloat(l) - 5.2 + wBonus * 0.5
-                                            else if (!isUser && l == 3 && !hasVowel) 0.90 * intToFloat(l) - 8.4 + wBonus * 0.5
-                                            else if (!isUser && !isShuangpin && prefixIsExactPy) {
-                                                let freqNorm = clampFloat((intToFloat(weight) - 36000.0) / 24000.0, -1.0, 1.0);
-                                                let isBare = match enLookupExact(decoder.english, lower) { Some(_) -> true, None -> false };
-                                                if (l <= 3 || st > 0 || !isBare) 0.85 * intToFloat(l) - 5.0 + 1.4 * freqNorm
-                                                else 1.10 * intToFloat(l) - 3.6 + 2.4 * freqNorm
-                                            } else if (!isUser && !isShuangpin && st > 0 && l <= 3) 0.85 * intToFloat(l) - 5.2 + wBonus * 0.5
-                                            else if (isShuangpin) 1.05 * intToFloat(l) - 2.6 + wBonus
-                                            else 1.15 * intToFloat(l) - 2.4 + wBonus
-                                        } else if (!isShuangpin && l <= 3 && match lookupSyllableId(decoder.dict, lower) { Some(_) -> true, None -> false }) {
-                                            0.85 * intToFloat(l) - 6.5 + (if (isUser) 1.5 else 0.0)
-                                        } else if (isShuangpin) {
-                                            if (l >= 4 || isUser || (l == 3 && weight >= 48000)) 0.95 * intToFloat(l) - 4.8 + wBonus
-                                            else { cellSet(emitEdge, false); 0.0 }
-                                        } else 1.02 * intToFloat(l) - 6.0 + wBonus;
-                                    if (cellGet(emitEdge)) pushLatinEdge(edgesByEnd, st, actualEnd, display, weight, false, hasUpper, kc)
-                                }
-                            } else if (!hasUpper && l >= (if (isShuangpin) 5 else 4)) {
-                                let hasVowel = strHasLatinVowel(lower);
-                                if (isShuangpin) {
-                                    let hasImp = cellNew(false); let wi = cellNew(0);
-                                    while (cellGet(wi) + 1 < l && !cellGet(hasImp)) {
-                                        if (vecIsEmpty(xiaoheSpDecodePair(strByteAt(lower, cellGet(wi)), strByteAt(lower, cellGet(wi) + 1), decoder.dict))) cellSet(hasImp, true);
-                                        cellSet(wi, cellGet(wi) + 1)
-                                    };
-                                    if (hasVowel && cellGet(hasImp) && !exactPy) {
-                                        pushLatinEdge(edgesByEnd, st, actualEnd, rawSlice, 18000, true, false, 0.15 * intToFloat(l) - 3.0)
-                                    }
-                                } else if (hasVowel && !exactPy && rangeHasFalse(coveredByAnyFull, st, en)) {
-                                    let blockExactInit = cellNew(false); let k1 = cellNew(0);
-                                    while (cellGet(k1) <= l && !cellGet(blockExactInit)) {
-                                        let kv = cellGet(k1);
-                                        if (canParseExactFull(exactFullEdges, st, st + kv) && rangeAllMandarinCons(lower, kv, l)) cellSet(blockExactInit, true);
-                                        cellSet(k1, kv + 1)
-                                    };
-                                    let blockInitExact = cellNew(false); let k2 = cellNew(1);
-                                    while (cellGet(k2) < l && !cellGet(blockInitExact)) {
-                                        let kv = cellGet(k2);
-                                        if (rangeAllMandarinCons(lower, 0, kv) && !isMandarinVowel(strByteAt(lower, kv)) && canParseExactFull(exactFullEdges, st + kv, en)) {
-                                            let rem = en - (st + kv);
-                                            let blocked = if (kv == 2 && rem <= 4) {
-                                                let c1 = strByteAt(lower, 0); let c2 = strByteAt(lower, 1);
-                                                !(((c1 == 98 || c1 == 99 || c1 == 102 || c1 == 103 || c1 == 112 || c1 == 115) && c2 == 108)
-                                                    || ((c1 == 98 || c1 == 99 || c1 == 100 || c1 == 102 || c1 == 103 || c1 == 112 || c1 == 116) && c2 == 114)
-                                                    || (c1 == 115 && (c2 == 99 || c2 == 103 || c2 == 107 || c2 == 112 || c2 == 116 || c2 == 119))
-                                                    || (c1 == 116 && c2 == 119))
-                                            } else if (kv == 3 && rem <= 4) {
-                                                let c0 = strByteAt(lower, 0); let c1 = strByteAt(lower, 1); let c2 = strByteAt(lower, 2);
-                                                !((c0 == 115 && (c1 == 112 || c1 == 116 || c1 == 107 || c1 == 99) && (c2 == 108 || c2 == 114))
-                                                    || (c0 == 115 && c1 == 116 && c2 == 119)
-                                                    || ((c0 == 116 || c0 == 115) && c1 == 104 && c2 == 114))
-                                            } else true;
-                                            if (blocked) cellSet(blockInitExact, true)
-                                        };
-                                        cellSet(k2, kv + 1)
-                                    };
-                                    let swallowsOuter = cellNew(false);
-                                    if (l >= 7) {
-                                        let k3 = cellNew(3);
-                                        while (cellGet(k3) <= l - 4 && !cellGet(swallowsOuter)) {
-                                            let kv = cellGet(k3);
-                                            if (canParseExactFull(exactFullEdges, st, st + kv) && rangeHasFalse(coveredByAnyFull, st + kv, en)) cellSet(swallowsOuter, true);
-                                            cellSet(k3, kv + 1)
-                                        };
-                                        let k4 = cellNew(4);
-                                        while (cellGet(k4) <= l - 3 && !cellGet(swallowsOuter)) {
-                                            let kv = cellGet(k4);
-                                            if (canParseExactFull(exactFullEdges, st + kv, en) && rangeHasFalse(coveredByAnyFull, st, st + kv)) cellSet(swallowsOuter, true);
-                                            cellSet(k4, kv + 1)
-                                        }
-                                    };
-                                    if (!cellGet(blockExactInit) && !cellGet(blockInitExact) && !cellGet(swallowsOuter)) {
-                                        pushLatinEdge(edgesByEnd, st, actualEnd, rawSlice, 18000, true, false, 0.78 * intToFloat(l) + 0.8)
-                                    }
-                                }
+                            match latinScoreKnownOrOov(
+                                decoder.english, decoder.user, rawSlice, lower, hasUpper,
+                                hasLeadApos, hasTrailApos, exactPy,
+                                1.05, 1.8, 2.2, 0.35, 4.2, 1.6, -2.2,
+                                true, if (isShuangpin) 4 else 3, if (isShuangpin) 0.40 else 0.45, 2.6,
+                            ) {
+                                Some(se) -> pushLatinEdge(edgesByEnd, st, actualEnd, se.display, se.weight, se.isOov, se.isExplicitUpper, se.score),
+                                None -> (),
                             }
                         }
                     };
@@ -2089,11 +1969,10 @@ def extendPinyinLayer(
                     if (parentCap > 0) {
                         let sylScore = 1.8 * edge.spatialLogp + edge.kindCost;
                         match edge.syl {
-                            SylMatchLatin { display, weight, isOov, isExplicitUpper } -> match utf8FirstChar(display) {
+                            SylMatchLatin { display, weight: _, isOov: _, isExplicitUpper: _ } -> match utf8FirstChar(display) {
                                 None -> (),
                                 Some(firstCp) -> {
-                                    let basePrior = if (isExplicitUpper) 1.0 else if (isOov) -0.5 else 0.22 * (log(intToFloat(weight) + 1.0) - 9.0);
-                                    let sharedBias = sylScore + basePrior + (if (decoder.config.dynamicWordFreq) userStoreUnigramBoost(decoder.user, display) else 0.0);
+                                    let sharedBias = sylScore + (if (decoder.config.dynamicWordFreq) userStoreUnigramBoost(decoder.user, display) else 0.0);
                                     let pi = cellNew(0);
                                     while (cellGet(pi) < parentCap) {
                                         let parent = vecGetOr(parents, cellGet(pi), dummyPath());
@@ -2851,7 +2730,23 @@ def buildPinyinCandidates(
     let maxPrefixWords = if (isLongSentence) 4 else 6;
     let topFirstChar = if (!vecIsEmpty(fullPaths)) utf8FirstChar(vecGetOr(fullPaths, 0, dummyPath()).text) else None;
     let sameHeadPrefixCnt = cellNew(0); let perSpanCounts: Map Int Int = mapNew();
-    let deferredPrefixCands: Vec PinyinCandidate = vecNew(); let pwi = cellNew(0);
+    let deferredPrefixCands: Vec PinyinCandidate = vecNew();
+    // Long-sentence prefix escapes first: allow committing >=5-char Top-1 prefixes in one tap (shared helper).
+    if (topCharLen >= 5 && !vecIsEmpty(fullPaths)) {
+        let p0 = vecGetOr(fullPaths, 0, dummyPath());
+        let spans = projectPinyinBoundaries(p0.boundaries);
+        let longPrefs = collectLongSentencePrefixes(p0.text, spans, bestEndVal, 4, 4);
+        let lpi = cellNew(0);
+        while (cellGet(lpi) < vecLen(longPrefs)) {
+            let (prefText, prefKeys) = vecGetOr(longPrefs, cellGet(lpi), ("", 0));
+            if (!mapContains(seen, prefText)) {
+                mapInsert(seen, prefText, true);
+                vecPush(deferredPrefixCands, mkPyCand(prefText, "", p0.anyCorrected, 0.22, prefKeys, vecNew()))
+            };
+            cellSet(lpi, cellGet(lpi) + 1)
+        }
+    };
+    let pwi = cellNew(0);
     while (cellGet(pwi) < vecLen(prefixWords) && cellGet(prefixWordsAdded) < maxPrefixWords) {
         let pw = vecGetOr(prefixWords, cellGet(pwi), dummyPrefixWordItem());
         let spanKey = pw.consumed * 16 + pw.charLen;
@@ -3048,7 +2943,48 @@ def buildPinyinCandidates(
         };
         injectOrPromoteEnCands(out, seen, t9En, n, minInt(vecLen(out), 3), minInt(vecLen(t9En), 2), true)
     };
+    // Tier 5: Sentence-level English escape hatches (quoted tail, tail verbatim, head verbatim + Chinese tail).
+    injectSentenceEnglishEscapes(out, seen, fullPaths, rawCode, n, bestEndVal);
     (out, fullPaths)
+}
+
+def projectPinyinBoundaries(bs: Vec PinyinBoundary): Vec SentenceBoundarySpan = {
+    let n = vecLen(bs); let out: Vec SentenceBoundarySpan = vecWithCap(n); let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let b = vecGetOr(bs, cellGet(i), dummyBoundary());
+        vecPush(out, MkSentenceBoundarySpan { keys: b.keys, textBytes: b.textBytes });
+        cellSet(i, cellGet(i) + 1)
+    };
+    out
+}
+
+def insertCandAtIfNew(
+    out: Vec PinyinCandidate, seen: Map String Bool,
+    text: String, consumed: Int, pos: Int,
+): Bool =
+    if (strLen(text) == 0 || mapContains(seen, text)) false
+    else {
+        mapInsert(seen, text, true);
+        let p = minInt(maxInt(pos, 0), vecLen(out));
+        vecInsertAt(out, p, mkPyCand(text, "", false, 0.14, consumed, vecNew()), dummyPinyinCandidate());
+        true
+    }
+
+def injectSentenceEnglishEscapes(
+    out: Vec PinyinCandidate, seen: Map String Bool,
+    fullPaths: Vec (BeamPath PinyinBoundary), rawCode: String, n: Int, bestEndVal: Int,
+): Void = {
+    if (n >= 3 && bestEndVal == n && strLen(rawCode) == n && !vecIsEmpty(fullPaths) && !strAllT9Digits(rawCode)) {
+        let p0 = vecGetOr(fullPaths, 0, dummyPath());
+        let escapes = collectSentenceEnglishEscapes(p0.text, projectPinyinBoundaries(p0.boundaries), rawCode, bestEndVal);
+        let dummyEsc = MkSentenceEscapeItem { text: "", consumedKeys: 0, preferredSlot: 0 };
+        let ei = cellNew(0);
+        while (cellGet(ei) < vecLen(escapes)) {
+            let esc = vecGetOr(escapes, cellGet(ei), dummyEsc);
+            let _ = insertCandAtIfNew(out, seen, esc.text, esc.consumedKeys, esc.preferredSlot);
+            cellSet(ei, cellGet(ei) + 1)
+        }
+    }
 }
 
 // ============================================================================

@@ -3,6 +3,8 @@
 // 1-shot user English resolution, with SMT-verified (`verified def`) scan & weight kernels.
 
 use std.option.{Option, Some, None}
+use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr}
+use std.math.{log}
 use english.{
     EnDictView, EnMorphHit,
     lookupExact as enLookupExact,
@@ -197,4 +199,218 @@ pub def latinLookupUpperAnchored(
         },
     };
     (isKnown, weight)
+}
+
+/// Unified scored Latin edge shared by both Pinyin and Spaceless decoders.
+pub data LatinScoredEdge {
+    MkLatinScoredEdge {
+        display: String,
+        weight: Int,
+        isOov: Bool,
+        isExplicitUpper: Bool,
+        score: Float,
+    }
+}
+
+/// Score a lowercase/mixed-case (or `'word'` quoted) Latin span using one unified probability-aligned formula.
+pub def latinScoreKnownOrOov(
+    english: EnDictView,
+    user: UserStore,
+    rawSlice: String,
+    lower: String,
+    hasUpper: Bool,
+    hasLeadApos: Bool,
+    hasTrailApos: Bool,
+    conflictsWithNative: Bool,
+    lenSlope: Float,
+    freqScale: Float,
+    userBaseBonus: Float,
+    userLogScale: Float,
+    conflictSwitchCost: Float,
+    cleanSwitchCost: Float,
+    upperSwitchCost: Float,
+    allowOov: Bool,
+    oovMinLen: Int,
+    oovLenSlope: Float,
+    oovBaseCost: Float,
+): Option LatinScoredEdge = {
+    let l = strLen(lower);
+    if (hasLeadApos && hasTrailApos && l >= 1) {
+        Some(MkLatinScoredEdge {
+            display: rawSlice,
+            weight: 60000,
+            isOov: false,
+            isExplicitUpper: true,
+            score: 1.45 * intToFloat(l) + 4.5,
+        })
+    } else if (l < 2) {
+        None
+    } else {
+        let userHit = userStoreLookupEnglishExact(user, lower);
+        let dictHit = enLookupWithMorphology(english, lower);
+        match latinResolveKnownHit(rawSlice, userHit, dictHit, 48000, 54000, 1000) {
+            Some(hit) ->
+                if (!hasUpper && !hit.isUser && l == 2 && hit.weight < 48000) None
+                else {
+                    let freqNorm = intToFloat(hit.weight) / 65535.0;
+                    let userBonus = if (hit.isUser) userBaseBonus + userLogScale * log(intToFloat(hit.userCnt) + 1.0) else 0.0;
+                    let switchCost =
+                        if (hasUpper) upperSwitchCost
+                        else if (!conflictsWithNative) cleanSwitchCost
+                        else conflictSwitchCost;
+                    let sc = lenSlope * intToFloat(l) + freqScale * freqNorm + userBonus - switchCost;
+                    Some(MkLatinScoredEdge {
+                        display: hit.display,
+                        weight: hit.weight,
+                        isOov: false,
+                        isExplicitUpper: hasUpper,
+                        score: sc,
+                    })
+                },
+            None ->
+                if (!hasUpper && allowOov && l >= oovMinLen && l <= 10 && !conflictsWithNative && latinHasVowel(lower)) {
+                    Some(MkLatinScoredEdge {
+                        display: rawSlice,
+                        weight: 18000,
+                        isOov: true,
+                        isExplicitUpper: false,
+                        score: oovLenSlope * intToFloat(l) - oovBaseCost,
+                    })
+                } else None,
+        }
+    }
+}
+
+/// Minimal boundary projection shared by Pinyin and Spaceless sentence paths.
+pub data SentenceBoundarySpan {
+    MkSentenceBoundarySpan {
+        keys: Int,
+        textBytes: Int,
+    }
+}
+
+/// Unified escape candidate (long prefix, quoted tail, tail verbatim, or head verbatim + tail).
+pub data SentenceEscapeItem {
+    MkSentenceEscapeItem {
+        text: String,
+        consumedKeys: Int,
+        preferredSlot: Int,
+    }
+}
+
+pub def latinFindLastApostrophe(s: String): Int = {
+    let i = cellNew(strLen(s) - 1);
+    let pos = cellNew(-1);
+    while (cellGet(i) >= 0 && cellGet(pos) < 0) {
+        if (strByteAt(s, cellGet(i)) == 39) cellSet(pos, cellGet(i)) else cellSet(i, cellGet(i) - 1)
+    };
+    cellGet(pos)
+}
+
+/// Collect natural prefixes from a Top-1 sentence path (`bounds[minStartIdx .. nb-2]`).
+pub def collectLongSentencePrefixes(
+    topText: String,
+    bounds: Vec SentenceBoundarySpan,
+    totalKeys: Int,
+    minStartIdx: Int,
+    maxCount: Int,
+): Vec (String, Int) = {
+    let out: Vec (String, Int) = vecNew();
+    let nb = vecLen(bounds);
+    let topLen = strLen(topText);
+    let dummy = MkSentenceBoundarySpan { keys: 0, textBytes: 0 };
+    let bi = cellNew(if (minStartIdx < 0) 0 else minStartIdx);
+    while (cellGet(bi) < nb - 1 && vecLen(out) < maxCount) {
+        let b = vecGetOr(bounds, cellGet(bi), dummy);
+        if (b.textBytes > 0 && b.textBytes < topLen && b.keys > 0 && b.keys < totalKeys) {
+            vecPush(out, (strSlice(topText, 0, b.textBytes), b.keys))
+        };
+        cellSet(bi, cellGet(bi) + 1)
+    };
+    out
+}
+
+/// Collect unified sentence-level English escape candidates (quoted tail, tail verbatim, head verbatim + Chinese tail).
+pub def collectSentenceEnglishEscapes(
+    topText: String,
+    bounds: Vec SentenceBoundarySpan,
+    rawCode: String,
+    totalKeys: Int,
+): Vec SentenceEscapeItem = {
+    let out: Vec SentenceEscapeItem = vecNew();
+    let n = strLen(rawCode);
+    let nb = vecLen(bounds);
+    let topLen = strLen(topText);
+    let dummy = MkSentenceBoundarySpan { keys: 0, textBytes: 0 };
+    if (n >= 3 && totalKeys == n && nb >= 1 && topLen > 0) {
+        // 1. Trailing unclosed `'word` escape -> rank 2 (`slot = 1`).
+        let lastApos = latinFindLastApostrophe(rawCode);
+        if (lastApos > 0 && lastApos + 1 < n) {
+            let tailRaw = strSlice(rawCode, lastApos + 1, n);
+            if (strLen(tailRaw) <= maxLatinEdgeLen() && latinAllAsciiAlpha(tailRaw)) {
+                let zhPref = cellNew("");
+                let bi = cellNew(0);
+                while (cellGet(bi) < nb && strLen(cellGet(zhPref)) == 0) {
+                    let b = vecGetOr(bounds, cellGet(bi), dummy);
+                    if ((b.keys == lastApos + 1 || b.keys == lastApos) && b.textBytes > 0 && b.textBytes <= topLen) {
+                        cellSet(zhPref, strSlice(topText, 0, b.textBytes))
+                    };
+                    cellSet(bi, cellGet(bi) + 1)
+                };
+                if (strLen(cellGet(zhPref)) > 0) {
+                    vecPush(out, MkSentenceEscapeItem { text: strConcat(cellGet(zhPref), tailRaw), consumedKeys: totalKeys, preferredSlot: 1 })
+                }
+            }
+        };
+        if (nb >= 2) {
+            // 2. Tail English escape: preserve leading Chinese + verbatim English tail.
+            let tailAdded = cellNew(false);
+            let tOff = cellNew(2);
+            while (cellGet(tOff) >= 1 && !cellGet(tailAdded)) {
+                let prevIdx = nb - 1 - cellGet(tOff);
+                if (prevIdx >= 0) {
+                    let bPrev = vecGetOr(bounds, prevIdx, dummy);
+                    let tailKeys = n - bPrev.keys;
+                    if (tailKeys >= 2 && tailKeys <= 12 && bPrev.textBytes > 0 && bPrev.textBytes < topLen) {
+                        let tailSlice = strSlice(rawCode, bPrev.keys, n);
+                        let tailText = strSlice(topText, bPrev.textBytes, topLen);
+                        if (latinAllAsciiAlpha(tailSlice) && !latinHasAsciiAlpha(tailText)) {
+                            vecPush(out, MkSentenceEscapeItem {
+                                text: strConcat(strSlice(topText, 0, bPrev.textBytes), tailSlice),
+                                consumedKeys: totalKeys,
+                                preferredSlot: 5,
+                            });
+                            cellSet(tailAdded, true)
+                        }
+                    }
+                };
+                cellSet(tOff, cellGet(tOff) - 1)
+            };
+            // 3. Head English escape + preserved Chinese tail & standalone English prefix.
+            let b0 = vecGetOr(bounds, 0, dummy);
+            let headAlreadyLatin = b0.textBytes > 0 && b0.textBytes <= topLen && latinHasAsciiAlpha(strSlice(topText, 0, b0.textBytes));
+            if (!headAlreadyLatin) {
+                let order: Vec Int = vecNew();
+                if (nb >= 3) vecPush(order, 1);
+                vecPush(order, 0);
+                let headAdded = cellNew(false);
+                let oi = cellNew(0);
+                while (cellGet(oi) < vecLen(order) && !cellGet(headAdded)) {
+                    let bIdx = vecGetOr(order, cellGet(oi), 0);
+                    let b = vecGetOr(bounds, bIdx, dummy);
+                    if (b.keys >= 2 && b.keys < n && b.keys <= 12 && b.textBytes > 0 && b.textBytes < topLen) {
+                        let headSlice = strSlice(rawCode, 0, b.keys);
+                        if (latinAllAsciiAlpha(headSlice)) {
+                            let zhTail = strSlice(topText, b.textBytes, topLen);
+                            vecPush(out, MkSentenceEscapeItem { text: strConcat(headSlice, zhTail), consumedKeys: totalKeys, preferredSlot: 7 });
+                            vecPush(out, MkSentenceEscapeItem { text: headSlice, consumedKeys: b.keys, preferredSlot: 8 });
+                            cellSet(headAdded, true)
+                        }
+                    };
+                    cellSet(oi, cellGet(oi) + 1)
+                }
+            }
+        }
+    };
+    out
 }

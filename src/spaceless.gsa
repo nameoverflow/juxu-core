@@ -41,7 +41,7 @@ use beam_stream.{
 }
 use latin_edge.{
     maxLatinEdgeLen, latinAllAsciiAlpha, latinHasAsciiUpper,
-    latinShouldSkipMidUpper, latinResolveKnownHit, latinLookupUpperAnchored,
+    latinShouldSkipMidUpper, latinLookupUpperAnchored, latinScoreKnownOrOov,
 }
 
 def beamWidth(): Int = 8
@@ -422,38 +422,39 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
         cellSet(lenCell, len + 1)
     };
 
-    // 2. Mixed Chinese-English
+    // 2. Mixed Chinese-English (unified via `latin_edge.latinScoreKnownOrOov`)
     if (strLen(decoder.rawCode) >= end) {
-        let maxLatinLen = minInt(end, maxLatinEdgeLen()); let lCell = cellNew(1);
+        let hasTrailApos = end > 0 && strByteAt(decoder.rawCode, end - 1) == 39;
+        let wordEnd = if (hasTrailApos) end - 1 else end;
+        let maxLatinLen = minInt(wordEnd, maxLatinEdgeLen()); let lCell = cellNew(1);
         while (cellGet(lCell) <= maxLatinLen) {
-            let len = cellGet(lCell); let parentPos = end - len; let parents = streamLayer(s, parentPos);
+            let len = cellGet(lCell); let wordStart = wordEnd - len;
+            let hasLeadApos = wordStart > 0 && strByteAt(decoder.rawCode, wordStart - 1) == 39;
+            let parentPos = if (hasLeadApos) wordStart - 1 else wordStart;
+            let parents = streamLayer(s, parentPos);
             if (!vecIsEmpty(parents)) {
-                let rawSlice = strSlice(decoder.rawCode, parentPos, end);
+                let rawSlice = strSlice(decoder.rawCode, wordStart, wordEnd);
                 if (latinAllAsciiAlpha(rawSlice)) {
-                    let hasUpper = cellNew(false); let oi = cellNew(parentPos);
-                    while (cellGet(oi) < end && !cellGet(hasUpper)) { if (vecGetOr(observations, cellGet(oi), dummyObs).isUpper) cellSet(hasUpper, true); cellSet(oi, cellGet(oi) + 1) };
-                    let startsUpper = vecGetOr(observations, parentPos, dummyObs).isUpper;
+                    let hasUpper = cellNew(false); let oi = cellNew(wordStart);
+                    while (cellGet(oi) < wordEnd && !cellGet(hasUpper)) { if (vecGetOr(observations, cellGet(oi), dummyObs).isUpper) cellSet(hasUpper, true); cellSet(oi, cellGet(oi) + 1) };
+                    let startsUpper = vecGetOr(observations, wordStart, dummyObs).isUpper;
                     let lower = strToLowerAscii(rawSlice);
                     if (!latinShouldSkipMidUpper(decoder.english, decoder.user, lower, cellGet(hasUpper), startsUpper)) {
-                        let latinCand: Option (String, Float) = if (startsUpper) {
+                        let latinCand: Option (String, Float) = if (startsUpper && !(hasLeadApos && hasTrailApos)) {
                             let (isKnown, _) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
                             if (isKnown || len >= 2 || end == strLen(decoder.rawCode)) Some((rawSlice, 1.2 * intToFloat(len) + if (isKnown) 3.5 else 1.8)) else None
-                        } else if (len >= 2) {
-                            match latinResolveKnownHit(rawSlice, userStoreLookupEnglishExact(decoder.user, lower), lookupWithMorphology(decoder.english, lower), 46000, 52000, 1200) {
+                        } else {
+                            let wubiHasExact = len <= maxCodeLen && match packedFromAscii(lower) { Some(c) -> !vecIsEmpty(lookupExact(decoder.dict, c, false)), None -> false };
+                            match latinScoreKnownOrOov(
+                                decoder.english, decoder.user, rawSlice, lower, cellGet(hasUpper),
+                                hasLeadApos, hasTrailApos, wubiHasExact,
+                                0.55, 1.5, 1.8, 0.4, 2.8, 1.2, 0.0,
+                                false, 4, 0.35, 2.6,
+                            ) {
+                                Some(se) -> Some((se.display, se.score)),
                                 None -> None,
-                                Some(hit) -> {
-                                    let wubiHasExact = len <= maxCodeLen && match packedFromAscii(lower) { Some(c) -> !vecIsEmpty(lookupExact(decoder.dict, c, false)), None -> false };
-                                    let coldAllowed = if (len > maxCodeLen) hit.weight >= 36000 else (len >= 3 && parentPos == 0 && !wubiHasExact && hit.weight >= 42000);
-                                    if (!cellGet(hasUpper) && !hit.isUser && !coldAllowed) None
-                                    else {
-                                        let wPrior = (intToFloat(hit.weight) / 65535.0) * 1.2 + if (hit.isUser) 1.35 + 0.45 * log(intToFloat(hit.userCnt) + 1.0) else 0.0;
-                                        let lenPrior = (if (len > maxCodeLen) 0.55 else 0.25) * intToFloat(len);
-                                        let switchCost = if (cellGet(hasUpper)) 0.0 else if (hit.isUser && len <= maxCodeLen && wubiHasExact) 2.55 else if (parentPos > 0 && !hit.isUser) 2.25 else 1.85;
-                                        Some((hit.display, lenPrior + wPrior - switchCost))
-                                    }
-                                },
                             }
-                        } else None;
+                        };
                         match latinCand {
                             Some((display, bias)) if (strLen(display) > 0) -> {
                                 let (firstCp, pos1) = utf8Next(display, 0); let nChars = utf8CharCount(display); let pi = cellNew(0);
@@ -544,6 +545,24 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
         cellSet(ti, cellGet(ti) + 1)
     };
     beamSortAndPrune(paths, beamWidth());
+    // Pass-through when user just typed an opening `'` separator so subsequent segments stay connected.
+    if (vecIsEmpty(paths) && end > 0 && strLen(decoder.rawCode) >= end && strByteAt(decoder.rawCode, end - 1) == 39) {
+        let prevLayer = streamLayer(s, end - 1);
+        let pi = cellNew(0);
+        while (cellGet(pi) < vecLen(prevLayer)) {
+            let pp = vecGetOr(prevLayer, cellGet(pi), dPath);
+            match beamPathReadyState(pp) {
+                Some(st) -> vecPush(paths, BeamPath {
+                    text: pp.text, score: pp.score,
+                    boundaries: cloneBoundaries(pp.boundaries),
+                    state: cellNew(BeamReady(rwkvStateClone(st))),
+                    anyCorrected: pp.anyCorrected,
+                }),
+                None -> (),
+            };
+            cellSet(pi, cellGet(pi) + 1)
+        }
+    };
     paths
 }
 

@@ -119,11 +119,16 @@ use fixed_decode.{
     shouldAutoCommitFourth, buildEnglishBufferCandidates,
     buildZModeCandidates, buildWildcardCandidates, buildStandardAndTypoCandidates,
 }
+use latin_edge.{
+    SentenceBoundarySpan, MkSentenceBoundarySpan,
+    SentenceEscapeItem, MkSentenceEscapeItem,
+    collectLongSentencePrefixes, collectSentenceEnglishEscapes,
+}
 use beam_stream.{
     beamDummyPath, beamPathReadyState, beamJoinStrings,
 }
 use spaceless.{
-    SpacelessDecoder, MkSpacelessDecoder, Boundary, Segment, MkSegment,
+    SpacelessDecoder, MkSpacelessDecoder, Boundary, MkBoundary, Segment, MkSegment,
     SpacelessPath, StablePrefix, SpacelessStream,
     pathTailStart, pathSegments, pathCorrectionHint, pathCodeSegments,
     streamNew, streamClear, streamTrimMemory, streamLiveStateCount,
@@ -313,14 +318,15 @@ def injectEmojiDecodeCandidates(t: EmojiTable, candidates: Vec DecodeCandidate):
     }
 }
 
-def injectEmojiSpacelessDecodeCandidates(t: EmojiTable, candidates: Vec DecodeCandidate, starts: Vec (Option Int)): Void = {
+def injectEmojiSpacelessDecodeCandidates(t: EmojiTable, candidates: Vec DecodeCandidate, starts: Vec (Option Int), consumed: Vec Int): Void = {
     let dummy = emptyDecodeCandidate();
     match findEmojiInsertSlot(t, vecLen(candidates), i -> vecGetOr(candidates, i, dummy).text, i -> vecGetOr(candidates, i, dummy).confidence) {
         Some((ins, emojis)) -> {
-            let count = vecLen(emojis); let noneItems: Vec (Option Int) = vecWithCap(count); let k = cellNew(0);
-            while (cellGet(k) < count) { vecPush(noneItems, None); cellSet(k, cellGet(k) + 1) };
+            let count = vecLen(emojis); let noneItems: Vec (Option Int) = vecWithCap(count); let zeroConsumed: Vec Int = vecWithCap(count); let k = cellNew(0);
+            while (cellGet(k) < count) { vecPush(noneItems, None); vecPush(zeroConsumed, 0); cellSet(k, cellGet(k) + 1) };
             insertVecItemsAt(candidates, ins, buildEmojiDecodeItems(emojis), dummy);
-            insertVecItemsAt(starts, ins, noneItems, None)
+            insertVecItemsAt(starts, ins, noneItems, None);
+            insertVecItemsAt(consumed, ins, zeroConsumed, 0)
         },
         None -> (),
     }
@@ -431,6 +437,7 @@ pub data JuxuEngine {
         observations: Vec KeyObs,
         candidates: Vec DecodeCandidate,
         spacelessCandidateStarts: Vec (Option Int),
+        spacelessCandidateConsumed: Vec Int,
         page: Cell Int,
         lastCommitted: Cell String,
         recentContext: Vec Int,
@@ -476,6 +483,7 @@ pub def engineNew(config: JuxuConfig): JuxuEngine = {
         observations: vecNew(),
         candidates: vecNew(),
         spacelessCandidateStarts: vecNew(),
+        spacelessCandidateConsumed: vecNew(),
         page: cellNew(0),
         lastCommitted: cellNew(""),
         recentContext: vecWithCap(8),
@@ -1359,6 +1367,7 @@ pub def engineClearComposition(eng: JuxuEngine): Void = {
     vecClear(eng.observations);
     vecClear(eng.candidates);
     vecClear(eng.spacelessCandidateStarts);
+    vecClear(eng.spacelessCandidateConsumed);
     cellSet(eng.page, 0);
     missedSpaceStateReset(eng.msState)
 }
@@ -1744,7 +1753,7 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                         evalKeys, touchesFromObsSlice(eng.observations, consumed), absIdx, explicit, commitText, top1, cellGet(evalTypo), evalLmChosen, topCandSnapshots(jsonCands))
                 };
                 let notice = cellNew("");
-                if (learn && strHasAsciiAlpha(commitText)) userStoreRecordEnglishWordsInText(user, commitText, false);
+                if (learn && strHasAsciiAlpha(commitText)) userStoreRecordEnglishWordsInText(user, commitText, explicit);
                 cellSet(eng.lastCommitted, commitText); pushCjkContextChars(eng, commitText);
                 if (cfg.typo.enabled && cfg.typo.touchHitboxAdapt) observePinyinTouchProfile(eng, pcBoundaries, consumed, pcIsExact, explicit);
                 if (consumed > 0 && consumed < obsLen) {
@@ -1795,6 +1804,26 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
             let evalTypo = candidateTypoTag(decodeCandidateToJson(cand));
             let evalCands = if (cfg.evalLogging) topCandSnapshots(decodeCandidatesToJsonVec(eng.candidates)) else vecNew();
             if (engineUsesSpaceless(eng)) {
+                let consumed = if (absIdx < vecLen(eng.spacelessCandidateConsumed)) vecGetOr(eng.spacelessCandidateConsumed, absIdx, 0) else 0;
+                let obsLen = vecLen(eng.observations);
+                if (consumed > 0 && consumed < obsLen) {
+                    // Unified partial commit for Spaceless (same semantics as Pinyin: commit prefix, keep trailing rawCode for continuation or Return-as-English).
+                    let commitText = cand.text;
+                    userStoreBeginCommitUndo(user, timestampMs, cellGet(eng.lastCommitted), cloneIntVec(eng.recentContext));
+                    cellSet(eng.lastContUndo, if (learn && cfg.dynamicWordFreq) Some((timestampMs, personalCaptureUndoBefore(cellGet(eng.continuations), eng.recentContext, commitText))) else None);
+                    let evalLmChosen = stepAndLearnCommitSinglePass(eng, commitText, learn && cfg.dynamicWordFreq, explicit, firstChoice, cfg.evalLogging);
+                    if (cfg.evalLogging) {
+                        logCommitEvent(eng, timestampMs, "partial_commit", strSlice(evalKeys, 0, minInt(consumed, strLen(evalKeys))),
+                            touchesFromObsSlice(eng.observations, consumed), absIdx, explicit, commitText, evalTop1, evalTypo, evalLmChosen, evalCands)
+                    };
+                    if (learn && strHasAsciiAlpha(commitText)) userStoreRecordEnglishWordsInText(user, commitText, explicit);
+                    cellSet(eng.lastCommitted, commitText); pushCjkContextChars(eng, commitText);
+                    cellSet(eng.rawCode, strSlice(evalKeys, minInt(consumed, strLen(evalKeys)), strLen(evalKeys)));
+                    drainVecFront(eng.observations, consumed, keyObsPhysical(97, 0i64));
+                    cellSet(eng.stream, streamNew()); vecClear(eng.committedStreamCodes);
+                    cellSet(eng.page, 0); updateSpaceless(eng); showSpacelessCandidates(eng);
+                    Some(consumedOut(commitText, enginePreedit(eng), false, cellGet(notice)))
+                } else {
                 let tailStart = if (absIdx < vecLen(eng.spacelessCandidateStarts)) vecGetOr(eng.spacelessCandidateStarts, absIdx, None) else None;
                 let paths = streamPaths(cellGet(eng.stream)); let dummyPath: SpacelessPath = beamDummyPath();
                 let segsOpt: Option (Vec Segment) = if (packedIsEmpty(cand.matchedCode)) {
@@ -1811,7 +1840,18 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                     match segsOptInner { None -> None, Some(segs) -> { vecPush(segs, MkSegment { text: cand.text, code: cand.matchedCode, correction: Exact }); Some(segs) } }
                 };
                 match segsOpt {
-                    None -> None,
+                    None -> {
+                        // Full-sentence synthesized escape candidate (e.g. `zhPrefix + verbatimEnglish`) not directly in `paths`.
+                        let commitText = cand.text;
+                        userStoreBeginCommitUndo(user, timestampMs, cellGet(eng.lastCommitted), cloneIntVec(eng.recentContext));
+                        cellSet(eng.lastContUndo, if (learn && cfg.dynamicWordFreq) Some((timestampMs, personalCaptureUndoBefore(cellGet(eng.continuations), eng.recentContext, commitText))) else None);
+                        let evalLmChosen = stepAndLearnCommitSinglePass(eng, commitText, learn && cfg.dynamicWordFreq, explicit, firstChoice, cfg.evalLogging);
+                        if (cfg.evalLogging) logCommitEvent(eng, timestampMs, "commit", evalKeys, evalTouches, absIdx, explicit, commitText, evalTop1, evalTypo, evalLmChosen, evalCands);
+                        if (learn && strHasAsciiAlpha(commitText)) userStoreRecordEnglishWordsInText(user, commitText, explicit);
+                        cellSet(eng.lastCommitted, commitText); pushCjkContextChars(eng, commitText);
+                        engineClearComposition(eng);
+                        Some(consumedOut(commitText, "", false, cellGet(notice)))
+                    },
                     Some(segments) -> {
                         let selBuf = bufNew(); let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact }; let si = cellNew(0);
                         while (cellGet(si) < vecLen(segments)) { bufPushStr(selBuf, vecGetOr(segments, cellGet(si), dummySeg).text); cellSet(si, cellGet(si) + 1) };
@@ -1827,6 +1867,7 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                         engineClearComposition(eng);
                         Some(consumedOut(commitText, "", false, cellGet(notice)))
                     },
+                }
                 }
             } else {
                 userStoreBeginCommitUndo(user, timestampMs, cellGet(eng.lastCommitted), cloneIntVec(eng.recentContext));
@@ -1983,7 +2024,7 @@ def finishReturnRawCode(eng: JuxuEngine, timestampMs: Int64): EngineOutput = {
 def handleUnicodeScalar(eng: JuxuEngine, c: Int, timestampMs: Int64): EngineOutput =
     if (isAsciiLowerByte(c) || (engineIsT9PinyinMode(eng) && c >= 50 && c <= 57)) {
         pushCodeObservation(eng, keyObsPhysical(c, timestampMs))
-    } else if ((c == 39 || (c == 49 && engineIsT9PinyinMode(eng))) && engineIsPinyinMode(eng) && engineIsComposing(eng)) {
+    } else if ((c == 39 || (c == 49 && engineIsT9PinyinMode(eng))) && (engineIsPinyinMode(eng) || (engineUsesSpaceless(eng) && c == 39 && !cellGet(eng.config).semicolonQuoteSelect)) && engineIsComposing(eng)) {
         pushCodeObservation(eng, keyObsPhysical(39, timestampMs))
     } else if (isAsciiUpperByte(c)) {
         let obs = keyObsPhysical(c, timestampMs);
@@ -2388,14 +2429,61 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
             }
         },
     };
-    vecClear(eng.candidates); vecClear(eng.spacelessCandidateStarts);
+    vecClear(eng.candidates); vecClear(eng.spacelessCandidateStarts); vecClear(eng.spacelessCandidateConsumed);
+    let seenFinal: Map String Bool = mapNew();
     let fi = cellNew(0);
     while (cellGet(fi) < vecLen(entries)) {
         let (cand, st) = vecGetOr(entries, cellGet(fi), dummyEntry);
-        vecPush(eng.candidates, cand); vecPush(eng.spacelessCandidateStarts, st);
+        mapInsert(seenFinal, cand.text, true);
+        vecPush(eng.candidates, cand); vecPush(eng.spacelessCandidateStarts, st); vecPush(eng.spacelessCandidateConsumed, rawLen);
         cellSet(fi, cellGet(fi) + 1)
     };
-    if (cfg.emojiCandidates) match cellGet(eng.emojiTable) { Some(table) -> injectEmojiSpacelessDecodeCandidates(table, eng.candidates, eng.spacelessCandidateStarts), None -> () }
+    // Shared sentence prefix & English escape hatches (unified with Pinyin via `latin_edge`).
+    if (vecLen(paths) > 0 && rawLen >= 2) {
+        let p0 = vecGetOr(paths, 0, dummyPath);
+        let nb = vecLen(p0.boundaries);
+        if (nb >= 2) {
+            let spans: Vec SentenceBoundarySpan = vecWithCap(nb);
+            let dummyB = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact };
+            let bi = cellNew(0);
+            while (cellGet(bi) < nb) {
+                let b = vecGetOr(p0.boundaries, cellGet(bi), dummyB);
+                vecPush(spans, MkSentenceBoundarySpan { keys: b.keys, textBytes: b.textBytes });
+                cellSet(bi, cellGet(bi) + 1)
+            };
+            let insertSpaceless = (text: String, consKeys: Int, slot: Int) -> {
+                if (strLen(text) > 0 && !mapContains(seenFinal, text)) {
+                    mapInsert(seenFinal, text, true);
+                    let pos = minInt(maxInt(slot, 0), vecLen(eng.candidates));
+                    let c = mkDecCand(text, packedEmpty(), "", badgeNone(), 0.14, true);
+                    vecInsertAt(eng.candidates, pos, c, emptyDecodeCandidate());
+                    vecInsertAt(eng.spacelessCandidateStarts, pos, None, None);
+                    vecInsertAt(eng.spacelessCandidateConsumed, pos, consKeys, 0)
+                }
+            };
+            // Prefix candidates (allow committing leading Chinese in one tap, keeping trailing code for Return-as-English).
+            let prefStart = if (nb >= 5) 2 else 0;
+            let prefs = collectLongSentencePrefixes(p0.text, spans, rawLen, prefStart, 4);
+            let prefSlot = cellNew(minInt(vecLen(eng.candidates), 3));
+            let lpi = cellNew(0);
+            while (cellGet(lpi) < vecLen(prefs)) {
+                let (pText, pKeys) = vecGetOr(prefs, cellGet(lpi), ("", 0));
+                insertSpaceless(pText, pKeys, cellGet(prefSlot));
+                cellSet(prefSlot, cellGet(prefSlot) + 1);
+                cellSet(lpi, cellGet(lpi) + 1)
+            };
+            // English escapes (`'word` tail, tail verbatim, head verbatim + Chinese tail).
+            let escapes = collectSentenceEnglishEscapes(p0.text, spans, raw, rawLen);
+            let dummyEsc = MkSentenceEscapeItem { text: "", consumedKeys: 0, preferredSlot: 0 };
+            let esi2 = cellNew(0);
+            while (cellGet(esi2) < vecLen(escapes)) {
+                let esc = vecGetOr(escapes, cellGet(esi2), dummyEsc);
+                insertSpaceless(esc.text, esc.consumedKeys, esc.preferredSlot);
+                cellSet(esi2, cellGet(esi2) + 1)
+            }
+        }
+    };
+    if (cfg.emojiCandidates) match cellGet(eng.emojiTable) { Some(table) -> injectEmojiSpacelessDecodeCandidates(table, eng.candidates, eng.spacelessCandidateStarts, eng.spacelessCandidateConsumed), None -> () }
 }
 
 def pushSpaceless(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
