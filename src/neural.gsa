@@ -1620,23 +1620,56 @@ pub def neuralIsolatedPhraseCohesion(
     else {
         let st = rwkvStateClone(bosState);
         neuralStepTokenHeads(nv, neuralCharToToken(nv, vecGetOr(cps, 0, 0)), st, false);
+        let condSteps: Vec Float = vecNew();
         let sumCond = cellNew(0.0);
-        let sumUncond = cellNew(0.0);
         let i = cellNew(1);
         while (cellGet(i) < n) {
             let iv = cellGet(i);
             let ch = vecGetOr(cps, iv, 0);
             let lpCond = clampFloat(neuralScoreNextChar(nv, st, ch), -13.5, -0.01);
-            let lpUncond = clampFloat(neuralScoreNextChar(nv, bosState, ch), -13.5, -0.01);
+            vecPush(condSteps, lpCond);
             cellSet(sumCond, cellGet(sumCond) + lpCond);
-            cellSet(sumUncond, cellGet(sumUncond) + lpUncond);
             if (iv + 1 < n) {
                 neuralStepTokenHeads(nv, neuralCharToToken(nv, ch), st, false)
             };
             cellSet(i, iv + 1)
         };
+        // Min-cut mutual information across every internal split L|R:
+        //   min_{1 <= k < n} [log P(R | L) - log P(R | BOS)]
+        // For n == 2 this is identical to single-step PMI; for n >= 3 it prevents
+        // a strongly cohesive substring (e.g. "榴莲") from masking a weak outer
+        // seam (e.g. "的|榴莲", "买|榴莲").
+        let minCutPmi = cellNew(1.0e9);
+        let k = cellNew(1);
+        while (cellGet(k) < n) {
+            let kv = cellGet(k);
+            let logPRGivenL = cellNew(0.0);
+            let sIdx = cellNew(kv - 1);
+            while (cellGet(sIdx) < n - 1) {
+                cellSet(logPRGivenL, cellGet(logPRGivenL) + vecGetOr(condSteps, cellGet(sIdx), -13.5));
+                cellSet(sIdx, cellGet(sIdx) + 1)
+            };
+            let firstR = vecGetOr(cps, kv, 0);
+            let logPRBos = cellNew(clampFloat(neuralScoreNextChar(nv, bosState, firstR), -13.5, -0.01));
+            if (kv + 1 < n) {
+                let rst = rwkvStateClone(bosState);
+                neuralStepTokenHeads(nv, neuralCharToToken(nv, firstR), rst, false);
+                let rIdx = cellNew(kv + 1);
+                while (cellGet(rIdx) < n) {
+                    let rCh = vecGetOr(cps, cellGet(rIdx), 0);
+                    cellSet(logPRBos, cellGet(logPRBos) + clampFloat(neuralScoreNextChar(nv, rst, rCh), -13.5, -0.01));
+                    if (cellGet(rIdx) + 1 < n) {
+                        neuralStepTokenHeads(nv, neuralCharToToken(nv, rCh), rst, false)
+                    };
+                    cellSet(rIdx, cellGet(rIdx) + 1)
+                }
+            };
+            let cutPmi = cellGet(logPRGivenL) - cellGet(logPRBos);
+            if (cutPmi < cellGet(minCutPmi)) cellSet(minCutPmi, cutPmi);
+            cellSet(k, kv + 1)
+        };
         let denom = intToFloat(n - 1);
-        Some((cellGet(sumCond) / denom, (cellGet(sumCond) - cellGet(sumUncond)) / denom))
+        Some((cellGet(sumCond) / denom, cellGet(minCutPmi)))
     }
 }
 

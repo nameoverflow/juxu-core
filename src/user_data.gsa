@@ -907,6 +907,16 @@ pub def userStoreToTsvString(s: UserStore): String = {
         bufPushStr(out, intToStr(e.count)); bufPushByte(out, 9); bufPushStr(out, i64ToStr(e.lastSeq)); bufPushByte(out, 10);
         cellSet(ei, cellGet(ei) + 1)
     };
+    let pends = mapEntries(s.pendingNgrams);
+    vecSortBy(pends, ("", 0), (a, b) -> { let (_, ac) = a; let (_, bc) = b; bc - ac });
+    let pnKeep = if (vecLen(pends) < 512) vecLen(pends) else 512; let pni = cellNew(0);
+    while (cellGet(pni) < pnKeep) {
+        let (ph, c) = vecGetOr(pends, cellGet(pni), ("", 0));
+        if (c > 0 && isValidAutoPhraseText(ph) && !mapContains(s.phrases, ph)) {
+            bufPushStr(out, "PENDING\t"); bufPushStr(out, escapeTab(ph)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10)
+        };
+        cellSet(pni, cellGet(pni) + 1)
+    };
     let ci = cellNew(0);
     while (cellGet(ci) < vecLen(s.contLines)) { bufPushStr(out, vecGetOr(s.contLines, cellGet(ci), "")); bufPushByte(out, 10); cellSet(ci, cellGet(ci) + 1) };
     bufToString(out)
@@ -964,6 +974,12 @@ pub def userStoreFromTsvStr(src: String): UserStore = {
                 let count = match parseInt(vecGetOr(parts, 3, "1")) { Ok(v) -> v, Err(_) -> 1 };
                 let lastSeq = match parseInt64(vecGetOr(parts, 4, "1")) { Ok(v) -> v, Err(_) -> 1i64 };
                 if (isPlausibleEnglishToken(disp) && strLen(lower) >= 2 && strLen(lower) <= 48) mapInsert(store.englishWords, lower, MkEnglishWordEntry { display: disp, count: count, lastSeq: lastSeq })
+            } else if (tag == "PENDING" && plen >= 3) {
+                let ph = vecGetOr(parts, 1, "");
+                match parseInt(vecGetOr(parts, 2, "")) {
+                    Ok(c) if (c > 0 && isValidAutoPhraseText(ph) && !mapContains(store.phrases, ph)) -> mapInsert(store.pendingNgrams, ph, c),
+                    _ -> (),
+                }
             } else if (tag == "CONT_SEQ" || tag == "CONT_MODEL" || tag == "CONT_UNI" || tag == "CONT") vecPush(store.contLines, line)
         };
         cellSet(li, cellGet(li) + 1)

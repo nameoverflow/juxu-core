@@ -2,7 +2,7 @@
 
 use std.option.{Some, None}
 use std.result.{Result, Ok, Err}
-use std.vec.{vecLen, vecGetOr}
+use std.vec.{vecLen, vecGet, vecGetOr}
 use std.str.{intToStr}
 use sys.proc.{exit}
 use util.{u32I64ToFloat, codepointToString}
@@ -20,14 +20,15 @@ use juxu_core.{
     ConfigFormat, Toml, Json,
     PagePrev, PageNext,
     SpecialKey, KeyBackspace, KeyReturn,
-    InputEvent, SelectPage, TurnPage, ToggleAscii, keySpecial,
+    InputEvent, SelectPage, SelectAbs, TurnPage, ToggleAscii, keySpecial,
     CandidateBadge, NoBadge, candidateBadge, emptyCandidate,
     EngineSnapshot, formatSnapshot, snapConsumed, snapCommitText,
     engineNew, loadDict, hasActiveDict,
     applyConfig, exportConfig, convertConfig, getSchema,
     step, typeAscii, clear,
-    setContext, predictNext,
+    setContext, predictNext, acceptPrediction, allCandidates,
     addUserPhrase, removeUserPhrase, listUserPhrases,
+    exportUserDataTsv, importUserDataTsv,
     importUserDataTsv, exportUserDataTsv,
     trimMemory, snapshotToJson,
 }
@@ -304,7 +305,77 @@ def main(): Void = {
     let sWbRet = step(eng, keySpecial(KeyReturn, intToI64(8200)));
     assertEqStr(snapCommitText(sWbRet), "juxu", "spaceless Wubi98 Return commits remaining English");
 
-    // 12. Clear & trimMemory
+    // 12. Min-cut auto-phrase cohesion, prediction auto-phrase, Pinyin single-char auto-phrase & PENDING TSV persistence
+    let hasUserPhrase = (e: JuxuEngine, target: String) -> {
+        let ps = listUserPhrases(e); let found = cellNew(false); let k = cellNew(0);
+        while (cellGet(k) < vecLen(ps) && !cellGet(found)) {
+            match vecGet(ps, cellGet(k)) { Some(p) if (p.phrase.text == target) -> cellSet(found, true), _ -> () };
+            cellSet(k, cellGet(k) + 1)
+        };
+        cellGet(found)
+    };
+    // 12a. Wubi98 spaceless: "的" + "榴" + "莲" must compose "榴莲" without being preempted by "的榴莲"
+    let engAp1 = engineNew();
+    assertTrue(match loadDict(engAp1, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict") { Ok(_) -> true, Err(_) -> false }, "load wubi98 for auto-phrase");
+    assertTrue(match loadDict(engAp1, AuxModel, dictRoot + "/wubi_aux.wbaux") { Ok(_) -> true, Err(_) -> false }, "load aux for auto-phrase");
+    applyConfig(engAp1, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+    let _ = typeAscii(engAp1, "r", intToI64(9000), intToI64(50));
+    let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9100) });
+    let _ = typeAscii(engAp1, "sqy", intToI64(9200), intToI64(50));
+    let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9400) });
+    let _ = typeAscii(engAp1, "alp", intToI64(9500), intToI64(50));
+    let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9700) });
+    assertTrue(hasUserPhrase(engAp1, "榴莲"), "min-cut allows 榴莲 after 的");
+    assertTrue(!hasUserPhrase(engAp1, "的榴莲"), "min-cut rejects spurious 的榴莲");
+    // 12b. Accepting idle prediction "莲" after "榴" also composes "榴莲"
+    let engAp2 = engineNew();
+    let _ = loadDict(engAp2, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+    let _ = loadDict(engAp2, AuxModel, dictRoot + "/wubi_aux.wbaux");
+    applyConfig(engAp2, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+    let _ = typeAscii(engAp2, "sqy", intToI64(10000), intToI64(50));
+    let _ = step(engAp2, SelectPage { index: 0, atMs: intToI64(10200) });
+    acceptPrediction(engAp2, "莲", intToI64(10400));
+    assertTrue(hasUserPhrase(engAp2, "榴莲"), "acceptPrediction participates in auto-phrase");
+    // 12c. Pinyin separate single-char commits ("liu" -> 榴, "lian" -> 莲) compose "榴莲"
+    let engAp3 = engineNew();
+    let _ = loadDict(engAp3, PinyinDict, dictRoot + "/pinyin.pydict");
+    let _ = loadDict(engAp3, AuxModel, dictRoot + "/wubi_aux.wbaux");
+    applyConfig(engAp3, Toml, "[general]\nschema = \"pinyin\"\n[typing]\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+    let pyPick = (keys: String, target: String, t0: Int64) -> {
+        let _ = typeAscii(engAp3, keys, t0, intToI64(50));
+        let allC = allCandidates(engAp3, 80); let idx = cellNew(0); let hit = cellNew(-1);
+        while (cellGet(idx) < vecLen(allC) && cellGet(hit) < 0) {
+            if (vecGetOr(allC, cellGet(idx), emptyCandidate()).text == target) cellSet(hit, cellGet(idx));
+            cellSet(idx, cellGet(idx) + 1)
+        };
+        assertTrue(cellGet(hit) >= 0, "pinyin candidate found: " + target);
+        let _ = step(engAp3, SelectAbs { index: cellGet(hit), atMs: t0 + intToI64(300) }); ()
+    };
+    pyPick("liu", "榴", intToI64(11000));
+    pyPick("lian", "莲", intToI64(11500));
+    assertTrue(hasUserPhrase(engAp3, "榴莲"), "pinyin separate single-char commits compose 榴莲");
+    // 12d. PENDING ngrams persist across TSV export/import restart
+    let engAp4 = engineNew();
+    let _ = loadDict(engAp4, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+    applyConfig(engAp4, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = false\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+    let _ = typeAscii(engAp4, "sqy", intToI64(12000), intToI64(50));
+    let _ = step(engAp4, SelectPage { index: 0, atMs: intToI64(12200) });
+    let _ = typeAscii(engAp4, "alp", intToI64(12300), intToI64(50));
+    let _ = step(engAp4, SelectPage { index: 0, atMs: intToI64(12500) });
+    assertTrue(!hasUserPhrase(engAp4, "榴莲"), "first hit without LM stays pending");
+    let pendTsv = exportUserDataTsv(engAp4);
+    assertTrue(strContains(pendTsv, "PENDING\t榴莲\t1"), "PENDING row exported in TSV");
+    let engAp5 = engineNew();
+    let _ = loadDict(engAp5, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+    applyConfig(engAp5, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = false\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+    importUserDataTsv(engAp5, pendTsv);
+    let _ = typeAscii(engAp5, "sqy", intToI64(25000), intToI64(50));
+    let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25200) });
+    let _ = typeAscii(engAp5, "alp", intToI64(25300), intToI64(50));
+    let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25500) });
+    assertTrue(hasUserPhrase(engAp5, "榴莲"), "PENDING restored across restart promotes on 2nd hit");
+
+    // 13. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
     printLn("geisha_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")

@@ -837,12 +837,14 @@ pub def engineClearContext(eng: JuxuEngine): Void = {
 
 pub def engineAcceptPrediction(eng: JuxuEngine, text: String, timestampMs: Int64): Void =
     if (strLen(text) > 0) {
+        let cfg = cellGet(eng.config);
         let dictOpt = engineActiveDict(eng);
         let encFn = match dictOpt { None -> None, Some(d) -> Some((s) -> encodePhrase(d, s)) };
         let hasFn = match dictOpt { None -> None, Some(d) -> Some((pc, s) -> dictHasExactWord(d, pc, s)) };
+        let neuralIso = match (cellGet(eng.neuralView), neuralTrackerBosState(cellGet(eng.neuralTracker))) { (Some(nv), Some(bos)) -> Some((nv, bos)), _ -> None };
         let _ = userStoreRecordCommit(
             cellGet(eng.user), cellGet(eng.lastCommitted), text, timestampMs,
-            false, cellGet(eng.config).autoPhraseThreshold, encFn, hasFn, enginePinyinPhraseFns(eng), false, None
+            cfg.autoPhrase, cfg.autoPhraseThreshold, encFn, hasFn, enginePinyinPhraseFns(eng), false, neuralIso
         );
         cellSet(eng.lastCommitted, text); pushCjkContextChars(eng, text);
         match cellGet(eng.neuralView) { Some(nv) -> neuralTrackerCommitCjkStr(cellGet(eng.neuralTracker), nv, text), None -> () }
@@ -1753,10 +1755,26 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                         evalKeys, touchesFromObsSlice(eng.observations, consumed), absIdx, explicit, commitText, top1, cellGet(evalTypo), evalLmChosen, topCandSnapshots(jsonCands))
                 };
                 let notice = cellNew("");
+                let isPartial = consumed > 0 && consumed < obsLen;
+                let pyEncFn = match engineAnyDict(eng) { None -> None, Some(d) -> Some((s) -> encodePhrase(d, s)) };
+                let pyFns = enginePinyinPhraseFns(eng);
+                if (!isPartial && learn && strLen(cellGet(eng.pinyinPartialAcc)) > 0 && strAllCjk(commitText)) {
+                    let fullAssembled = cellGet(eng.pinyinPartialAcc) + commitText;
+                    cellSet(eng.pinyinPartialAcc, "");
+                    match userStorePromoteAssembledImmediately(user, fullAssembled, cfg.autoPhrase, pyEncFn, pyFns) { Some(w) -> cellSet(notice, "自动成词：" + w), None -> () }
+                };
+                let neuralIso = match (cellGet(eng.neuralView), neuralTrackerBosState(cellGet(eng.neuralTracker))) { (Some(nv), Some(bos)) -> Some((nv, bos)), _ -> None };
+                match userStoreRecordCommit(
+                    user, cellGet(eng.lastCommitted), commitText, timestampMs,
+                    cfg.autoPhrase, cfg.autoPhraseThreshold, pyEncFn, None, pyFns, false, neuralIso
+                ) {
+                    Some(newWord) -> if (strLen(cellGet(notice)) == 0) cellSet(notice, "自动成词：" + newWord),
+                    None -> (),
+                };
                 if (learn && strHasAsciiAlpha(commitText)) userStoreRecordEnglishWordsInText(user, commitText, explicit);
                 cellSet(eng.lastCommitted, commitText); pushCjkContextChars(eng, commitText);
                 if (cfg.typo.enabled && cfg.typo.touchHitboxAdapt) observePinyinTouchProfile(eng, pcBoundaries, consumed, pcIsExact, explicit);
-                if (consumed > 0 && consumed < obsLen) {
+                if (isPartial) {
                     cellSet(eng.pinyinPartialAcc, if (learn && strAllCjk(commitText)) {
                         let nextAcc = cellGet(eng.pinyinPartialAcc) + commitText;
                         if (utf8CharCount(nextAcc) > 4) "" else nextAcc
@@ -1775,13 +1793,6 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                     pinyinStreamClear(eng.pinyinStream); cellSet(eng.page, 0); rebuildPinyinCandidates(eng);
                     Some(consumedOut(commitText, enginePreedit(eng), false, cellGet(notice)))
                 } else {
-                    if (learn && strLen(cellGet(eng.pinyinPartialAcc)) > 0 && strAllCjk(commitText)) {
-                        let fullAssembled = cellGet(eng.pinyinPartialAcc) + commitText;
-                        cellSet(eng.pinyinPartialAcc, "");
-                        let encFn = match engineAnyDict(eng) { None -> None, Some(d) -> Some((s) -> encodePhrase(d, s)) };
-                        let pyFns = match cellGet(eng.pinyinDict) { None -> None, Some(pd) -> Some(((cp) -> charSyllablesForPhraseIndex(pd, cp), (sid) -> syllableInit(pd, sid))) };
-                        match userStorePromoteAssembledImmediately(user, fullAssembled, cfg.autoPhrase, encFn, pyFns) { Some(w) -> cellSet(notice, "自动成词：" + w), None -> () }
-                    };
                     engineClearComposition(eng);
                     Some(consumedOut(commitText, "", false, cellGet(notice)))
                 }
