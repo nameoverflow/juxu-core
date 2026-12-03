@@ -13,7 +13,7 @@ use std.buf.{StringBuf, bufNew, bufWithCap, bufPushByte, bufPushStr, bufToString
 use std.str.{strStartsWith, strEndsWith, strIndexOfByte, strSplitChar}
 use std.math.{exp, log, floor}
 use std.bits.{popCount}
-use sys.fs.{Mmap}
+use util.{Mmap}
 use util.{
     BytesView, utf8Next, utf8CharCount, utf8ToCodepoints, bufPushCodepoint,
     codepointToString, strToLowerAscii, strTrim, clampFloat, clampInt,

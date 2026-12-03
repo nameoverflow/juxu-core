@@ -1,5 +1,5 @@
-// Idiomatic Geisha public API facade (`juxu_core`):
-// Single source of truth for Geisha-native consumers (`use juxu_core.{...}`) and `src/ffi.gsa`.
+// Idiomatic Sidra public API facade (`juxu_core`):
+// Single source of truth for Sidra-native consumers (`use juxu_core.{...}`) and `src/ffi.sdr`.
 
 use std.option.{Option, Some, None}
 use std.generic

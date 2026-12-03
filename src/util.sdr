@@ -7,7 +7,7 @@ use std.map.{Map, mapContains, mapInsert}
 
 extern noalloc "juxu_fmt_f64" def c_juxu_fmt_f64(v: Float, decimals: Int, buf: Ptr, cap: Int): Int
 
-/// Zero-copy byte slice view (transparently unboxed to `{ ptr, i32, i32 }` by Geisha codegen).
+/// Zero-copy byte slice view (transparently unboxed to `{ ptr, i32, i32 }` by Sidra codegen).
 pub data BytesView {
     MkBytesView { ptr: Ptr, off: Int, len: Int },
 }
@@ -369,4 +369,25 @@ pub def packWordToT9Key(word: String): Option String = {
         };
         if (cellGet(ok)) Some(bufToString(sb)) else None
     }
+}
+
+extern "sdr_sys_mmap_open_len" def c_juxu_mmap_open_len(path: String, outLen: ScopedPtr): Option Ptr
+extern "sdr_sys_mmap_close" def c_juxu_mmap_close(ptr: Ptr, len: Int): Int32
+
+pub data Mmap {
+    ptr: Ptr,
+    len: Int,
+}
+
+pub def mmapOpen(path: String): Result Mmap String =
+    sys.ffi.withStack(8, (lenSlot) -> match c_juxu_mmap_open_len(path, lenSlot) {
+        Some(p) -> Ok(Mmap { ptr: p, len: sys.ffi.scopedReadI64Le(lenSlot, 0) }),
+        None -> Err("mmapOpen failed: " + path),
+    })
+
+pub def mmapLen(m: Mmap): Int = m.len
+
+pub def mmapClose(m: Mmap): Void = {
+    let _ = c_juxu_mmap_close(m.ptr, m.len);
+    ()
 }

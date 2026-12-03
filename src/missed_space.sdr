@@ -192,9 +192,9 @@ def softmaxPairFirst(a: Float, b: Float): Float = {
     vecGetOr(softmaxConfidences(scores), 0, 0.5)
 }
 
-def updateBestTriple(cell: Cell (Option (Int, String, Float)), cut: Int, text: String, score: Float): Void = {
-    let better = match cellGet(cell) { None -> true, Some((_, _, prev)) -> score > prev };
-    if (better) cellSet(cell, Some((cut, text, score)))
+def updateBestTriple(bestCell: Cell (Option (Int, String, Float)), cut: Int, text: String, score: Float): Void = {
+    let better = match cellGet(bestCell) { None -> true, Some((_, _, prev)) -> score > prev };
+    if (better) cellSet(bestCell, Some((cut, text, score)))
 }
 
 def addSeenToLse(

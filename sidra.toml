@@ -1,6 +1,6 @@
 name = "juxu_core"
-version = "0.1.18"
-entry = "src/juxu_core.gsa"
+version = "0.2.0"
+entry = "src/juxu_core.sdr"
 src_dir = "src"
 
 [target.native]

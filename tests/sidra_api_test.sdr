@@ -1,4 +1,4 @@
-// End-to-end test for the idiomatic Geisha public API (`use juxu_core.{...}`).
+// End-to-end test for the idiomatic Sidra public API (`use juxu_core.{...}`).
 
 use std.option.{Some, None}
 use std.result.{Result, Ok, Err}
@@ -378,5 +378,5 @@ def main(): Void = {
     // 13. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
-    printLn("geisha_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")
+    printLn("sidra_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")
 }

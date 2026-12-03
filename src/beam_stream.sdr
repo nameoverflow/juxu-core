@@ -48,7 +48,7 @@ pub def beamPathTailStart(p: BeamPath b): Int = {
 }
 
 // ============================================================================
-// Z3-verified pure indexing & eviction kernels (`geisha verify`)
+// Z3-verified pure indexing & eviction kernels (`sidra verify`)
 // ============================================================================
 
 pub verified def evictKeepCount(policy: EvictPolicy, layerIdx: Int, lastIdx: Int, layerLen: Int): Int

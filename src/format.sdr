@@ -5,7 +5,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGetOr, vecSet}
 use std.map.{Map, mapNew, mapGet, mapInsert}
-use sys.fs.{Mmap, mmapOpen, mmapClose}
+use util.{Mmap, mmapOpen, mmapClose}
 use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy, vecStableSortBy, matchMagic8}
 use code.{PackedCode, MkPackedCode, packedEmpty, packedFromAscii, packedLen, packedPrefixRange, Stem2, MkStem2, stem2IsValid, composePhraseCode}
 

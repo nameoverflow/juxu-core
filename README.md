@@ -1,28 +1,28 @@
 # juxu-core
 
-Zero-copy Chinese/English input method engine written in [Geisha](https://github.com/nameoverflow/geisha) (`.gsa`) with ARM64 NEON RWKV-7 neural decoding, exposing **two unified interfaces** backed by a single implementation (`src/juxu_core.gsa`):
+Zero-copy Chinese/English input method engine written in [Sidra](https://github.com/nameoverflow/sidra) (`.sdr`) with ARM64 NEON RWKV-7 neural decoding, exposing **two unified interfaces** backed by a single implementation (`src/juxu_core.sdr`):
 
-1. **Idiomatic Geisha API** (`use juxu_core.{...}`):
+1. **Idiomatic Sidra API** (`use juxu_core.{...}`):
    - Unified algebraic state transition: `step(eng, ev: InputEvent): EngineSnapshot`
    - Typed ADTs with `: Eq` deriving: `InputEvent`, `KeyInput`, `SpecialKey`, `DictKind`, `ConfigFormat`, `PageDir`, `CandidateBadge`, `JuxuError`
    - Composable `Result _ JuxuError` (`?` operator) & zero-JSON `EngineSnapshot`
 2. **C ABI** (`include/juxu_core.h`, `libjuxu_core*.a`):
-   - 52 C symbols (`juxu_engine_*`, `juxu_config_*`, `juxu_string_free`) implemented as a thin adapter (`src/ffi.gsa` -> `src/juxu_core.gsa`)
+   - 52 C symbols (`juxu_engine_*`, `juxu_config_*`, `juxu_string_free`) implemented as a thin adapter (`src/ffi.sdr` -> `src/juxu_core.sdr`)
 
 ## Architecture
 
 ```
-Geisha callers   ──▶  src/juxu_core.gsa  (InputEvent + step, DictKind, ConfigFormat, JuxuError, Eq)
+Sidra callers   ──▶  src/juxu_core.sdr  (InputEvent + step, DictKind, ConfigFormat, JuxuError, Eq)
                             ▲
                             │ thin adapter (GC handle unwrapping, Ptr marshaling, JSON wire format)
-C / Swift / ObjC ──▶  include/juxu_core.h ─▶ csrc/juxu_ffi_shim.c ─▶ src/main.gsa ─▶ src/ffi.gsa
+C / Swift / ObjC ──▶  include/juxu_core.h ─▶ csrc/juxu_ffi_shim.c ─▶ src/main.sdr ─▶ src/ffi.sdr
 ```
 
-## Geisha Usage
+## Sidra Usage
 
-Add `juxu_core` to your `geisha.toml` (only `csrc/juxu_neon.c` is compiled for Geisha consumers):
+Add `juxu_core` to your `sidra.toml` (only `csrc/juxu_neon.c` is compiled for Sidra consumers):
 
-```geisha
+```sidra
 use std.result.{Result, Ok}
 use std.vec.{vecGetOr}
 use juxu_core.{
@@ -46,23 +46,23 @@ let out  = step(eng, SelectPage { index: 0, atMs: intToI64(2000) });
 printLn(snapCommitText(out)); // "你好"
 ```
 
-Inspect the full Geisha API with:
+Inspect the full Sidra API with:
 
 ```sh
-geisha doc src/juxu_core.gsa
+sidra doc src/juxu_core.sdr
 ```
 
 ## C ABI Build & Test
 
 ```sh
-make check          # Typecheck both Geisha facade and C FFI entry
+make check          # Typecheck both Sidra facade and C FFI entry
 make all-targets    # Build macOS, iOS, and iOS Simulator static libraries
-make test           # Run both Geisha API test and C parity test
+make test           # Run both Sidra API test and C parity test
 ```
 
-## Unified API Mapping (Geisha ↔ C)
+## Unified API Mapping (Sidra ↔ C)
 
-| Domain | Geisha (`juxu_core`) | C (`include/juxu_core.h`) |
+| Domain | Sidra (`juxu_core`) | C (`include/juxu_core.h`) |
 |---|---|---|
 | Lifecycle | `engineNew()` (GC-managed) | `juxu_engine_new()` / `juxu_engine_free()` |
 | Dictionaries | `loadDict(eng, DictKind, path): Result Void JuxuError` | `juxu_engine_load_{dict,pinyin_dict,english_dict,emoji_table,aux}_mmap` |
