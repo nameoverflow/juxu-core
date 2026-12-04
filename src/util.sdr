@@ -381,7 +381,7 @@ pub data Mmap {
 
 pub def mmapOpen(path: String): Result Mmap String =
     sys.ffi.withStack(8, (lenSlot) -> match c_juxu_mmap_open_len(path, lenSlot) {
-        Some(p) -> Ok(Mmap { ptr: p, len: sys.ffi.scopedReadI64Le(lenSlot, 0) }),
+        Some(p) -> Ok(Mmap { ptr: p, len: sys.ffi.readI64Le(lenSlot, 0) }),
         None -> Err("mmapOpen failed: " + path),
     })
 
