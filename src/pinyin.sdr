@@ -296,7 +296,7 @@ def dummyBoundary(): PinyinBoundary =
 
 pub type PinyinPath = BeamPath PinyinBoundary
 
-pub instance BeamBoundary PinyinBoundary {
+instance BeamBoundary PinyinBoundary {
     def boundaryKeys(b: PinyinBoundary): Int = b.keys
     def boundaryTextBytes(b: PinyinBoundary): Int = b.textBytes
     def boundaryCorrection(b: PinyinBoundary): CorrectionKind = b.correction
@@ -879,8 +879,8 @@ def buildShuangpinLattice(observations: Vec KeyObs, rawCode: String, decoder: Pi
                                 cellSet(c1i, cellGet(c1i) + 1)
                             };
                             if (k1 != k2) {
-                                let dt = if (obs1.timestampMs > obs0.timestampMs) obs1.timestampMs - obs0.timestampMs else 0i64;
-                                vecPush(pairHyps, (k2, k1, if (obs1.timestampMs > 0i64 && dt <= 65i64) -2.45 else -3.45, Transposition))
+                                let dt = if (obs1.timestampMs > obs0.timestampMs) obs1.timestampMs - obs0.timestampMs else 0;
+                                vecPush(pairHyps, (k2, k1, if (obs1.timestampMs > 0 && dt <= 65) -2.45 else -3.45, Transposition))
                             }
                         };
                         let phi = cellNew(0);
@@ -1016,8 +1016,8 @@ def buildLattice(observations: Vec KeyObs, rawCode: String, decoder: PinyinDecod
                                             if (bp0 != bp1) {
                                                 let t0 = vecGetOr(observations, st + p, dummyKeyObs()).timestampMs;
                                                 let t1 = vecGetOr(observations, st + p + 1, dummyKeyObs()).timestampMs;
-                                                let dt = if (t1 > t0) t1 - t0 else 0i64;
-                                                let transLp = if (!exactOrOrtho && !isCommonEn && t1 > 0i64 && dt <= 65i64) -2.45 else -3.45;
+                                                let dt = if (t1 > t0) t1 - t0 else 0;
+                                                let transLp = if (!exactOrOrtho && !isCommonEn && t1 > 0 && dt <= 65) -2.45 else -3.45;
                                                 vecPush(hyps, (buildSubStrSwap(exactBytes, l, p, bp0, bp1), transLp, Transposition, 0.0))
                                             };
                                             cellSet(pos, p + 1)
@@ -1157,7 +1157,7 @@ def buildT9Lattice(observations: Vec KeyObs, t9LockedSyls: Vec (Int, String), de
             cellSet(pi, idx + 1)
         };
 
-        let dummyEntry = MkPinyinEntryRef { text: "", weight: 0i64, flags: 0 };
+        let dummyEntry = MkPinyinEntryRef { text: "", weight: 0, flags: 0 };
         let dummyEn = MkEnEntry { key: "", display: "", weight: 0, flags: 0 };
         let start = cellNew(cellGet(unlockStart));
         while (cellGet(start) < n) {
@@ -1210,7 +1210,7 @@ def buildT9Lattice(observations: Vec KeyObs, t9LockedSyls: Vec (Int, String), de
                                     if (bp0 != bp1) {
                                         let t0 = vecGetOr(observations, st + p, dummyKeyObs()).timestampMs;
                                         let t1 = vecGetOr(observations, st + p + 1, dummyKeyObs()).timestampMs;
-                                        let fastSwap = t1 > 0i64 && (if (t1 > t0) t1 - t0 else 0i64) <= 65i64;
+                                        let fastSwap = t1 > 0 && (if (t1 > t0) t1 - t0 else 0) <= 65;
                                         if (!(l == 2 && !fastSwap)) match mapGet(t9m, buildSubStrSwap(exactBytes, l, p, bp0, bp1)) {
                                             Some(sids) -> pushT9SylEdges(edgesByEnd, decoder.dict, sids, st, actualEnd, if (fastSwap) -3.2 else -4.2, -4.2, Transposition),
                                             None -> (),
@@ -1248,8 +1248,8 @@ def buildT9Lattice(observations: Vec KeyObs, t9LockedSyls: Vec (Int, String), de
                                         let sid = vecGetOr(sids, cellGet(si), 0); let sylStr = syllableStr(decoder.dict, sid);
                                         if (strLen(sylStr) >= l) {
                                             let pref = strSlice(sylStr, 0, l); let chars = lookupChars(decoder.dict, sid, false);
-                                            let topW = if (vecLen(chars) > 0) vecGetOr(chars, 0, dummyEntry).weight else 0i64;
-                                            let curW = match mapGet(prefixWeights, pref) { Some(w) -> w, None -> 0i64 };
+                                            let topW = if (vecLen(chars) > 0) vecGetOr(chars, 0, dummyEntry).weight else 0;
+                                            let curW = match mapGet(prefixWeights, pref) { Some(w) -> w, None -> 0 };
                                             if (topW > curW || !mapContains(prefixWeights, pref)) mapInsert(prefixWeights, pref, if (topW > curW) topW else curW)
                                         };
                                         cellSet(si, cellGet(si) + 1)
@@ -1258,10 +1258,10 @@ def buildT9Lattice(observations: Vec KeyObs, t9LockedSyls: Vec (Int, String), de
                                 cellSet(tei, cellGet(tei) + 1)
                             };
                             let sortedPrefixes = mapEntries(prefixWeights);
-                            vecSortBy(sortedPrefixes, ("", 0i64), (a, b) -> { let (sa, wa) = a; let (sb, wb) = b; if (wb > wa) 1 else if (wb < wa) -1 else cmpStrAsc(sa, sb) });
+                            vecSortBy(sortedPrefixes, ("", 0), (a, b) -> { let (sa, wa) = a; let (sb, wb) = b; if (wb > wa) 1 else if (wb < wa) -1 else cmpStrAsc(sa, sb) });
                             let spi = cellNew(0);
                             while (cellGet(spi) < minInt(vecLen(sortedPrefixes), 8)) {
-                                let (pref, _) = vecGetOr(sortedPrefixes, cellGet(spi), ("", 0i64));
+                                let (pref, _) = vecGetOr(sortedPrefixes, cellGet(spi), ("", 0));
                                 pushEdge(edgesByEnd, st, actualEnd, SylMatchPrefix(pref), exactLpVal, -3.5, Exact, pref);
                                 cellSet(spi, cellGet(spi) + 1)
                             }
@@ -1861,7 +1861,7 @@ def expandCandCharsForParents(
                 let floorSc = cellNew(negInf());
                 let ci = cellNew(0);
                 while (cellGet(ci) < vecLen(candChars)) {
-                    let (ch, w) = vecGetOr(candChars, cellGet(ci), (0, 0i64));
+                    let (ch, w) = vecGetOr(candChars, cellGet(ci), (0, 0));
                     let lp = scoreCharOrStatic(decoder, parentSt, ch, w);
                     if (!(vecLen(top) == perParentKeep && lp <= cellGet(floorSc))) {
                         insertTopCharSimple(top, perParentKeep, ch, lp);
@@ -1961,7 +1961,7 @@ def extendPinyinLayer(
 
             // 2. Character-level single-syllable expansion with contextual heteronym constraints
             let steps: Vec StepItem = vecWithCap(128);
-            let dummyEntry = MkPinyinEntryRef { text: "", weight: 0i64, flags: 0 };
+            let dummyEntry = MkPinyinEntryRef { text: "", weight: 0, flags: 0 };
             let eIdx = cellNew(0);
             while (cellGet(eIdx) < vecLen(endEdges)) {
                 let edge = vecGetOr(endEdges, cellGet(eIdx), dummyLatticeEdge());
@@ -2076,16 +2076,16 @@ def extendPinyinLayer(
                                 while (cellGet(si) < vecLen(sids)) {
                                     let sid = vecGetOr(sids, cellGet(si), 0);
                                     let chars = lookupChars(decoder.dict, sid, false);
-                                    vecPush(sidWts, (sid, if (vecLen(chars) > 0) vecGetOr(chars, 0, dummyEntry).weight else 0i64));
+                                    vecPush(sidWts, (sid, if (vecLen(chars) > 0) vecGetOr(chars, 0, dummyEntry).weight else 0));
                                     cellSet(si, cellGet(si) + 1)
                                 };
-                                vecSortBy(sidWts, (0, 0i64), (a, b) -> { let (sa, wa) = a; let (sb, wb) = b; if (wb > wa) 1 else if (wb < wa) -1 else sa - sb });
+                                vecSortBy(sidWts, (0, 0), (a, b) -> { let (sa, wa) = a; let (sb, wb) = b; if (wb > wa) 1 else if (wb < wa) -1 else sa - sb });
                                 let candChars: Vec (Int, Int64) = vecWithCap(64);
                                 let seenCh: Map Int Bool = mapNew();
                                 let slim = minInt(vecLen(sidWts), 8);
                                 let i = cellNew(0);
                                 while (cellGet(i) < slim) {
-                                    let (sid, _) = vecGetOr(sidWts, cellGet(i), (0, 0i64));
+                                    let (sid, _) = vecGetOr(sidWts, cellGet(i), (0, 0));
                                     let chars = lookupChars(decoder.dict, sid, decoder.config.enableRareCharset);
                                     let clim = minInt(vecLen(chars), 8);
                                     let ci = cellNew(0);
@@ -2183,7 +2183,7 @@ def extendPinyinLayer(
                                                         let c1Floor = cellNew(negInf());
                                                         let k1 = cellNew(0);
                                                         while (cellGet(k1) < vecLen(c1Raw)) {
-                                                            let (ch1, w1) = vecGetOr(c1Raw, cellGet(k1), (0, 0i64));
+                                                            let (ch1, w1) = vecGetOr(c1Raw, cellGet(k1), (0, 0));
                                                             let het1 = match (gpHetero, e1Sid) {
                                                                 (Some((c0, sid0Opt, c0Lic)), Some(s1)) -> heteronymPairDelta(decoder.dict, c0, sid0Opt, c0Lic, ch1, s1, w1),
                                                                 _ -> 0.0,
@@ -2191,18 +2191,18 @@ def extendPinyinLayer(
                                                             let lp1 = scoreCharPureNeural(nv, gpSt, ch1, w1, decoder.dict) + het1;
                                                             if (!(vecLen(topC1) == c1Keep && lp1 <= cellGet(c1Floor))) {
                                                                 insertTopC1(topC1, c1Keep, ch1, w1, lp1);
-                                                                if (vecLen(topC1) == c1Keep) { let (_, _, fl) = vecGetOr(topC1, c1Keep - 1, (0, 0i64, negInf())); cellSet(c1Floor, fl) }
+                                                                if (vecLen(topC1) == c1Keep) { let (_, _, fl) = vecGetOr(topC1, c1Keep - 1, (0, 0, negInf())); cellSet(c1Floor, fl) }
                                                             };
                                                             cellSet(k1, cellGet(k1) + 1)
                                                         };
                                                         let t1i = cellNew(0);
                                                         while (cellGet(t1i) < vecLen(topC1)) {
-                                                            let (c1, w1, lp1) = vecGetOr(topC1, cellGet(t1i), (0, 0i64, negInf()));
+                                                            let (c1, w1, lp1) = vecGetOr(topC1, cellGet(t1i), (0, 0, negInf()));
                                                             let p2Sc = neuralPrepareMtp2Vec(nv, gpSt, c1, p2Q);
                                                             let c1Lic = match (gpHetero, e1Sid) { (Some((c0, _, _)), Some(s1)) -> heteronymC2Licensed(decoder.dict, c0, c1, s1), _ -> false };
                                                             let k2 = cellNew(0);
                                                             while (cellGet(k2) < vecLen(c2Raw)) {
-                                                                let (c2, w2) = vecGetOr(c2Raw, cellGet(k2), (0, 0i64));
+                                                                let (c2, w2) = vecGetOr(c2Raw, cellGet(k2), (0, 0));
                                                                 let rawLp2 = neuralScoreMtp2Char(nv, p2Q, p2Sc, c2);
                                                                 let rawLp2C = if (neuralCharToToken(nv, c2) == tokUnk()) minFloat(rawLp2, -18.0) else rawLp2;
                                                                 let heteroAdj2 = match e2Sid { Some(s2) -> heteronymPairDelta(decoder.dict, c1, e1Sid, c1Lic, c2, s2, w2), None -> 0.0 };
@@ -2345,9 +2345,9 @@ def extendPinyinLayer(
                                                         while (cellGet(chIdx) < cLen) {
                                                             let idx = cellGet(chIdx); let ch = vecGetOr(chars, idx, 0);
                                                             let charW = match vecGetOr(chain, idx, dummyLatticeEdge()).syl {
-                                                                SylMatchFull(sid) -> match lookupCharWeight(decoder.dict, sid, ch) { Some(w) -> w, None -> 1i64 },
+                                                                SylMatchFull(sid) -> match lookupCharWeight(decoder.dict, sid, ch) { Some(w) -> w, None -> 1 },
                                                                 SylMatchInitial(initId, isDg) -> {
-                                                                    let sids = charSyllables(decoder.dict, ch); let bestW = cellNew(1i64); let si = cellNew(0);
+                                                                    let sids = charSyllables(decoder.dict, ch); let bestW = cellNew(1); let si = cellNew(0);
                                                                     while (cellGet(si) < vecLen(sids)) {
                                                                         let sid = vecGetOr(sids, cellGet(si), 0); let (sInit, sDg) = syllableInit(decoder.dict, sid);
                                                                         if (sInit == initId && (!isDg || sDg)) match lookupCharWeight(decoder.dict, sid, ch) { Some(w) -> if (w > cellGet(bestW)) cellSet(bestW, w), None -> () };
@@ -2356,7 +2356,7 @@ def extendPinyinLayer(
                                                                     cellGet(bestW)
                                                                 },
                                                                 SylMatchPrefix(pref) -> {
-                                                                    let sids = charSyllables(decoder.dict, ch); let bestW = cellNew(1i64); let si = cellNew(0);
+                                                                    let sids = charSyllables(decoder.dict, ch); let bestW = cellNew(1); let si = cellNew(0);
                                                                     while (cellGet(si) < vecLen(sids)) {
                                                                         let sid = vecGetOr(sids, cellGet(si), 0);
                                                                         if (strStartsWith(syllableStr(decoder.dict, sid), pref)) match lookupCharWeight(decoder.dict, sid, ch) { Some(w) -> if (w > cellGet(bestW)) cellSet(bestW, w), None -> () };
@@ -2364,7 +2364,7 @@ def extendPinyinLayer(
                                                                     };
                                                                     cellGet(bestW)
                                                                 },
-                                                                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> 1i64,
+                                                                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> 1,
                                                             };
                                                             cellSet(accLp, cellGet(accLp) + scoreCharPureNeural(nv, st, ch, charW, decoder.dict));
                                                             if (idx + 1 < cLen) neuralStepToken(nv, neuralCharToToken(nv, ch), st);
@@ -2463,7 +2463,7 @@ def extendPinyinLayer(
                                                                 while (cellGet(chIdx) < cLen) {
                                                                     let idx = cellGet(chIdx); let ch = vecGetOr(chars, idx, 0);
                                                                     let sid = phraseSylIdAt(phr, idx);
-                                                                    let charW = match lookupCharWeight(decoder.dict, sid, ch) { Some(w) -> w, None -> 1i64 };
+                                                                    let charW = match lookupCharWeight(decoder.dict, sid, ch) { Some(w) -> w, None -> 1 };
                                                                     let hetStep = match cellGet(prevCSid) {
                                                                         Some((pc, psidOpt, plic)) -> heteronymPairDelta(decoder.dict, pc, psidOpt, plic, ch, sid, charW),
                                                                         None -> 0.0,
@@ -2804,7 +2804,7 @@ def buildPinyinCandidates(
         cellSet(bhi, cellGet(bhi) + 1)
     };
 
-    let dummyEntry = MkPinyinEntryRef { text: "", weight: 0i64, flags: 0 };
+    let dummyEntry = MkPinyinEntryRef { text: "", weight: 0, flags: 0 };
     let hfi = cellNew(0);
     while (cellGet(hfi) < minInt(vecLen(headFullEdges), 3)) {
         let edge = vecGetOr(headFullEdges, cellGet(hfi), dummyLatticeEdge());
@@ -3381,7 +3381,7 @@ pub def t9SyllableOptions(
                 };
                 cellSet(pi, cellGet(pi) + 1)
             };
-            let dummyEntry = MkPinyinEntryRef { text: "", weight: 0i64, flags: 0 };
+            let dummyEntry = MkPinyinEntryRef { text: "", weight: 0, flags: 0 };
             let items: Vec (String, Int, Int64, Bool) = vecNew(); let seen: Map String Bool = mapNew();
             let len = cellNew(minInt(n - st, maxSylLen()));
             while (cellGet(len) >= 1) {
@@ -3399,7 +3399,7 @@ pub def t9SyllableOptions(
                             if (!mapContains(seen, sylStr)) {
                                 mapInsert(seen, sylStr, true);
                                 let chars = lookupChars(dict, sid, false);
-                                let topW = if (vecLen(chars) > 0) vecGetOr(chars, 0, dummyEntry).weight else 0i64;
+                                let topW = if (vecLen(chars) > 0) vecGetOr(chars, 0, dummyEntry).weight else 0;
                                 vecPush(items, (sylStr, lv, topW, strVecContains(beamPreferred, sylStr)))
                             };
                             cellSet(si, cellGet(si) + 1)
@@ -3409,13 +3409,13 @@ pub def t9SyllableOptions(
                 };
                 cellSet(len, lv - 1)
             };
-            vecSortBy(items, ("", 0, 0i64, false), (a, b) -> {
+            vecSortBy(items, ("", 0, 0, false), (a, b) -> {
                 let (sa, la, wa, ba) = a; let (sb, lb, wb, bb) = b;
                 let db = (if (bb) 1 else 0) - (if (ba) 1 else 0);
                 if (db != 0) db else if (lb != la) lb - la else if (wb > wa) 1 else if (wb < wa) -1 else cmpStrAsc(sa, sb)
             });
             let outLim = minInt(vecLen(items), 12); let out: Vec String = vecWithCap(outLim); let oi = cellNew(0);
-            while (cellGet(oi) < outLim) { let (s, _, _, _) = vecGetOr(items, cellGet(oi), ("", 0, 0i64, false)); vecPush(out, s); cellSet(oi, cellGet(oi) + 1) };
+            while (cellGet(oi) < outLim) { let (s, _, _, _) = vecGetOr(items, cellGet(oi), ("", 0, 0, false)); vecPush(out, s); cellSet(oi, cellGet(oi) + 1) };
             out
         }
     }

@@ -78,9 +78,9 @@ pub use typo.{TouchKeyOffset, MkTouchKeyOffset, touchKeyOffsetZero}
 pub use user_data.{UserPhrase, MkUserPhrase}
 pub use engine.{JuxuEngine, EngineOutput, MkEngineOutput, emptyOutput}
 
-pub data JuxuError : Eq {
+pub data JuxuError {
     EmptyPath, DictLoadFailed(String), ConfigError(String), UserDataError(String),
-}
+} : Eq
 
 pub def formatError(e: JuxuError): String = match e {
     EmptyPath -> "empty path",
@@ -89,14 +89,14 @@ pub def formatError(e: JuxuError): String = match e {
     UserDataError(msg) -> "user data error: " + msg,
 }
 
-pub data DictKind : Eq { SchemaDict(InputSchema), PinyinDict, EnglishDict, EmojiTable, AuxModel }
-pub data ConfigFormat : Eq { Toml, Json }
-pub data PageDir : Eq { PagePrev, PageNext }
+pub data DictKind { SchemaDict(InputSchema), PinyinDict, EnglishDict, EmojiTable, AuxModel } : Eq
+pub data ConfigFormat { Toml, Json } : Eq
+pub data PageDir { PagePrev, PageNext } : Eq
 
-pub data SpecialKey : Eq {
+pub data SpecialKey {
     KeyReturn, KeyTab, KeySpace, KeyBackspace, KeyEscape, KeyEnterKp,
     KeyEqual, KeyMinus, KeyPageUp, KeyPageDown, KeyLeft, KeyRight, KeyUp, KeyDown,
-}
+} : Eq
 
 pub def specialKeyCode(k: SpecialKey): Int = match k {
     KeyReturn -> keyReturn(), KeyTab -> keyTab(), KeySpace -> keySpace(),
@@ -106,13 +106,13 @@ pub def specialKeyCode(k: SpecialKey): Int = match k {
     KeyUp -> keyUp(), KeyDown -> keyDown(),
 }
 
-pub data KeyInput : Eq {
+pub data KeyInput {
     CharKey(Int),
     Special(SpecialKey),
     RawKey { keycode: Int, scalar: Int },
-}
+} : Eq
 
-pub data InputEvent : Eq {
+pub data InputEvent {
     Key { key: KeyInput, hasCmdOrCtrl: Bool, atMs: Int64 },
     Touch { ascii: Int, x: Float, y: Float, normalized: Bool, atMs: Int64 },
     T9Touch { digit: Int, x: Float, y: Float, normalized: Bool, atMs: Int64 },
@@ -122,15 +122,15 @@ pub data InputEvent : Eq {
     TurnPage(PageDir),
     ToggleAscii,
     CommitPending(Int64),
-}
+} : Eq
 
 pub def keyChar(scalar: Int, atMs: Int64): InputEvent = Key { key: CharKey(scalar), hasCmdOrCtrl: false, atMs: atMs }
 pub def keySpecial(k: SpecialKey, atMs: Int64): InputEvent = Key { key: Special(k), hasCmdOrCtrl: false, atMs: atMs }
 pub def keyRaw(keycode: Int, scalar: Int, hasCmdOrCtrl: Bool, atMs: Int64): InputEvent =
     Key { key: RawKey { keycode: keycode, scalar: scalar }, hasCmdOrCtrl: hasCmdOrCtrl, atMs: atMs }
 
-pub data UserPhraseInfo : Eq { phrase: UserPhrase, encodedCode: String }
-pub data KeyTouchSample : Eq { keyLabel: String, offset: TouchKeyOffset }
+pub data UserPhraseInfo { phrase: UserPhrase, encodedCode: String } : Eq
+pub data KeyTouchSample { keyLabel: String, offset: TouchKeyOffset } : Eq
 pub data T9State { t9ValidNextMask: Int, t9NextKeyPriors: Vec Int, t9LockedPrefix: String, t9Syllables: Vec String }
 
 pub data EngineSnapshot {
@@ -206,7 +206,7 @@ def buildSnapshot(eng: JuxuEngine, actOpt: Option EngineOutput): EngineSnapshot 
     }
 }
 
-pub def engineNew(): JuxuEngine = { gcSetThresholds(524288i64, 2097152i64); engineDefault() }
+pub def engineNew(): JuxuEngine = { gcSetThresholds(524288, 2097152); engineDefault() }
 
 pub def step(eng: JuxuEngine, ev: InputEvent): EngineSnapshot = match ev {
     Key { key, hasCmdOrCtrl, atMs } -> {
@@ -320,7 +320,7 @@ pub def removeUserPhrase(eng: JuxuEngine, phrase: String): Bool =
 pub def listUserPhrases(eng: JuxuEngine): Vec UserPhraseInfo = {
     let dictOpt = engineActiveDict(eng);
     let items = mapValues(cellGet(eng.user).phrases);
-    let dummy = MkUserPhrase { text: "", count: 0, lastSeq: 0i64, autoComposed: false };
+    let dummy = MkUserPhrase { text: "", count: 0, lastSeq: 0, autoComposed: false };
     vecSortBy(items, dummy, (a: UserPhrase, b: UserPhrase) -> if (b.count != a.count) b.count - a.count else strCmpLex(a.text, b.text));
     let limit = minInt(vecLen(items), 200);
     let out: Vec UserPhraseInfo = vecWithCap(limit);
@@ -485,7 +485,7 @@ pub def snapshotToJson(eng: JuxuEngine, snap: EngineSnapshot): String = {
 
 pub def userPhrasesToJson(phrases: Vec UserPhraseInfo): String = {
     let n = vecLen(phrases);
-    let dummy = UserPhraseInfo { phrase: MkUserPhrase { text: "", count: 0, lastSeq: 0i64, autoComposed: false }, encodedCode: "" };
+    let dummy = UserPhraseInfo { phrase: MkUserPhrase { text: "", count: 0, lastSeq: 0, autoComposed: false }, encodedCode: "" };
     let j = bufWithCap(n * 48 + 2);
     bufPushByte(j, 91);
     let i = cellNew(0);

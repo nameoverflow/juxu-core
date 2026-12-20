@@ -166,7 +166,7 @@ pub def keyRight(): Int = 124    // 0x7C
 pub def keyDown(): Int = 125     // 0x7D
 pub def keyUp(): Int = 126       // 0x7E
 
-pub data EngineOutput : Eq {
+pub data EngineOutput {
     MkEngineOutput {
         consumed: Bool,
         commitText: String,
@@ -174,7 +174,7 @@ pub data EngineOutput : Eq {
         bell: Bool,
         notice: String,
     },
-}
+} : Eq
 
 pub def emptyOutput(): EngineOutput =
     MkEngineOutput { consumed: false, commitText: "", preedit: "", bell: false, notice: "" }
@@ -250,7 +250,7 @@ def commitNeuralText(eng: JuxuEngine, text: String): Void =
 
 def touchesFromObsSlice(obs: Vec KeyObs, endIdx: Int): Vec TouchPoint = {
     let lim = minInt(endIdx, vecLen(obs)); let out: Vec TouchPoint = vecNew();
-    let dummy = keyObsPhysical(97, 0i64); let i = cellNew(0);
+    let dummy = keyObsPhysical(97, 0); let i = cellNew(0);
     while (cellGet(i) < lim) {
         let o = vecGetOr(obs, cellGet(i), dummy);
         if (o.hasTouch) vecPush(out, MkTouchPoint { x: o.normX, y: o.normY });
@@ -354,7 +354,7 @@ def injectEmojiPinyinCandidates(t: EmojiTable, cands: Vec PinyinCandidate, obsLe
 }
 
 def dictHasExactWord(d: DictView, code: PackedCode, text: String): Bool = {
-    let hits = lookupExact(d, code, true); let dummy = MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() };
+    let hits = lookupExact(d, code, true); let dummy = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
     let i = cellNew(0); let found = cellNew(false);
     while (cellGet(i) < vecLen(hits) && !cellGet(found)) {
         if (vecGetOr(hits, cellGet(i), dummy).text == text) cellSet(found, true);
@@ -764,7 +764,7 @@ def logBackspaceAfterCommitIfRecent(eng: JuxuEngine, timestampMs: Int64): Void =
         Some(last) -> {
             evalLoggerSetLastCommit(eng.evalLogger, None);
             let diff = timestampMs - last.tsMs;
-            if (diff >= 0i64 && diff <= 4000i64) {
+            if (diff >= 0 && diff <= 4000) {
                 evalLoggerPush(eng.evalLogger, MkEvalEvent {
                     tsMs: timestampMs, schema: last.schema, event: "backspace_after_commit", ctx: last.ctx,
                     keys: last.keys, touches: vecNew(), rank: last.rank, explicit: true,
@@ -1260,7 +1260,7 @@ pub def engineValidNextMask(eng: JuxuEngine): Int = {
                 None -> (),
                 Some(dict) -> {
                     cellSet(mask, cellGet(mask) | validNextLettersMask(dict, raw, cfg.enableRareCharset));
-                    let hasAnyTouch = cellNew(false); let dummyObs = keyObsPhysical(97, 0i64); let oi = cellNew(0);
+                    let hasAnyTouch = cellNew(false); let dummyObs = keyObsPhysical(97, 0); let oi = cellNew(0);
                     while (cellGet(oi) < vecLen(eng.observations) && !cellGet(hasAnyTouch)) {
                         if (vecGetOr(eng.observations, cellGet(oi), dummyObs).hasTouch) cellSet(hasAnyTouch, true);
                         cellSet(oi, cellGet(oi) + 1)
@@ -1663,7 +1663,7 @@ pub def engineSelectAbsCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int6
 
 def observePinyinTouchProfile(eng: JuxuEngine, pcBoundaries: Vec PinyinBoundary, consumed: Int, pcIsExact: Bool, explicit: Bool): Void = {
     let user = cellGet(eng.user); let isT9 = engineIsT9PinyinMode(eng);
-    let dummyObs = keyObsPhysical(97, 0i64);
+    let dummyObs = keyObsPhysical(97, 0);
     let dummyB = MkPinyinBoundary { keys: 0, textBytes: 0, sylDisplay: "", sylId: None, correction: Exact };
     let validKey = (b: Int) -> if (isT9) (b >= 50 && b <= 57) else isAsciiLowerByte(b);
     let recordObs = (k: Int, obs: KeyObs) -> if (obs.hasTouch) {
@@ -1790,7 +1790,7 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                     };
                     let raw = cellGet(eng.rawCode);
                     cellSet(eng.rawCode, strSlice(raw, minInt(consumed, strLen(raw)), strLen(raw)));
-                    drainVecFront(eng.observations, consumed, keyObsPhysical(97, 0i64));
+                    drainVecFront(eng.observations, consumed, keyObsPhysical(97, 0));
                     pinyinStreamClear(eng.pinyinStream); cellSet(eng.page, 0); rebuildPinyinCandidates(eng);
                     Some(consumedOut(commitText, enginePreedit(eng), false, cellGet(notice)))
                 } else {
@@ -1831,7 +1831,7 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                     if (learn && strHasAsciiAlpha(commitText)) userStoreRecordEnglishWordsInText(user, commitText, explicit);
                     cellSet(eng.lastCommitted, commitText); pushCjkContextChars(eng, commitText);
                     cellSet(eng.rawCode, strSlice(evalKeys, minInt(consumed, strLen(evalKeys)), strLen(evalKeys)));
-                    drainVecFront(eng.observations, consumed, keyObsPhysical(97, 0i64));
+                    drainVecFront(eng.observations, consumed, keyObsPhysical(97, 0));
                     cellSet(eng.stream, streamNew()); vecClear(eng.committedStreamCodes);
                     cellSet(eng.page, 0); updateSpaceless(eng); showSpacelessCandidates(eng);
                     Some(consumedOut(commitText, enginePreedit(eng), false, cellGet(notice)))
@@ -2145,7 +2145,7 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                                     finalizeCommit(eng, commitText, None, obs.timestampMs, notice);
                                     cellSet(commitPrefix, cellGet(commitPrefix) + commitText);
                                     cellSet(eng.rawCode, newRawCode); vecClear(eng.observations);
-                                    let dummyObs = keyObsPhysical(97, 0i64); let oi = cellNew(0);
+                                    let dummyObs = keyObsPhysical(97, 0); let oi = cellNew(0);
                                     while (cellGet(oi) < vecLen(newObservations)) { vecPush(eng.observations, vecGetOr(newObservations, cellGet(oi), dummyObs)); cellSet(oi, cellGet(oi) + 1) };
                                     cellSet(eng.page, 0); missedSpaceStateReset(eng.msState); engineRebuildCandidates(eng); true
                                 },
@@ -2180,7 +2180,7 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                                     finalizeCommit(eng, c1Text, None, obs.timestampMs, notice);
                                     cellSet(commitPrefix, cellGet(commitPrefix) + c1Text);
                                     cellSet(eng.rawCode, strSlice(nowRaw, cut, strLen(nowRaw)));
-                                    drainVecFront(eng.observations, cut, keyObsPhysical(97, 0i64));
+                                    drainVecFront(eng.observations, cut, keyObsPhysical(97, 0));
                                     cellSet(eng.page, 0); missedSpaceStateReset(eng.msState); engineRebuildCandidates(eng);
                                     cellSet(handledEmptySplit, Some(consumedOut(cellGet(commitPrefix), enginePreedit(eng), false, cellGet(notice))))
                                 }
@@ -2275,7 +2275,7 @@ def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
                 let singleMargin = match (engineActiveDict(eng), packedFromAscii(raw)) {
                     (Some(dict), Some(pc)) -> {
                         let exHits = lookupExact(dict, pc, false);
-                        if (vecLen(exHits) > 0 && vecGetOr(exHits, 0, MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() }).weight >= 20000000i64) 10.0 else 3.5
+                        if (vecLen(exHits) > 0 && vecGetOr(exHits, 0, MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() }).weight >= 20000000) 10.0 else 3.5
                     },
                     _ -> 3.5,
                 };
@@ -2313,7 +2313,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
     match engineActiveDict(eng) {
         None -> (),
         Some(dict) -> {
-            let dummyRef = MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() };
+            let dummyRef = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
             let lookupSingles = (code: PackedCode) -> {
                 let rawHits = lookupExact(dict, code, cfg.enableRareCharset); let out: Vec DictEntryRef = vecNew(); let hi = cellNew(0);
                 while (cellGet(hi) < vecLen(rawHits)) {
@@ -2537,7 +2537,7 @@ def pushSpaceless(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
                     cellSet(commitText, finalizeStreamSegments(eng, prefix.segments, false, true, obs.timestampMs, notice));
                     let raw = cellGet(eng.rawCode);
                     cellSet(eng.rawCode, strSlice(raw, minInt(prefix.keys, strLen(raw)), strLen(raw)));
-                    drainVecFront(eng.observations, prefix.keys, keyObsPhysical(97, 0i64));
+                    drainVecFront(eng.observations, prefix.keys, keyObsPhysical(97, 0));
                     let ci = cellNew(0);
                     while (cellGet(ci) < vecLen(prefix.codes)) { vecPush(eng.committedStreamCodes, vecGetOr(prefix.codes, cellGet(ci), "")); cellSet(ci, cellGet(ci) + 1) };
                     if (vecLen(eng.committedStreamCodes) > 32) drainVecFront(eng.committedStreamCodes, vecLen(eng.committedStreamCodes) - 32, "")
@@ -2572,7 +2572,7 @@ def rebuildPinyinCandidates(eng: JuxuEngine): Void = {
                 dict: pdict, english: cellGet(eng.englishDict), model: nvOpt, aux: cellGet(eng.aux),
                 config: cfg, user: cellGet(eng.user), context: eng.recentContext, layout: eng.keyLayout,
             };
-            let hasT9Digit = cellNew(false); let dummyObs = keyObsPhysical(97, 0i64); let oi = cellNew(0);
+            let hasT9Digit = cellNew(false); let dummyObs = keyObsPhysical(97, 0); let oi = cellNew(0);
             while (cellGet(oi) < vecLen(eng.observations) && !cellGet(hasT9Digit)) {
                 let ch = vecGetOr(eng.observations, cellGet(oi), dummyObs).ch;
                 if (ch >= 50 && ch <= 57) cellSet(hasT9Digit, true);

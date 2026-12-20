@@ -69,7 +69,7 @@ pub def loadUserData(h: GCHandle JuxuEngine, path: String): Int =
 pub def importUserDataTsv(h: GCHandle JuxuEngine, tsvStr: String): Int =
     if (!isValid(h)) 0 else { jcImportUserDataTsv(getEngine(h), tsvStr); 1 }
 pub def userDataSeq(h: GCHandle JuxuEngine): Int64 =
-    if (!isValid(h)) 0i64 else jcUserDataSeq(getEngine(h))
+    if (!isValid(h)) 0 else jcUserDataSeq(getEngine(h))
 pub def exportUserDataTsv(h: GCHandle JuxuEngine): String =
     if (!isValid(h)) "" else jcExportUserDataTsv(getEngine(h))
 pub def isUserDirty(h: GCHandle JuxuEngine): Int =

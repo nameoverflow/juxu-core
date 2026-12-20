@@ -211,13 +211,13 @@ def main(): Void = {
         Ok(auxV) -> {
             let baHits = lookupPinyin(auxV, "ba", 200);
             assertTrue(vecLen(baHits) > 68, "lookupPinyin(ba, 200) has >68 hits");
-            let dummyHit = MkPinyinReverseHit { cp: 0, weight: 0i64, pinyin: "", exact: false };
+            let dummyHit = MkPinyinReverseHit { cp: 0, weight: 0, pinyin: "", exact: false };
             assertEqStr(codepointToString(vecGetOr(baHits, 66, dummyHit).cp), "坺", "ba index 66 (rank 67) stable tie == 坺");
         },
         Err(e) -> fail("auxOpenMmap failed: " + e),
     };
     // 10b. QWERTY touch tie-breaking at (0.5, 0.0) -> q, w, a
-    let choices05 = keyChoicesForObs(keyObsTouch(113, 0.5, 0.0, 0i64), keyLayoutDefault(), touchProfileNew(), false, false);
+    let choices05 = keyChoicesForObs(keyObsTouch(113, 0.5, 0.0, 0), keyLayoutDefault(), touchProfileNew(), false, false);
     assertTrue(vecLen(choices05) >= 3, "keyChoicesForObs(0.5, 0.0) has >=3 choices");
     let dummyChoice = MkKeyChoice { key: 0, relLogp: 0.0, isPressed: false, isBoundary: false };
     assertTrue(vecGetOr(choices05, 0, dummyChoice).key == 17, "touch (0.5,0) choice0 == q (17)");
@@ -229,7 +229,7 @@ def main(): Void = {
     let cfgJsonBleed = configFromJsonStr("{\"smart_punctuation\": false}");
     assertTrue(cfgJsonBleed.smartPunctuation, "JSON must ignore snake_case smart_punctuation");
     // 10d. Unsigned u32 weight >= 2^31 must not overflow to negative / NaN JSON
-    assertTrue(u32I64ToFloat(3088047558i64) > 3000000000.0, "u32I64ToFloat(3088047558) > 3e9");
+    assertTrue(u32I64ToFloat(3088047558) > 3000000000.0, "u32I64ToFloat(3088047558) > 3e9");
     applyConfig(eng, Toml, "[general]\nschema = \"wubi98\"\nspaceless = false\n");
     clear(eng);
     setContext(eng, "");

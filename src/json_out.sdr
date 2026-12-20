@@ -7,7 +7,7 @@ use std.str.{intToStr}
 use util.{fmtFloat3}
 
 /// Typed candidate badge matching Rust `CandidateBadge`.
-pub data CandidateBadge : Eq {
+pub data CandidateBadge {
     NoBadge,
     Shortcode,
     TypoCorrected,
@@ -15,7 +15,7 @@ pub data CandidateBadge : Eq {
     PinyinLookup,
     UserPhraseBadge,
     EmojiBadge,
-}
+} : Eq
 
 /// Convert a wire integer badge code to `CandidateBadge`.
 pub def badgeFromInt(b: Int): CandidateBadge =
@@ -48,7 +48,7 @@ pub def badgePinyinLookup(): Int = 4
 pub def badgeUserPhrase(): Int = 5
 pub def badgeEmoji(): Int = 6
 
-pub data Candidate : Eq {
+pub data Candidate {
     MkCandidate {
         text: String,
         comment: String,
@@ -56,7 +56,7 @@ pub data Candidate : Eq {
         confidence: Float,
         isExact: Bool,
     },
-}
+} : Eq
 
 /// Read a candidate's badge as a typed `CandidateBadge`.
 pub def candidateBadge(c: Candidate): CandidateBadge =

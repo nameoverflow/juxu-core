@@ -33,7 +33,7 @@ pub def clampKeyTouchOffset(keyByte: Int, dx: Float, dy: Float): (Float, Float) 
     (clampFloat(dx, minX, maxX), clampFloat(dy, 0.0 - maxTouchOffset(), maxTouchOffset()))
 }
 
-pub data TouchKeyOffset : Eq { MkTouchKeyOffset { dx: Float, dy: Float, samples: Int } }
+pub data TouchKeyOffset { MkTouchKeyOffset { dx: Float, dy: Float, samples: Int } } : Eq
 pub def touchKeyOffsetZero(): TouchKeyOffset = MkTouchKeyOffset { dx: 0.0, dy: 0.0, samples: 0 }
 
 pub data TouchProfile { MkTouchProfile { keys: MutArray TouchKeyOffset, t9Keys: MutArray TouchKeyOffset } }
@@ -271,7 +271,7 @@ pub def generateHypothesesWithOptions(
     let obsLen = vecLen(observations); let emptyOut: Vec CodeHypothesis = vecNew();
     if (obsLen <= 0 || obsLen > 5) emptyOut
     else {
-        let dummyObs = keyObsPhysical(97, 0i64); let rawBuf = bufNew(); let hasZ = cellNew(false); let ri = cellNew(0);
+        let dummyObs = keyObsPhysical(97, 0); let rawBuf = bufNew(); let hasZ = cellNew(false); let ri = cellNew(0);
         while (cellGet(ri) < obsLen) {
             let o = vecGetOr(observations, cellGet(ri), dummyObs); bufPushByte(rawBuf, o.ch);
             if (o.ch == 122) cellSet(hasZ, true); cellSet(ri, cellGet(ri) + 1)
@@ -336,8 +336,8 @@ pub def generateHypothesesWithOptions(
                         let idx = cellGet(i); let b0v = strByteAt(rawStr, idx); let b1v = strByteAt(rawStr, idx + 1);
                         if (b0v != b1v) {
                             let o0 = vecGetOr(observations, idx, dummyObs); let o1 = vecGetOr(observations, idx + 1, dummyObs);
-                            let dt = if (o1.timestampMs > o0.timestampMs) o1.timestampMs - o0.timestampMs else 0i64;
-                            let transLp = if (o1.timestampMs > 0i64 && dt <= 65i64) -2.45 else -3.45;
+                            let dt = if (o1.timestampMs > o0.timestampMs) o1.timestampMs - o0.timestampMs else 0;
+                            let transLp = if (o1.timestampMs > 0 && dt <= 65) -2.45 else -3.45;
                             let swBuf = bufNew(); let k = cellNew(0);
                             while (cellGet(k) < obsLen) {
                                 let kv = cellGet(k);

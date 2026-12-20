@@ -201,8 +201,8 @@ pub def vecStableSortBy(v: Vec t, dummy: t, cmp: (t, t) -> Int): Void = {
 /// Convert a non-negative `Int64` (such as an unsigned 32-bit dict weight) to `Float`
 /// without signed 32-bit overflow.
 pub def u32I64ToFloat(v: Int64): Float =
-    if (v <= 0i64) 0.0
-    else intToFloat(i64ToInt(v >>> 30)) * 1073741824.0 + intToFloat(i64ToInt(v & 1073741823i64))
+    if (v <= 0) 0.0
+    else intToFloat(i64ToInt(v >>> 30)) * 1073741824.0 + intToFloat(i64ToInt(v & 1073741823))
 
 pub def negInf(): Float = -1000000000.0
 pub def isAsciiLowerByte(b: Int): Bool = b >= 97 && b <= 122

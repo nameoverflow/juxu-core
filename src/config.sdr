@@ -13,7 +13,7 @@ pub data InputSchema {
     Wubi86, Wubi98, Wubi06, Xiaohe, Pinyin, XiaoheShuangpin, Cangjie3, Cangjie5, Cangjie6,
 }
 
-pub instance Eq InputSchema {
+instance Eq InputSchema {
     def (==)(a: InputSchema, b: InputSchema): Bool = schemaId(a) == schemaId(b)
 }
 
@@ -73,7 +73,7 @@ pub def schemaSupportsZPinyin(s: InputSchema): Bool = schemaIsWubi(s) || schemaI
 
 pub data FourthEmptyBehavior { FourthBlock, FourthClear }
 
-pub instance Eq FourthEmptyBehavior {
+instance Eq FourthEmptyBehavior {
     def (==)(a: FourthEmptyBehavior, b: FourthEmptyBehavior): Bool =
         fourthEmptyAsTag(a) == fourthEmptyAsTag(b)
 }
@@ -87,7 +87,7 @@ pub def fourthEmptyAsTag(b: FourthEmptyBehavior): String = match b {
 
 pub data ShiftToggleMode { CommitCode, CommitFirst, ShiftClear }
 
-pub instance Eq ShiftToggleMode {
+instance Eq ShiftToggleMode {
     def (==)(a: ShiftToggleMode, b: ShiftToggleMode): Bool =
         shiftToggleAsTag(a) == shiftToggleAsTag(b)
 }
@@ -109,7 +109,7 @@ pub def shiftToggleAsJsonTag(m: ShiftToggleMode): String = match m {
 
 pub data CandidateOrientation { Horizontal, Vertical }
 
-pub instance Eq CandidateOrientation {
+instance Eq CandidateOrientation {
     def (==)(a: CandidateOrientation, b: CandidateOrientation): Bool =
         orientationAsTag(a) == orientationAsTag(b)
 }

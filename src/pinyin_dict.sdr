@@ -21,7 +21,7 @@ def sortCharMaxWts(v: Vec CharMaxWt, _lo: Int, _hi: Int): Void =
     vecSortBy(v, MkCharMaxWt { cp: 0, maxW: 0.0 }, (a: CharMaxWt, b: CharMaxWt) -> a.cp - b.cp)
 
 def sortSidWeights(v: Vec SidWeight): Void =
-    vecSortBy(v, MkSidWeight { sid: 0, wt: 0i64 }, (a: SidWeight, b: SidWeight) ->
+    vecSortBy(v, MkSidWeight { sid: 0, wt: 0 }, (a: SidWeight, b: SidWeight) ->
         if (a.wt != b.wt) (if (a.wt > b.wt) -1 else 1) else a.sid - b.sid)
 
 def headerLenV2(): Int = 32

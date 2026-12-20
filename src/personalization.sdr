@@ -16,27 +16,27 @@ use std.bits.{popCount64}
 use util.{utf8ToCodepoints, clampFloat, minInt, maxFloat, fmtFloat, vecSortBy}
 use neural.{NeuralView, RwkvState, neuralCharToToken, neuralStepToken}
 
-def contextMask(): Int64 = (1i64 << 48) - 1i64
-def mask16(): Int64 = 65535i64
-def mask32(): Int64 = (1i64 << 32) - 1i64
+def contextMask(): Int64 = (1 << 48) - 1
+def mask16(): Int64 = 65535
+def mask32(): Int64 = (1 << 32) - 1
 def isHan(cp: Int): Bool = cp >= 13312 && cp <= 40959
 def isFiniteFloat(f: Float): Bool = (f - f) == 0.0
 def maxI64(a: Int64, b: Int64): Int64 = if (a > b) a else b
 
 def decayFactor(now: Int64, tick: Int64): Float = {
-    let diff = if (now > tick) now - tick else 0i64;
-    if (diff <= 0i64) 1.0 else if (diff >= 2000000i64) 0.0 else pow(2.0, 0.0 - intToFloat(i64ToInt(diff)) / 2048.0)
+    let diff = if (now > tick) now - tick else 0;
+    if (diff <= 0) 1.0 else if (diff >= 2000000) 0.0 else pow(2.0, 0.0 - intToFloat(i64ToInt(diff)) / 2048.0)
 }
 
 def hexDigitByte(d: Int): Int = if (d < 10) 48 + d else 87 + d
 def hexCharVal(b: Int): Int = if (b >= 48 && b <= 57) b - 48 else if (b >= 97 && b <= 102) b - 87 else if (b >= 65 && b <= 70) b - 55 else -1
 
 def formatHexI64(v: Int64): String =
-    if (v == 0i64) "0"
+    if (v == 0) "0"
     else {
         let digits = arrayNew(16, 0); let cur = cellNew(v); let len = cellNew(0);
-        while (cellGet(cur) != 0i64 && cellGet(len) < 16) {
-            arraySet(digits, cellGet(len), hexDigitByte(i64ToInt(cellGet(cur) & 15i64)));
+        while (cellGet(cur) != 0 && cellGet(len) < 16) {
+            arraySet(digits, cellGet(len), hexDigitByte(i64ToInt(cellGet(cur) & 15)));
             cellSet(len, cellGet(len) + 1); cellSet(cur, cellGet(cur) >>> 4)
         };
         let out = bufNew(); let i = cellNew(cellGet(len) - 1);
@@ -46,7 +46,7 @@ def formatHexI64(v: Int64): String =
 
 def formatHexI64Padded16(v: Int64): String = {
     let out = bufNew(); let shift = cellNew(60);
-    while (cellGet(shift) >= 0) { bufPushByte(out, hexDigitByte(i64ToInt((v >>> cellGet(shift)) & 15i64))); cellSet(shift, cellGet(shift) - 4) };
+    while (cellGet(shift) >= 0) { bufPushByte(out, hexDigitByte(i64ToInt((v >>> cellGet(shift)) & 15))); cellSet(shift, cellGet(shift) - 4) };
     bufToString(out)
 }
 
@@ -56,7 +56,7 @@ def parseHexI64(s: String): Option Int64 = {
     let n = strLen(s);
     if (n == 0 || n > 16) None
     else {
-        let acc = cellNew(0i64); let ok = cellNew(true); let i = cellNew(0);
+        let acc = cellNew(0); let ok = cellNew(true); let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
             let d = hexCharVal(strByteAt(s, cellGet(i)));
             if (d < 0) cellSet(ok, false) else { cellSet(acc, (cellGet(acc) << 4) | intToI64(d)); cellSet(i, cellGet(i) + 1) }
@@ -73,9 +73,9 @@ def parseHexU16(s: String): Option Int =
 // ============================================================================
 
 pub data Context { MkContext { raw: Int64 } }
-pub def contextEmpty(): Context = MkContext { raw: 0i64 }
+pub def contextEmpty(): Context = MkContext { raw: 0 }
 pub def contextPush(ctx: Context, cp: Int): Context = if (isHan(cp)) MkContext { raw: ((ctx.raw << 16) | intToI64(cp)) & contextMask() } else contextEmpty()
-pub def contextThreeChars(ctx: Context): Option Int64 = if ((ctx.raw >>> 32) != 0i64) Some(ctx.raw) else None
+pub def contextThreeChars(ctx: Context): Option Int64 = if ((ctx.raw >>> 32) != 0) Some(ctx.raw) else None
 
 pub def contextWithChars(cps: Vec Int): Context = {
     let ctx = cellNew(contextEmpty()); let i = cellNew(0);
@@ -87,37 +87,37 @@ pub def contextWithStr(s: String): Context = contextWithChars(utf8ToCodepoints(s
 
 def contextSuffixes(ctx: Context): Vec (Int64, Float) = {
     let out: Vec (Int64, Float) = vecNew();
-    if (ctx.raw != 0i64) {
+    if (ctx.raw != 0) {
         vecPush(out, (ctx.raw & mask16(), 0.50));
-        if ((ctx.raw >>> 16) != 0i64) {
+        if ((ctx.raw >>> 16) != 0) {
             vecPush(out, (ctx.raw & mask32(), 1.10));
-            if ((ctx.raw >>> 32) != 0i64) vecPush(out, (ctx.raw & contextMask(), 1.65))
+            if ((ctx.raw >>> 32) != 0) vecPush(out, (ctx.raw & contextMask(), 1.65))
         }
     };
     out
 }
 
 pub data StateSig { MkStateSig { lo: Int64, hi: Int64 } }
-pub def stateSigZero(): StateSig = MkStateSig { lo: 0i64, hi: 0i64 }
+pub def stateSigZero(): StateSig = MkStateSig { lo: 0, hi: 0 }
 pub def stateSigDistance(a: StateSig, b: StateSig): Int = popCount64(a.lo ^ b.lo) + popCount64(a.hi ^ b.hi)
 
 pub def stateSignature(state: RwkvState): StateSig = {
-    let lo = cellNew(0i64); let hi = cellNew(0i64); let n = minInt(128, state.p1QLen); let i = cellNew(0);
+    let lo = cellNew(0); let hi = cellNew(0); let n = minInt(128, state.p1QLen); let i = cellNew(0);
     while (cellGet(i) < n) {
         let idx = cellGet(i); let b = ptrByteAt(state.p1Q, idx);
-        if (b > 0 && b < 128) { if (idx < 64) cellSet(lo, cellGet(lo) | (1i64 << idx)) else cellSet(hi, cellGet(hi) | (1i64 << (idx - 64))) };
+        if (b > 0 && b < 128) { if (idx < 64) cellSet(lo, cellGet(lo) | (1 << idx)) else cellSet(hi, cellGet(hi) | (1 << (idx - 64))) };
         cellSet(i, idx + 1)
     };
     MkStateSig { lo: cellGet(lo), hi: cellGet(hi) }
 }
 
 def formatHexStateSig(sig: StateSig): String =
-    if (sig.hi == 0i64) formatHexI64(sig.lo) else formatHexI64(sig.hi) + formatHexI64Padded16(sig.lo)
+    if (sig.hi == 0) formatHexI64(sig.lo) else formatHexI64(sig.hi) + formatHexI64Padded16(sig.lo)
 
 def parseHexStateSig(s: String): Option StateSig = {
     let n = strLen(s);
     if (n == 0 || n > 32) None
-    else if (n <= 16) match parseHexI64(s) { Some(lo) -> Some(MkStateSig { lo: lo, hi: 0i64 }), None -> None }
+    else if (n <= 16) match parseHexI64(s) { Some(lo) -> Some(MkStateSig { lo: lo, hi: 0 }), None -> None }
     else match (parseHexI64(strSlice(s, 0, n - 16)), parseHexI64(strSlice(s, n - 16, n))) { (Some(hi), Some(lo)) -> Some(MkStateSig { lo: lo, hi: hi }), _ -> None }
 }
 
@@ -137,7 +137,7 @@ pub data ContinuationUndo {
 
 def emptyContinuation(): Continuation = MkContinuation { ch: 0, weight: 0.0 }
 def emptyStateSample(): StateSample = MkStateSample { signature: stateSigZero(), continuation: emptyContinuation() }
-def countsNew(): Counts = MkCounts { tick: cellNew(0i64), total: cellNew(0.0), options: arrayNew(4, emptyContinuation()), states: arrayNew(4, emptyStateSample()) }
+def countsNew(): Counts = MkCounts { tick: cellNew(0), total: cellNew(0.0), options: arrayNew(4, emptyContinuation()), states: arrayNew(4, emptyStateSample()) }
 def countsDecay(c: Counts, now: Int64): Float = decayFactor(now, cellGet(c.tick))
 
 def countsClone(c: Counts): Counts = {
@@ -244,7 +244,7 @@ pub data PersonalContinuations {
 }
 
 pub def personalContinuationsNew(): PersonalContinuations = MkPersonalContinuations {
-    tick: cellNew(0i64), rows: mapNew(), unigrams: mapNew(), uniTick: cellNew(0i64), uniTotal: cellNew(0.0), stateModel: cellNew(None),
+    tick: cellNew(0), rows: mapNew(), unigrams: mapNew(), uniTick: cellNew(0), uniTotal: cellNew(0.0), stateModel: cellNew(None),
 }
 
 pub def personalIsEmpty(p: PersonalContinuations): Bool = mapLen(p.rows) == 0 && mapLen(p.unigrams) == 0
@@ -268,9 +268,9 @@ pub def personalCaptureUndoBefore(p: PersonalContinuations, prefix: Vec Int, tex
             if (!cellGet(hasU)) vecPush(undoUnis, (ch, uniMapGet(p.unigrams, ch)));
             let sufs = contextSuffixes(cellGet(ctx)); let si = cellNew(0);
             while (cellGet(si) < vecLen(sufs)) {
-                let (key, _) = vecGetOr(sufs, cellGet(si), (0i64, 0.0));
+                let (key, _) = vecGetOr(sufs, cellGet(si), (0, 0.0));
                 let hasR = cellNew(false); let ri = cellNew(0);
-                while (cellGet(ri) < vecLen(undoRows) && !cellGet(hasR)) { let (k, _) = vecGetOr(undoRows, cellGet(ri), (0i64, None)); if (k == key) cellSet(hasR, true); cellSet(ri, cellGet(ri) + 1) };
+                while (cellGet(ri) < vecLen(undoRows) && !cellGet(hasR)) { let (k, _) = vecGetOr(undoRows, cellGet(ri), (0, None)); if (k == key) cellSet(hasR, true); cellSet(ri, cellGet(ri) + 1) };
                 if (!cellGet(hasR)) vecPush(undoRows, (key, match rowMapGet(p.rows, key) { Some(r) -> Some(countsClone(r)), None -> None }));
                 cellSet(si, cellGet(si) + 1)
             }
@@ -284,7 +284,7 @@ pub def personalApplyUndo(p: PersonalContinuations, undo: ContinuationUndo): Voi
     cellSet(p.tick, undo.prevTick); cellSet(p.uniTick, undo.prevUniTick); cellSet(p.uniTotal, undo.prevUniTotal); cellSet(p.stateModel, undo.prevStateModel);
     let ri = cellNew(0);
     while (cellGet(ri) < vecLen(undo.rows)) {
-        let (key, prevRow) = vecGetOr(undo.rows, cellGet(ri), (0i64, None));
+        let (key, prevRow) = vecGetOr(undo.rows, cellGet(ri), (0, None));
         match prevRow { Some(row) -> rowMapInsert(p.rows, key, row), None -> rowMapRemove(p.rows, key) };
         cellSet(ri, cellGet(ri) + 1)
     };
@@ -304,7 +304,7 @@ def observeUnigram(p: PersonalContinuations, ch: Int, weight: Float): Void = {
     uniMapInsert(p.unigrams, ch, now, (if (decayedW > 32.0) 32.0 else decayedW) + weight);
     if (mapLen(p.unigrams) > 1024) {
         let entries = mapValues(p.unigrams); let byW: Vec (Int, Float) = vecNew(); let ei = cellNew(0);
-        while (cellGet(ei) < vecLen(entries)) { let (k, t, w) = vecGetOr(entries, cellGet(ei), (0, 0i64, 0.0)); vecPush(byW, (k, w * decayFactor(now, t))); cellSet(ei, cellGet(ei) + 1) };
+        while (cellGet(ei) < vecLen(entries)) { let (k, t, w) = vecGetOr(entries, cellGet(ei), (0, 0, 0.0)); vecPush(byW, (k, w * decayFactor(now, t))); cellSet(ei, cellGet(ei) + 1) };
         vecSortBy(byW, (0, 0.0), (a, b) -> { let (ak, aw) = a; let (bk, bw) = b; if (aw != bw) (if (aw < bw) -1 else 1) else ak - bk });
         let ri = cellNew(0);
         while (cellGet(ri) < vecLen(byW) - 768) { let (k, _) = vecGetOr(byW, cellGet(ri), (0, 0.0)); uniMapRemove(p.unigrams, k); cellSet(ri, cellGet(ri) + 1) }
@@ -319,7 +319,7 @@ def observeWith(
         Some(pid) if (match cellGet(p.stateModel) { Some(cur) -> cur != pid, None -> true }) -> {
             let vals = mapValues(p.rows); let vi = cellNew(0);
             while (cellGet(vi) < vecLen(vals)) {
-                let (_, row) = vecGetOr(vals, cellGet(vi), (0i64, countsNew())); let si = cellNew(0);
+                let (_, row) = vecGetOr(vals, cellGet(vi), (0, countsNew())); let si = cellNew(0);
                 while (cellGet(si) < 4) { arraySet(row.states, cellGet(si), emptyStateSample()); cellSet(si, cellGet(si) + 1) };
                 cellSet(vi, cellGet(vi) + 1)
             };
@@ -337,11 +337,11 @@ def observeWith(
             None -> false,
         };
         if (isHan(ch)) {
-            cellSet(p.tick, cellGet(p.tick) + 1i64); let now = cellGet(p.tick);
+            cellSet(p.tick, cellGet(p.tick) + 1); let now = cellGet(p.tick);
             let weight = if (different) baseWeight + 2.5 else baseWeight;
             let sufs = contextSuffixes(cellGet(ctx)); let si = cellNew(0);
             while (cellGet(si) < vecLen(sufs)) {
-                let (key, _) = vecGetOr(sufs, cellGet(si), (0i64, 0.0));
+                let (key, _) = vecGetOr(sufs, cellGet(si), (0, 0.0));
                 let row = match rowMapGet(p.rows, key) { Some(r) -> r, None -> { let r = countsNew(); rowMapInsert(p.rows, key, r); r } };
                 countsObserve(row, ch, weight, now); cellSet(si, cellGet(si) + 1)
             };
@@ -352,10 +352,10 @@ def observeWith(
     };
     if (mapLen(p.rows) > 4096) {
         let now = cellGet(p.tick); let vals = mapValues(p.rows); let byWeight: Vec (Int64, Float) = vecNew(); let vi = cellNew(0);
-        while (cellGet(vi) < vecLen(vals)) { let (key, row) = vecGetOr(vals, cellGet(vi), (0i64, countsNew())); vecPush(byWeight, (key, cellGet(row.total) * countsDecay(row, now))); cellSet(vi, cellGet(vi) + 1) };
-        vecSortBy(byWeight, (0i64, 0.0), (a, b) -> { let (ak, aw) = a; let (bk, bw) = b; if (aw != bw) (if (aw < bw) -1 else 1) else if (ak < bk) -1 else if (ak > bk) 1 else 0 });
+        while (cellGet(vi) < vecLen(vals)) { let (key, row) = vecGetOr(vals, cellGet(vi), (0, countsNew())); vecPush(byWeight, (key, cellGet(row.total) * countsDecay(row, now))); cellSet(vi, cellGet(vi) + 1) };
+        vecSortBy(byWeight, (0, 0.0), (a, b) -> { let (ak, aw) = a; let (bk, bw) = b; if (aw != bw) (if (aw < bw) -1 else 1) else if (ak < bk) -1 else if (ak > bk) 1 else 0 });
         let ri = cellNew(0);
-        while (cellGet(ri) < vecLen(byWeight) - 3072) { let (key, _) = vecGetOr(byWeight, cellGet(ri), (0i64, 0.0)); rowMapRemove(p.rows, key); cellSet(ri, cellGet(ri) + 1) }
+        while (cellGet(ri) < vecLen(byWeight) - 3072) { let (key, _) = vecGetOr(byWeight, cellGet(ri), (0, 0.0)); rowMapRemove(p.rows, key); cellSet(ri, cellGet(ri) + 1) }
     }
 }
 
@@ -419,7 +419,7 @@ pub def personalScore(p: PersonalContinuations, context: Context, text: String):
         if (isHan(ch)) {
             let best = cellNew(0.0); let sufs = contextSuffixes(cellGet(ctx)); let si = cellNew(0);
             while (cellGet(si) < vecLen(sufs)) {
-                let (key, limit) = vecGetOr(sufs, cellGet(si), (0i64, 0.0));
+                let (key, limit) = vecGetOr(sufs, cellGet(si), (0, 0.0));
                 match rowMapGet(p.rows, key) { Some(row) -> cellSet(best, maxFloat(cellGet(best), countsScore(row, ch, limit, now))), None -> () };
                 cellSet(si, cellGet(si) + 1)
             };
@@ -451,7 +451,7 @@ pub def personalInterpolateLogp(p: PersonalContinuations, rwkvLogp: Float, conte
         if (cellGet(bestLambda) < 0.04) {
             let sufs = contextSuffixes(context); let si = cellNew(0);
             while (cellGet(si) < vecLen(sufs)) {
-                let idx = cellGet(si); let (key, _) = vecGetOr(sufs, idx, (0i64, 0.0));
+                let idx = cellGet(si); let (key, _) = vecGetOr(sufs, idx, (0, 0.0));
                 match rowMapGet(p.rows, key) {
                     Some(row) -> {
                         let (pSuf, lSuf) = countsCacheSuffixProb(row, ch, if (idx == 0) 0.22 else if (idx == 1) 0.58 else 0.75, if (idx == 0) 2.5 else 1.5, now);
@@ -491,7 +491,7 @@ pub def personalWriteTo(p: PersonalContinuations, out: StringBuf): Void =
             bufPushStr(out, "CONT_UNI\t"); bufPushStr(out, i64ToStr(cellGet(p.uniTick))); bufPushByte(out, 9); bufPushStr(out, fmtFloat(cellGet(p.uniTotal), 4));
             let unis = mapValues(p.unigrams); let ui = cellNew(0);
             while (cellGet(ui) < vecLen(unis)) {
-                let (ch, t, w) = vecGetOr(unis, cellGet(ui), (0, 0i64, 0.0));
+                let (ch, t, w) = vecGetOr(unis, cellGet(ui), (0, 0, 0.0));
                 bufPushByte(out, 9); bufPushStr(out, formatHexU16(ch)); bufPushByte(out, 58); bufPushStr(out, i64ToStr(t)); bufPushByte(out, 58); bufPushStr(out, fmtFloat(w, 4));
                 cellSet(ui, cellGet(ui) + 1)
             };
@@ -499,7 +499,7 @@ pub def personalWriteTo(p: PersonalContinuations, out: StringBuf): Void =
         };
         let rows = mapValues(p.rows); let ri = cellNew(0);
         while (cellGet(ri) < vecLen(rows)) {
-            let (key, row) = vecGetOr(rows, cellGet(ri), (0i64, countsNew()));
+            let (key, row) = vecGetOr(rows, cellGet(ri), (0, countsNew()));
             bufPushStr(out, "CONT\t"); bufPushStr(out, formatHexI64(key)); bufPushByte(out, 9); bufPushStr(out, i64ToStr(cellGet(row.tick))); bufPushByte(out, 9); bufPushStr(out, fmtFloat(cellGet(row.total), 4));
             let oi = cellNew(0);
             while (cellGet(oi) < 4) {
@@ -518,7 +518,7 @@ pub def personalWriteTo(p: PersonalContinuations, out: StringBuf): Void =
     }
 
 pub def personalToTsvString(p: PersonalContinuations): String = { let out = bufNew(); personalWriteTo(p, out); bufToString(out) }
-pub def personalLoadClock(p: PersonalContinuations, value: String): Void = match parseInt64(value) { Ok(t) if (t >= 0i64) -> cellSet(p.tick, maxI64(cellGet(p.tick), t)), _ -> () }
+pub def personalLoadClock(p: PersonalContinuations, value: String): Void = match parseInt64(value) { Ok(t) if (t >= 0) -> cellSet(p.tick, maxI64(cellGet(p.tick), t)), _ -> () }
 pub def personalLoadModel(p: PersonalContinuations, value: String): Void = cellSet(p.stateModel, parseHexI64(value))
 
 def splitOnceByte(s: String, sep: Int): Option (String, String) = {
@@ -530,14 +530,14 @@ def splitOnceByte(s: String, sep: Int): Option (String, String) = {
 
 pub def personalLoadUnigrams(p: PersonalContinuations, fields: Vec String): Void =
     if (vecLen(fields) >= 2) match (parseInt64(vecGetOr(fields, 0, "")), parseFloat(vecGetOr(fields, 1, ""))) {
-        (Ok(tick), Ok(total)) if (tick >= 0i64 && isFiniteFloat(total) && total >= 0.0) -> {
+        (Ok(tick), Ok(total)) if (tick >= 0 && isFiniteFloat(total) && total >= 0.0) -> {
             cellSet(p.uniTick, maxI64(cellGet(p.uniTick), tick)); cellSet(p.uniTotal, total); cellSet(p.tick, maxI64(cellGet(p.tick), tick));
             let i = cellNew(2);
             while (cellGet(i) < vecLen(fields)) {
                 match splitOnceByte(vecGetOr(fields, cellGet(i), ""), 58) {
                     Some((chS, rest)) -> match splitOnceByte(rest, 58) {
                         Some((tS, wS)) -> match (parseHexU16(chS), parseInt64(tS), parseFloat(wS)) {
-                            (Some(ch), Ok(t), Ok(w)) if (isHan(ch) && t >= 0i64 && isFiniteFloat(w) && w > 0.0) -> uniMapInsert(p.unigrams, ch, t, w), _ -> (),
+                            (Some(ch), Ok(t), Ok(w)) if (isHan(ch) && t >= 0 && isFiniteFloat(w) && w > 0.0) -> uniMapInsert(p.unigrams, ch, t, w), _ -> (),
                         },
                         None -> (),
                     },
@@ -551,7 +551,7 @@ pub def personalLoadUnigrams(p: PersonalContinuations, fields: Vec String): Void
 
 pub def personalLoadRow(p: PersonalContinuations, fields: Vec String): Void =
     if (mapLen(p.rows) < 4096 && vecLen(fields) >= 3) match (parseHexI64(vecGetOr(fields, 0, "")), parseInt64(vecGetOr(fields, 1, "")), parseFloat(vecGetOr(fields, 2, ""))) {
-        (Some(key), Ok(tick), Ok(total)) if (key > 0i64 && key <= contextMask() && tick >= 0i64 && isFiniteFloat(total) && total > 0.0) -> {
+        (Some(key), Ok(tick), Ok(total)) if (key > 0 && key <= contextMask() && tick >= 0 && isFiniteFloat(total) && total > 0.0) -> {
             let row = countsNew(); cellSet(row.tick, tick); cellSet(row.total, total);
             let textSlot = cellNew(0); let stateSlot = cellNew(0); let valid = cellNew(true); let i = cellNew(3);
             while (cellGet(i) < vecLen(fields) && cellGet(valid)) {

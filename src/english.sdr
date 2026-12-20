@@ -11,13 +11,13 @@ use util.{Mmap, mmapOpen, mmapClose}
 use util.{minInt, vecSortBy, matchMagic8, letterToT9Num, hasUpperAscii, isAsciiLowerByte}
 
 pub def enFlagAbbr(): Int = 1
-def u32ToI64(v: Int): Int64 = intToI64(v) & ((1i64 << 32) - 1i64)
+def u32ToI64(v: Int): Int64 = intToI64(v) & ((1 << 32) - 1)
 
 pub def packT9Digits(digits: String): Option Int64 = {
     let n = strLen(digits);
     if (n < 2 || n > 12) None
     else {
-        let acc = cellNew(1i64); let ok = cellNew(true); let i = cellNew(0);
+        let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
             let b = strByteAt(digits, cellGet(i));
             if (b < 50 || b > 57) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48));
@@ -31,7 +31,7 @@ pub def packWordToT9Key(word: String): Option Int64 = {
     let n = strLen(word);
     if (n < 2 || n > 12) None
     else {
-        let acc = cellNew(1i64); let ok = cellNew(true); let i = cellNew(0);
+        let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
         while (cellGet(i) < n && cellGet(ok)) {
             let d = letterToT9Num(strByteAt(word, cellGet(i)));
             if (d == 0) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
@@ -89,7 +89,7 @@ def parseEnDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result EnDictView S
     else {
         let entryCount = ptrReadU32Le(ptr, 12); let entriesOff = ptrReadU32Le(ptr, 16); let strOff = ptrReadU32Le(ptr, 20);
         let strOff64 = u32ToI64(strOff);
-        if (u32ToI64(entriesOff) + u32ToI64(entryCount) * 16i64 > strOff64 || strOff64 > intToI64(byteLen)) Err("ENDICT01 truncated")
+        if (u32ToI64(entriesOff) + u32ToI64(entryCount) * 16 > strOff64 || strOff64 > intToI64(byteLen)) Err("ENDICT01 truncated")
         else Ok(MkEnDictView { mmap: m, ptr: ptr, byteLen: byteLen, entryCount: entryCount, entriesOff: entriesOff, strOff: strOff, t9Index: cellNew(None) })
     }
 

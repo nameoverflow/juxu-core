@@ -18,10 +18,10 @@ pub data BeamPath b { text: String, score: Float, boundaries: Vec b, state: Cell
 pub data EvictPolicy { fullAge: Int, top2Age: Int, top1Age: Int, checkpointStride: Int }
 
 pub concept BeamBoundary b {
-    boundaryKeys: b -> Int
-    boundaryTextBytes: b -> Int
-    boundaryCorrection: b -> CorrectionKind
-    boundaryDummy: Void -> b
+    def boundaryKeys(x: b): Int
+    def boundaryTextBytes(x: b): Int
+    def boundaryCorrection(x: b): CorrectionKind
+    def boundaryDummy(): b
 }
 
 pub def beamDummyPath(): BeamPath b =

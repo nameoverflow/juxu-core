@@ -26,7 +26,7 @@ use neural.{
 }
 
 def i64ToFloat(v: Int64): Float =
-    intToFloat(i64ToInt(v >>> 30)) * 1073741824.0 + intToFloat(i64ToInt(v & 1073741823i64))
+    intToFloat(i64ToInt(v >>> 30)) * 1073741824.0 + intToFloat(i64ToInt(v & 1073741823))
 
 def starterAt(i: Int): String = match i {
     0 -> "我", 1 -> "我们", 2 -> "不是", 3 -> "怎么", 4 -> "可以",
@@ -303,7 +303,7 @@ pub def predictNextWords(
                                         cellSet(emittedForC1, cellGet(emittedForC1) + 1);
                                         if (cellGet(emittedForC1) >= 2) cellSet(doneSec, true)
                                     },
-                                    Some(wt) if (!(wt < 50000i64 && tri12 < 1.0)) -> {
+                                    Some(wt) if (!(wt < 50000 && tri12 < 1.0)) -> {
                                         let rwkvW2 = match neuralOpt { Some((nv, st)) -> Some(neuralScorePhraseFast(nv, st, w2)), None -> None };
                                         if (!(isStandaloneCommonChar(c1) && tri12 == 0.0 && !optFloatGt(rwkvW2, -4.2))) {
                                             let comp3Bonus = match dictWordWeight(dictOpt, tripleToString(p1, c1, c2)) { Some(_) -> 1.40, None -> 0.0 };

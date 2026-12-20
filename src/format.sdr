@@ -13,7 +13,7 @@ pub def entryFlagSingleChar(): Int = 1
 pub def entryFlagExtRare(): Int = 2
 pub def entryFlagSymbol(): Int = 4
 
-def u32Mask64(): Int64 = (1i64 << 32) - 1i64
+def u32Mask64(): Int64 = (1 << 32) - 1
 def u32ToI64(v: Int): Int64 = intToI64(v) & u32Mask64()
 def readU32AsI64(ptr: Ptr, off: Int): Int64 = u32ToI64(ptrReadU32Le(ptr, off))
 def schemaIsWubi(id: Int): Bool = id == 86 || id == 98 || id == 6 || id == 2006
@@ -61,7 +61,7 @@ def parseDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result DictView Strin
             let entryCount = ptrReadU32Le(ptr, 16); let charCount = ptrReadU32Le(ptr, 20);
             let bucketsOff = ptrReadU32Le(ptr, 24); let entriesOff = ptrReadU32Le(ptr, 28);
             let charsOff = ptrReadU32Le(ptr, 32); let stringsOff = ptrReadU32Le(ptr, 36); let stringsLen = ptrReadU32Le(ptr, 40);
-            let bStride = if (isV3) 8i64 else 12i64; let eStride = if (isV3) 8i64 else 12i64; let cStride = if (isV3) 16i64 else 20i64;
+            let bStride = if (isV3) 8 else 12; let eStride = if (isV3) 8 else 12; let cStride = if (isV3) 16 else 20;
             let blen64 = intToI64(byteLen);
             if (u32ToI64(bucketsOff) + u32ToI64(bucketCount) * bStride > blen64
                 || u32ToI64(entriesOff) + u32ToI64(entryCount) * eStride > blen64
@@ -237,7 +237,7 @@ pub def bestContinuationPerLetter(d: DictView, prefix: String, includeRare: Bool
     }
 }
 
-def dummyDictEntry(): DictEntryRef = MkDictEntryRef { text: "", weight: 0i64, flags: 0, code: packedEmpty() }
+def dummyDictEntry(): DictEntryRef = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() }
 
 pub def lookupLongerPrefix(d: DictView, prefix: PackedCode, limit: Int, includeRare: Bool): Vec DictEntryRef =
     if (limit <= 0) vecNew()
@@ -271,7 +271,7 @@ pub def topPrefixEntries(d: DictView, prefix: PackedCode, limit: Int, includeRar
     if (limit <= 0) vecNew()
     else {
         let (loCode, hiCode) = packedPrefixRange(prefix); let bIdx = cellNew(lowerBoundBucket(d, loCode));
-        let best: Vec DictEntryRef = vecWithCap(limit + 1); let floorWt = cellNew(0i64);
+        let best: Vec DictEntryRef = vecWithCap(limit + 1); let floorWt = cellNew(0);
         let stop = cellNew(false); let dummy = dummyDictEntry();
         while (cellGet(bIdx) < d.bucketCount && !cellGet(stop)) {
             let (c, start, count) = bucketAt(d, cellGet(bIdx));
@@ -412,12 +412,12 @@ def parseAuxView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result AuxView String 
         let trigramCount = ptrReadU32Le(ptr, 48); let trigramOff = ptrReadU32Le(ptr, 52);
         let neuralOff = ptrReadU32Le(ptr, 56); let neuralLen = ptrReadU32Le(ptr, 60);
         let blen64 = intToI64(byteLen);
-        if (u32ToI64(pyBucketsOff) + u32ToI64(pyBucketCount) * 12i64 > blen64
-            || u32ToI64(pyItemsOff) + u32ToI64(pyItemCount) * 12i64 > blen64
-            || u32ToI64(bgOff) + u32ToI64(bigramCount) * 10i64 > blen64
+        if (u32ToI64(pyBucketsOff) + u32ToI64(pyBucketCount) * 12 > blen64
+            || u32ToI64(pyItemsOff) + u32ToI64(pyItemCount) * 12 > blen64
+            || u32ToI64(bgOff) + u32ToI64(bigramCount) * 10 > blen64
             || u32ToI64(poolOff) + u32ToI64(poolLen) > blen64
-            || u32ToI64(unigramOff) + u32ToI64(unigramCount) * 6i64 > blen64
-            || u32ToI64(trigramOff) + u32ToI64(trigramCount) * 8i64 > blen64
+            || u32ToI64(unigramOff) + u32ToI64(unigramCount) * 6 > blen64
+            || u32ToI64(trigramOff) + u32ToI64(trigramCount) * 8 > blen64
             || u32ToI64(neuralOff) + u32ToI64(neuralLen) > blen64) Err("truncated WBAUX003 section")
         else Ok(MkAuxView {
             mmap: m, ptr: ptr, byteLen: byteLen, pyBucketCount: pyBucketCount, pyItemCount: pyItemCount,
@@ -467,7 +467,7 @@ pub def lookupPinyin(a: AuxView, query: String, limit: Int): Vec PinyinReverseHi
                     cellSet(idx, cellGet(idx) + 1)
                 }
             };
-            vecStableSortBy(results, MkPinyinReverseHit { cp: 0, weight: 0i64, pinyin: "", exact: false }, (x: PinyinReverseHit, y: PinyinReverseHit) -> {
+            vecStableSortBy(results, MkPinyinReverseHit { cp: 0, weight: 0, pinyin: "", exact: false }, (x: PinyinReverseHit, y: PinyinReverseHit) -> {
                 let ex = if (x.exact) 1 else 0; let ey = if (y.exact) 1 else 0;
                 if (ex != ey) ey - ex else if (y.weight > x.weight) 1 else if (y.weight < x.weight) -1 else 0
             });
@@ -516,7 +516,7 @@ pub def lookupTrigram(a: AuxView, prev2Cp: Int, prev1Cp: Int, nextCp: Int): Floa
             let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2;
             let packed = ptrReadI64Le(a.ptr, a.trigramOff + mid * 8); let k48 = bitUshr64(packed, 16);
             if (k48 < targetKey48) cellSet(lo, mid + 1) else if (k48 > targetKey48) cellSet(hi, mid)
-            else { cellSet(ans, intToFloat(i64ToInt(packed & 65535i64)) / 256.0); cellSet(lo, cellGet(hi)) }
+            else { cellSet(ans, intToFloat(i64ToInt(packed & 65535)) / 256.0); cellSet(lo, cellGet(hi)) }
         };
         cellGet(ans)
     }
@@ -554,7 +554,7 @@ pub def trigramsAfter(a: AuxView, prev2Cp: Int, prev1Cp: Int): Vec NextCharBoost
         while (cellGet(idx) < a.trigramCount && !cellGet(stop)) {
             let packed = ptrReadI64Le(a.ptr, a.trigramOff + cellGet(idx) * 8); let k48 = bitUshr64(packed, 16);
             if (bitUshr64(k48, 16) != prefix32) cellSet(stop, true)
-            else { vecPush(out, MkNextCharBoost { cp: i64ToInt(k48 & 65535i64), boost: intToFloat(i64ToInt(packed & 65535i64)) / 256.0 }); cellSet(idx, cellGet(idx) + 1) }
+            else { vecPush(out, MkNextCharBoost { cp: i64ToInt(k48 & 65535), boost: intToFloat(i64ToInt(packed & 65535)) / 256.0 }); cellSet(idx, cellGet(idx) + 1) }
         };
         out
     }
