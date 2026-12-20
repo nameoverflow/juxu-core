@@ -131,6 +131,7 @@ use spaceless.{
     SpacelessDecoder, MkSpacelessDecoder, Boundary, MkBoundary, Segment, MkSegment,
     SpacelessPath, StablePrefix, SpacelessStream,
     pathTailStart, pathSegments, pathCorrectionHint, pathCodeSegments,
+    pathHasLatin, pathTotalShortPen,
     streamNew, streamClear, streamTrimMemory, streamLiveStateCount,
     streamPaths, streamBestState, streamPreview, streamSegmentedCode,
     streamTakeStablePrefix, streamUpdate,
@@ -2025,7 +2026,8 @@ def finishReturnRawCode(eng: JuxuEngine, timestampMs: Int64): EngineOutput = {
     let inEnDict = match enLookupExact(cellGet(eng.englishDict), strToLowerAscii(raw)) { Some(_) -> true, None -> false };
     userStoreBeginCommitUndo(user, timestampMs, cellGet(eng.lastCommitted), cloneIntVec(eng.recentContext));
     cellSet(eng.lastContUndo, None);
-    userStoreRecordEnglishWordFromReturn(user, raw, inEnDict, !engineIsPinyinMode(eng));
+    let shapeMaxLen = if (engineIsPinyinMode(eng)) 0 else schemaMaxCodeLen(cellGet(eng.config).schema);
+    userStoreRecordEnglishWordFromReturn(user, raw, inEnDict, shapeMaxLen);
     engineClearComposition(eng); userStoreBreakSingleBurst(user);
     match cellGet(eng.neuralView) { Some(nv) -> neuralTrackerCommitCjkStr(cellGet(eng.neuralTracker), nv, raw), None -> () };
     cellSet(eng.lastCommitted, raw); vecClear(eng.recentContext);
@@ -2236,13 +2238,34 @@ def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
     let dummyPath: SpacelessPath = beamDummyPath();
     let paths: Vec SpacelessPath = vecWithCap(vecLen(rawPaths)); let rpi = cellNew(0);
     while (cellGet(rpi) < vecLen(rawPaths)) { vecPush(paths, vecGetOr(rawPaths, cellGet(rpi), dummyPath)); cellSet(rpi, cellGet(rpi) + 1) };
+    // Prevent Chinese-internal `strictShortcode` penalty from leaking into Chinese-vs-English ranking.
+    if (vecLen(paths) >= 2) {
+        let p0 = vecGetOr(paths, 0, dummyPath);
+        if (pathHasLatin(p0)) {
+            let bestZhIdx = cellNew(-1); let bestZhUnpen = cellNew(p0.score); let zi = cellNew(1);
+            while (cellGet(zi) < vecLen(paths)) {
+                let p = vecGetOr(paths, cellGet(zi), dummyPath);
+                if (!pathHasLatin(p)) {
+                    let unpen = p.score + pathTotalShortPen(p);
+                    if (unpen > cellGet(bestZhUnpen)) { cellSet(bestZhUnpen, unpen); cellSet(bestZhIdx, cellGet(zi)) }
+                };
+                cellSet(zi, cellGet(zi) + 1)
+            };
+            let zIdx = cellGet(bestZhIdx);
+            if (zIdx > 0) {
+                let promoted = vecGetOr(paths, zIdx, dummyPath); let k = cellNew(zIdx);
+                while (cellGet(k) > 0) { let cur = cellGet(k); vecSet(paths, cur, vecGetOr(paths, cur - 1, dummyPath)); cellSet(k, cur - 1) };
+                vecSet(paths, 0, promoted)
+            }
+        }
+    };
     if (rawLen > 0 && rawLen <= schemaMaxCodeLen(cellGet(eng.config).schema) && vecLen(paths) >= 2) {
         let p0 = vecGetOr(paths, 0, dummyPath);
         if (vecLen(p0.boundaries) >= 2) {
             let bestSingleIdx = cellNew(-1); let bestSingleScore = cellNew(-1.0e30); let si = cellNew(1);
             while (cellGet(si) < vecLen(paths)) {
                 let p = vecGetOr(paths, cellGet(si), dummyPath);
-                if (vecLen(p.boundaries) == 1 && strLen(pathCorrectionHint(p, rawLen)) == 0 && p.score > cellGet(bestSingleScore)) {
+                if (vecLen(p.boundaries) == 1 && !pathHasLatin(p) && strLen(pathCorrectionHint(p, rawLen)) == 0 && p.score > cellGet(bestSingleScore)) {
                     cellSet(bestSingleScore, p.score); cellSet(bestSingleIdx, cellGet(si))
                 };
                 cellSet(si, cellGet(si) + 1)
@@ -2455,7 +2478,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
         let nb = vecLen(p0.boundaries);
         if (nb >= 2) {
             let spans: Vec SentenceBoundarySpan = vecWithCap(nb);
-            let dummyB = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact };
+            let dummyB = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact, shortPen: 0.0 };
             let bi = cellNew(0);
             while (cellGet(bi) < nb) {
                 let b = vecGetOr(p0.boundaries, cellGet(bi), dummyB);

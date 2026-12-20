@@ -3,6 +3,7 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecWithCap, vecPush}
+use sys.gc.{pin, deref, unpin, isValid, trim as gcTrimNow}
 use juxu_core.{
     JuxuEngine, InputEvent, TouchKeyOffset, MkTouchKeyOffset,
     SchemaDict, PinyinDict, EnglishDict, EmojiTable, AuxModel, Toml, Json,
@@ -24,64 +25,64 @@ use juxu_core.{
     predictNext, predictionsToJson, drainEvalLogJsonl as jcDrainEvalLogJsonl,
 }
 
-def getEngine(h: Int64): JuxuEngine = gcHandleGet(h)
+def getEngine(h: GCHandle JuxuEngine): JuxuEngine = deref(h)
 def okToInt(r: Result a e): Int = match r { Ok(_) -> 1, Err(_) -> 0 }
 def boolToInt(b: Bool): Int = if (b) 1 else 0
-def stepJson(h: Int64, ev: InputEvent): String =
-    if (h == 0i64) "{}" else { let eng = getEngine(h); snapshotToJson(eng, step(eng, ev)) }
+def stepJson(h: GCHandle JuxuEngine, ev: InputEvent): String =
+    if (!isValid(h)) "{}" else { let eng = getEngine(h); snapshotToJson(eng, step(eng, ev)) }
 
-pub def engineNewHandle(): Int64 = gcHandleNew(engineNew())
-pub def engineFreeHandle(h: Int64): Void = if (h != 0i64) gcHandleFree(h)
+pub def engineNewHandle(): GCHandle JuxuEngine = pin(engineNew())
+pub def engineFreeHandle(h: GCHandle JuxuEngine): Void = if (isValid(h)) unpin(h)
 
-pub def loadDictMmap(h: Int64, sId: Int, path: String): Int =
-    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), SchemaDict(schemaFromId(sId)), path))
-pub def loadPinyinDictMmap(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), PinyinDict, path))
-pub def loadEnglishDictMmap(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), EnglishDict, path))
-pub def loadEmojiTableMmap(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), EmojiTable, path))
-pub def loadAuxMmap(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(loadDict(getEngine(h), AuxModel, path))
-pub def retainOnlySchemaDict(h: Int64, sId: Int): Void =
-    if (h != 0i64) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId))
-pub def hasActiveDict(h: Int64): Int =
-    if (h == 0i64) 0 else boolToInt(jcHasActiveDict(getEngine(h)))
+pub def loadDictMmap(h: GCHandle JuxuEngine, sId: Int, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(loadDict(getEngine(h), SchemaDict(schemaFromId(sId)), path))
+pub def loadPinyinDictMmap(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(loadDict(getEngine(h), PinyinDict, path))
+pub def loadEnglishDictMmap(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(loadDict(getEngine(h), EnglishDict, path))
+pub def loadEmojiTableMmap(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(loadDict(getEngine(h), EmojiTable, path))
+pub def loadAuxMmap(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(loadDict(getEngine(h), AuxModel, path))
+pub def retainOnlySchemaDict(h: GCHandle JuxuEngine, sId: Int): Void =
+    if (isValid(h)) jcRetainOnlySchemaDict(getEngine(h), schemaFromId(sId))
+pub def hasActiveDict(h: GCHandle JuxuEngine): Int =
+    if (!isValid(h)) 0 else boolToInt(jcHasActiveDict(getEngine(h)))
 
-pub def loadConfig(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(jcLoadConfig(getEngine(h), path))
-pub def saveConfig(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(jcSaveConfig(getEngine(h), path))
-pub def setConfigToml(h: Int64, tomlStr: String): Void =
-    if (h != 0i64) applyConfig(getEngine(h), Toml, tomlStr)
-pub def getConfigToml(h: Int64): String =
-    if (h == 0i64) "" else exportConfig(getEngine(h), Toml)
-pub def setConfigJson(h: Int64, jsonStr: String): Void =
-    if (h != 0i64) applyConfig(getEngine(h), Json, jsonStr)
-pub def getConfigJson(h: Int64): String =
-    if (h == 0i64) "{}" else exportConfig(getEngine(h), Json)
+pub def loadConfig(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(jcLoadConfig(getEngine(h), path))
+pub def saveConfig(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(jcSaveConfig(getEngine(h), path))
+pub def setConfigToml(h: GCHandle JuxuEngine, tomlStr: String): Void =
+    if (isValid(h)) applyConfig(getEngine(h), Toml, tomlStr)
+pub def getConfigToml(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "" else exportConfig(getEngine(h), Toml)
+pub def setConfigJson(h: GCHandle JuxuEngine, jsonStr: String): Void =
+    if (isValid(h)) applyConfig(getEngine(h), Json, jsonStr)
+pub def getConfigJson(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "{}" else exportConfig(getEngine(h), Json)
 pub def tomlToJson(tomlStr: String): String = convertConfig(Toml, Json, tomlStr)
 pub def jsonToToml(jsonStr: String): String = convertConfig(Json, Toml, jsonStr)
 
-pub def loadUserData(h: Int64, path: String): Int =
-    if (h == 0i64) 0 else okToInt(jcLoadUserData(getEngine(h), path))
-pub def importUserDataTsv(h: Int64, tsvStr: String): Int =
-    if (h == 0i64) 0 else { jcImportUserDataTsv(getEngine(h), tsvStr); 1 }
-pub def userDataSeq(h: Int64): Int64 =
-    if (h == 0i64) 0i64 else jcUserDataSeq(getEngine(h))
-pub def exportUserDataTsv(h: Int64): String =
-    if (h == 0i64) "" else jcExportUserDataTsv(getEngine(h))
-pub def isUserDirty(h: Int64): Int =
-    if (h == 0i64) 0 else boolToInt(jcIsUserDirty(getEngine(h)))
-pub def addUserPhrase(h: Int64, phrase: String): String =
-    if (h == 0i64) "" else match jcAddUserPhrase(getEngine(h), phrase) { Some(c) -> c, None -> "" }
-pub def removeUserPhrase(h: Int64, phrase: String): Int =
-    if (h == 0i64) 0 else boolToInt(jcRemoveUserPhrase(getEngine(h), phrase))
-pub def listUserPhrasesJson(h: Int64): String =
-    if (h == 0i64) "[]" else userPhrasesToJson(listUserPhrases(getEngine(h)))
+pub def loadUserData(h: GCHandle JuxuEngine, path: String): Int =
+    if (!isValid(h)) 0 else okToInt(jcLoadUserData(getEngine(h), path))
+pub def importUserDataTsv(h: GCHandle JuxuEngine, tsvStr: String): Int =
+    if (!isValid(h)) 0 else { jcImportUserDataTsv(getEngine(h), tsvStr); 1 }
+pub def userDataSeq(h: GCHandle JuxuEngine): Int64 =
+    if (!isValid(h)) 0i64 else jcUserDataSeq(getEngine(h))
+pub def exportUserDataTsv(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "" else jcExportUserDataTsv(getEngine(h))
+pub def isUserDirty(h: GCHandle JuxuEngine): Int =
+    if (!isValid(h)) 0 else boolToInt(jcIsUserDirty(getEngine(h)))
+pub def addUserPhrase(h: GCHandle JuxuEngine, phrase: String): String =
+    if (!isValid(h)) "" else match jcAddUserPhrase(getEngine(h), phrase) { Some(c) -> c, None -> "" }
+pub def removeUserPhrase(h: GCHandle JuxuEngine, phrase: String): Int =
+    if (!isValid(h)) 0 else boolToInt(jcRemoveUserPhrase(getEngine(h), phrase))
+pub def listUserPhrasesJson(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "[]" else userPhrasesToJson(listUserPhrases(getEngine(h)))
 
-pub def getSchema(h: Int64): Int = if (h == 0i64) 86 else schemaId(jcGetSchema(getEngine(h)))
-pub def toggleAsciiJson(h: Int64): String = stepJson(h, ToggleAscii)
+pub def getSchema(h: GCHandle JuxuEngine): Int = if (!isValid(h)) 86 else schemaId(jcGetSchema(getEngine(h)))
+pub def toggleAsciiJson(h: GCHandle JuxuEngine): String = stepJson(h, ToggleAscii)
 
 def readPairsF32(ptrOpt: Option Ptr, count: Int): Option (Vec (Float, Float)) =
     match ptrOpt {
@@ -98,16 +99,16 @@ def readPairsF32(ptrOpt: Option Ptr, count: Int): Option (Vec (Float, Float)) =
         },
     }
 
-pub def setKeyLayout(h: Int64, centersXy52: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
-    if (h != 0i64) jcSetKeyLayout(getEngine(h), readPairsF32(centersXy52, 26), ox, oy, px, py)
+pub def setKeyLayout(h: GCHandle JuxuEngine, centersXy52: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
+    if (isValid(h)) jcSetKeyLayout(getEngine(h), readPairsF32(centersXy52, 26), ox, oy, px, py)
 
-pub def setT9Layout(h: Int64, centersXy16: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
-    if (h != 0i64) jcSetT9Layout(getEngine(h), readPairsF32(centersXy16, 8), ox, oy, px, py)
+pub def setT9Layout(h: GCHandle JuxuEngine, centersXy16: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
+    if (isValid(h)) jcSetT9Layout(getEngine(h), readPairsF32(centersXy16, 8), ox, oy, px, py)
 
-pub def resetTouchProfile(h: Int64): Void = if (h != 0i64) jcResetTouchProfile(getEngine(h))
+pub def resetTouchProfile(h: GCHandle JuxuEngine): Void = if (isValid(h)) jcResetTouchProfile(getEngine(h))
 
-pub def setTouchProfile(h: Int64, offsetsXy52Opt: Option Ptr, counts26Opt: Option Ptr): Void =
-    if (h != 0i64) match (offsetsXy52Opt, counts26Opt) {
+pub def setTouchProfile(h: GCHandle JuxuEngine, offsetsXy52Opt: Option Ptr, counts26Opt: Option Ptr): Void =
+    if (isValid(h)) match (offsetsXy52Opt, counts26Opt) {
         (Some(o), Some(c)) -> {
             let offsets: Vec TouchKeyOffset = vecWithCap(26);
             let i = cellNew(0);
@@ -125,38 +126,38 @@ pub def setTouchProfile(h: Int64, offsetsXy52Opt: Option Ptr, counts26Opt: Optio
         _ -> (),
     }
 
-pub def touchProfileJson(h: Int64): String =
-    if (h == 0i64) "[]" else touchProfileToJson(touchProfile(getEngine(h)))
+pub def touchProfileJson(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "[]" else touchProfileToJson(touchProfile(getEngine(h)))
 
-pub def clearComposition(h: Int64): Void = if (h != 0i64) clear(getEngine(h))
-pub def trimMemory(h: Int64): Void = if (h != 0i64) jcTrimMemory(getEngine(h)) else gcTrim()
-pub def abandonComposition(h: Int64, ts: Int64): Void = if (h != 0i64) abandon(getEngine(h), ts)
-pub def notifyPostCommitBackspace(h: Int64, ts: Int64): Void =
-    if (h != 0i64) jcNotifyPostCommitBackspace(getEngine(h), ts)
-pub def commitPendingJson(h: Int64, ts: Int64): String = stepJson(h, CommitPending(ts))
-pub def resetQuoteState(h: Int64): Void = if (h != 0i64) jcResetQuoteState(getEngine(h))
+pub def clearComposition(h: GCHandle JuxuEngine): Void = if (isValid(h)) clear(getEngine(h))
+pub def trimMemory(h: GCHandle JuxuEngine): Void = if (isValid(h)) jcTrimMemory(getEngine(h)) else gcTrimNow()
+pub def abandonComposition(h: GCHandle JuxuEngine, ts: Int64): Void = if (isValid(h)) abandon(getEngine(h), ts)
+pub def notifyPostCommitBackspace(h: GCHandle JuxuEngine, ts: Int64): Void =
+    if (isValid(h)) jcNotifyPostCommitBackspace(getEngine(h), ts)
+pub def commitPendingJson(h: GCHandle JuxuEngine, ts: Int64): String = stepJson(h, CommitPending(ts))
+pub def resetQuoteState(h: GCHandle JuxuEngine): Void = if (isValid(h)) jcResetQuoteState(getEngine(h))
 
-pub def handleKeyJson(h: Int64, kc: Int, u: Int, cmd: Int, ts: Int64): String =
+pub def handleKeyJson(h: GCHandle JuxuEngine, kc: Int, u: Int, cmd: Int, ts: Int64): String =
     stepJson(h, keyRaw(kc, u, cmd != 0, ts))
-pub def pushTouchJson(h: Int64, ch: Int, x: Float, y: Float, norm: Int, ts: Int64): String =
+pub def pushTouchJson(h: GCHandle JuxuEngine, ch: Int, x: Float, y: Float, norm: Int, ts: Int64): String =
     stepJson(h, Touch { ascii: ch, x: x, y: y, normalized: norm != 0, atMs: ts })
-pub def pushT9TouchJson(h: Int64, d: Int, x: Float, y: Float, norm: Int, ts: Int64): String =
+pub def pushT9TouchJson(h: GCHandle JuxuEngine, d: Int, x: Float, y: Float, norm: Int, ts: Int64): String =
     stepJson(h, T9Touch { digit: d, x: x, y: y, normalized: norm != 0, atMs: ts })
-pub def lockT9SyllableJson(h: Int64, syl: String): String = stepJson(h, LockT9Syllable(syl))
-pub def selectCandidateJson(h: Int64, idx: Int, ts: Int64): String =
+pub def lockT9SyllableJson(h: GCHandle JuxuEngine, syl: String): String = stepJson(h, LockT9Syllable(syl))
+pub def selectCandidateJson(h: GCHandle JuxuEngine, idx: Int, ts: Int64): String =
     stepJson(h, SelectPage { index: idx, atMs: ts })
-pub def selectAbsCandidateJson(h: Int64, idx: Int, ts: Int64): String =
+pub def selectAbsCandidateJson(h: GCHandle JuxuEngine, idx: Int, ts: Int64): String =
     stepJson(h, SelectAbs { index: idx, atMs: ts })
-pub def allCandidatesJson(h: Int64, maxCount: Int): String =
-    if (h == 0i64) "[]" else candidatesToJson(allCandidates(getEngine(h), maxCount))
-pub def pageTurnJson(h: Int64, delta: Int): String =
+pub def allCandidatesJson(h: GCHandle JuxuEngine, maxCount: Int): String =
+    if (!isValid(h)) "[]" else candidatesToJson(allCandidates(getEngine(h), maxCount))
+pub def pageTurnJson(h: GCHandle JuxuEngine, delta: Int): String =
     stepJson(h, TurnPage(if (delta < 0) PagePrev else PageNext))
-pub def stateJson(h: Int64): String =
-    if (h == 0i64) "{}" else { let eng = getEngine(h); snapshotToJson(eng, state(eng)) }
-pub def setContext(h: Int64, ctx: String): Void = if (h != 0i64) jcSetContext(getEngine(h), ctx)
-pub def acceptPrediction(h: Int64, text: String, ts: Int64): Void =
-    if (h != 0i64) jcAcceptPrediction(getEngine(h), text, ts)
-pub def predictNextJson(h: Int64, maxCount: Int): String =
-    if (h == 0i64) "[]" else predictionsToJson(predictNext(getEngine(h), maxCount))
-pub def drainEvalLogJsonl(h: Int64): String =
-    if (h == 0i64) "" else jcDrainEvalLogJsonl(getEngine(h))
+pub def stateJson(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "{}" else { let eng = getEngine(h); snapshotToJson(eng, state(eng)) }
+pub def setContext(h: GCHandle JuxuEngine, ctx: String): Void = if (isValid(h)) jcSetContext(getEngine(h), ctx)
+pub def acceptPrediction(h: GCHandle JuxuEngine, text: String, ts: Int64): Void =
+    if (isValid(h)) jcAcceptPrediction(getEngine(h), text, ts)
+pub def predictNextJson(h: GCHandle JuxuEngine, maxCount: Int): String =
+    if (!isValid(h)) "[]" else predictionsToJson(predictNext(getEngine(h), maxCount))
+pub def drainEvalLogJsonl(h: GCHandle JuxuEngine): String =
+    if (!isValid(h)) "" else jcDrainEvalLogJsonl(getEngine(h))

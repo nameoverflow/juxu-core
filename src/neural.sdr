@@ -1382,7 +1382,7 @@ pub def neuralEstimateLatinLogp(nv: NeuralView, state: RwkvState, word: String):
             let lp0 = neuralScoreNextToken(nv, state, vecGetOr(toks, 0, tokUnk()));
             if (tLen == 1) lp0
             else {
-                let bareEst = lp0 - 1.05 * intToFloat(tLen - 1);
+                let bareEst = lp0 - 3.0 * intToFloat(tLen - 1);
                 if (strByteAt(word, 0) != 32 && asciiTrieHasLeadingSpaceVocab(trie)) {
                     let spBytes: Vec Int = vecNew();
                     vecPush(spBytes, 32);
@@ -1398,7 +1398,7 @@ pub def neuralEstimateLatinLogp(nv: NeuralView, state: RwkvState, word: String):
                         let sp0 = vecGetOr(spToks, 0, tokUnk());
                         if (sp0 != arrayGet(trie.singleAscii, 0)) {
                             let spLp0 = neuralScoreNextToken(nv, state, sp0);
-                            let spEst = spLp0 - 1.05 * intToFloat(spLen - 1);
+                            let spEst = spLp0 - 3.0 * intToFloat(spLen - 1);
                             if (spEst > bareEst) spEst else bareEst
                         } else bareEst
                     } else bareEst
@@ -1411,19 +1411,17 @@ def evalTokenSeq(nv: NeuralView, baseState: RwkvState, seq: Vec Int, computeMtp:
     let s = rwkvStateClone(baseState);
     let n = vecLen(seq);
     let last = n - 1;
-    let l0 = cellNew(0.0);
-    let lrest = cellNew(0.0);
+    let tot = cellNew(0.0);
     let i = cellNew(0);
     while (cellGet(i) < n) {
         let iv = cellGet(i);
         let tk = vecGetOr(seq, iv, tokUnk());
         let slp = neuralScoreNextToken(nv, s, tk);
-        if (iv == 0) cellSet(l0, slp) else cellSet(lrest, cellGet(lrest) + slp);
+        cellSet(tot, cellGet(tot) + slp);
         neuralStepTokenHeads(nv, tk, s, computeMtp && iv == last);
         cellSet(i, iv + 1)
     };
-    let tot = if (n == 1) cellGet(l0) else cellGet(l0) + 0.35 * cellGet(lrest);
-    (tot, s)
+    (cellGet(tot), s)
 }
 
 pub def neuralScoreAndStepLatin(

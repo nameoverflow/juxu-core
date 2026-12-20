@@ -5,6 +5,7 @@
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr}
 use std.math.{log}
+use util.{minFloat}
 use english.{
     EnDictView, EnMorphHit,
     lookupExact as enLookupExact,
@@ -201,6 +202,28 @@ pub def latinLookupUpperAnchored(
     (isKnown, weight)
 }
 
+/// Unified Chinese->English mode-switch priors (nats) shared across Pinyin and all shape schemas:
+/// - `latinSwitchPrior()` (3.4): when a valid native parse exists (always true in dense shape-code
+///   Spaceless; true in Pinyin when `exactPy == true`), corresponding to ~3.3% cold lowercase switch odds.
+/// - `latinUncontestedSwitchPrior()` (1.5): in phonotactically sparse Pinyin when NO exact full
+///   syllable parse exists (`exactPy == false`), so exact English (`bug`, `ID`) beats truncated
+///   single-consonant initial abbreviations (`bu+g`, `dei+d`).
+pub def latinSwitchPrior(): Float = 3.4
+pub def latinUncontestedSwitchPrior(): Float = 1.5
+
+/// Empirical Bayes unigram log-probability floor for 1-shot user-learned English words:
+///   log P_mix(w | ctx) = max(log P_RWKV(w | ctx), latinUserLogpFloor(cnt))
+/// Rescues OOV personal words (`juxu`, `sidra`) without additively inflating already-in-vocab short words.
+pub def latinUserLogpFloor(userCnt: Int): Float = {
+    let safeCnt = if (userCnt < 1) 1 else userCnt;
+    let boost = minFloat(0.5 * log(intToFloat(safeCnt)), 1.5);
+    -9.5 + boost
+}
+
+/// Explicit-anchor (uppercase / `'quoted'`) OOV log-probability floor so explicit English intent
+/// never loses to Chinese due to base-model OOV tokenization.
+pub def latinExplicitAnchorFloor(): Float = -8.0
+
 /// Unified scored Latin edge shared by both Pinyin and Spaceless decoders.
 pub data LatinScoredEdge {
     MkLatinScoredEdge {
@@ -209,10 +232,15 @@ pub data LatinScoredEdge {
         isOov: Bool,
         isExplicitUpper: Bool,
         score: Float,
+        minLogpFloor: Float,
     }
 }
 
-/// Score a lowercase/mixed-case (or `'word'` quoted) Latin span using one unified probability-aligned formula.
+/// Score a lowercase/mixed-case (or `'word'` quoted) Latin span using one unified generative law:
+///   total = nativeKeyGauge * len - switchPrior + max(log P_RWKV_1.0x(w | ctx), minLogpFloor)
+/// `nativeKeyGauge` aligns only the per-key baseline gauge with the native lattice
+/// (`0.0` in shape-code Spaceless, `1.35` in Pinyin/Shuangpin to match `SylMatchFull`),
+/// giving zero relative length subsidy in every schema.
 pub def latinScoreKnownOrOov(
     english: EnDictView,
     user: UserStore,
@@ -222,26 +250,20 @@ pub def latinScoreKnownOrOov(
     hasLeadApos: Bool,
     hasTrailApos: Bool,
     conflictsWithNative: Bool,
-    lenSlope: Float,
-    freqScale: Float,
-    userBaseBonus: Float,
-    userLogScale: Float,
-    conflictSwitchCost: Float,
-    cleanSwitchCost: Float,
-    upperSwitchCost: Float,
+    nativeKeyGauge: Float,
     allowOov: Bool,
     oovMinLen: Int,
-    oovLenSlope: Float,
-    oovBaseCost: Float,
 ): Option LatinScoredEdge = {
     let l = strLen(lower);
+    let gauge = nativeKeyGauge * intToFloat(l);
     if (hasLeadApos && hasTrailApos && l >= 1) {
         Some(MkLatinScoredEdge {
             display: rawSlice,
             weight: 60000,
             isOov: false,
             isExplicitUpper: true,
-            score: 1.45 * intToFloat(l) + 4.5,
+            score: gauge,
+            minLogpFloor: latinExplicitAnchorFloor(),
         })
     } else if (l < 2) {
         None
@@ -249,24 +271,22 @@ pub def latinScoreKnownOrOov(
         let userHit = userStoreLookupEnglishExact(user, lower);
         let dictHit = enLookupWithMorphology(english, lower);
         match latinResolveKnownHit(rawSlice, userHit, dictHit, 48000, 54000, 1000) {
-            Some(hit) ->
-                if (!hasUpper && !hit.isUser && l == 2 && hit.weight < 48000) None
-                else {
-                    let freqNorm = intToFloat(hit.weight) / 65535.0;
-                    let userBonus = if (hit.isUser) userBaseBonus + userLogScale * log(intToFloat(hit.userCnt) + 1.0) else 0.0;
-                    let switchCost =
-                        if (hasUpper) upperSwitchCost
-                        else if (!conflictsWithNative) cleanSwitchCost
-                        else conflictSwitchCost;
-                    let sc = lenSlope * intToFloat(l) + freqScale * freqNorm + userBonus - switchCost;
-                    Some(MkLatinScoredEdge {
-                        display: hit.display,
-                        weight: hit.weight,
-                        isOov: false,
-                        isExplicitUpper: hasUpper,
-                        score: sc,
-                    })
-                },
+            Some(hit) -> {
+                let swPrior = if (hasUpper) 0.0
+                    else if (conflictsWithNative) latinSwitchPrior()
+                    else latinUncontestedSwitchPrior();
+                let floor = if (hasUpper) latinExplicitAnchorFloor()
+                    else if (hit.isUser) latinUserLogpFloor(hit.userCnt)
+                    else -1.0e9;
+                Some(MkLatinScoredEdge {
+                    display: hit.display,
+                    weight: hit.weight,
+                    isOov: false,
+                    isExplicitUpper: hasUpper,
+                    score: gauge - swPrior,
+                    minLogpFloor: floor,
+                })
+            },
             None ->
                 if (!hasUpper && allowOov && l >= oovMinLen && l <= 10 && !conflictsWithNative && latinHasVowel(lower)) {
                     Some(MkLatinScoredEdge {
@@ -274,7 +294,8 @@ pub def latinScoreKnownOrOov(
                         weight: 18000,
                         isOov: true,
                         isExplicitUpper: false,
-                        score: oovLenSlope * intToFloat(l) - oovBaseCost,
+                        score: gauge - latinSwitchPrior(),
+                        minLogpFloor: -1.0e9,
                     })
                 } else None,
         }

@@ -68,6 +68,7 @@ use latin_edge.{
     isLatinVowelByte, latinAllAsciiAlpha, latinHasAsciiUpper, latinHasAsciiAlpha,
     latinHasVowel, latinShouldSkipMidUpper, latinLookupUpperAnchored,
     latinScoreKnownOrOov, MkLatinScoredEdge,
+    latinSwitchPrior, latinUserLogpFloor, latinExplicitAnchorFloor,
     SentenceBoundarySpan, MkSentenceBoundarySpan,
     SentenceEscapeItem, MkSentenceEscapeItem,
     collectLongSentencePrefixes, collectSentenceEnglishEscapes,
@@ -202,6 +203,7 @@ pub data SylMatch {
         weight: Int,
         isOov: Bool,
         isExplicitUpper: Bool,
+        minLogpFloor: Float,
     },
 }
 
@@ -219,8 +221,8 @@ def sylMatchEq(a: SylMatch, b: SylMatch): Bool =
             SylMatchPrefix(p2) -> p1 == p2,
             _ -> false,
         },
-        SylMatchLatin { display: disp1, weight: w1, isOov: o1, isExplicitUpper: u1 } -> match b {
-            SylMatchLatin { display: disp2, weight: w2, isOov: o2, isExplicitUpper: u2 } ->
+        SylMatchLatin { display: disp1, weight: w1, isOov: o1, isExplicitUpper: u1, minLogpFloor: _ } -> match b {
+            SylMatchLatin { display: disp2, weight: w2, isOov: o2, isExplicitUpper: u2, minLogpFloor: _ } ->
                 disp1 == disp2 && w1 == w2 && o1 == o2 && u1 == u2,
             _ -> false,
         },
@@ -246,7 +248,7 @@ def isSylMatchPrefix(s: SylMatch): Bool =
 
 def isSylMatchLatin(s: SylMatch): Bool =
     match s {
-        SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _ } -> true,
+        SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> true,
         _ -> false,
     }
 
@@ -714,8 +716,8 @@ def initEdgesByEnd(n: Int): Vec (Vec LatticeEdge) = {
 def pushEdge(edgesByEnd: Vec (Vec LatticeEdge), st: Int, en: Int, syl: SylMatch, spLp: Float, kc: Float, corr: CorrectionKind, disp: String): Void =
     vecPush(vecGetOr(edgesByEnd, en, vecNew()), MkLatticeEdge { start: st, end: en, syl: syl, spatialLogp: spLp, kindCost: kc, correction: corr, displaySyl: disp })
 
-def pushLatinEdge(edgesByEnd: Vec (Vec LatticeEdge), st: Int, en: Int, disp: String, wt: Int, oov: Bool, upper: Bool, kc: Float): Void =
-    pushEdge(edgesByEnd, st, en, SylMatchLatin { display: disp, weight: wt, isOov: oov, isExplicitUpper: upper }, 0.0, kc, Exact, disp)
+def pushLatinEdge(edgesByEnd: Vec (Vec LatticeEdge), st: Int, en: Int, disp: String, wt: Int, oov: Bool, upper: Bool, kc: Float, minFloor: Float): Void =
+    pushEdge(edgesByEnd, st, en, SylMatchLatin { display: disp, weight: wt, isOov: oov, isExplicitUpper: upper, minLogpFloor: minFloor }, 0.0, kc, Exact, disp)
 
 def addLatinLatticeEdges(
     observations: Vec KeyObs,
@@ -780,9 +782,8 @@ def addLatinLatticeEdges(
                             if (!badMidCaps && !badAcronymTail) {
                                 let (isKnown, weight) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
                                 if (isKnown || actualEnd == n || l >= 2) {
-                                    let wNorm = clampFloat((intToFloat(weight) - 36000.0) / 24000.0, 0.0, 1.0);
-                                    let kc = 1.25 * intToFloat(l) + 2.6 + 1.2 * wNorm + (if (hasTrailApos) 1.0 else 0.0);
-                                    pushLatinEdge(edgesByEnd, st, actualEnd, rawSlice, weight, !isKnown, true, kc)
+                                    let kc = 1.35 * intToFloat(l) + (if (hasTrailApos) 1.0 else 0.0);
+                                    pushLatinEdge(edgesByEnd, st, actualEnd, rawSlice, weight, !isKnown, true, kc, latinExplicitAnchorFloor())
                                 }
                             }
                         } else {
@@ -790,10 +791,9 @@ def addLatinLatticeEdges(
                             match latinScoreKnownOrOov(
                                 decoder.english, decoder.user, rawSlice, lower, hasUpper,
                                 hasLeadApos, hasTrailApos, exactPy,
-                                1.05, 1.8, 2.2, 0.35, 4.2, 1.6, -2.2,
-                                true, if (isShuangpin) 4 else 3, if (isShuangpin) 0.40 else 0.45, 2.6,
+                                1.35, true, if (isShuangpin) 4 else 3,
                             ) {
-                                Some(se) -> pushLatinEdge(edgesByEnd, st, actualEnd, se.display, se.weight, se.isOov, se.isExplicitUpper, se.score),
+                                Some(se) -> pushLatinEdge(edgesByEnd, st, actualEnd, se.display, se.weight, se.isOov, se.isExplicitUpper, se.score, se.minLogpFloor),
                                 None -> (),
                             }
                         }
@@ -1277,8 +1277,8 @@ def buildT9Lattice(observations: Vec KeyObs, t9LockedSyls: Vec (Int, String), de
                                 if (!mapContains(seenT9En, dispLow)) {
                                     mapInsert(seenT9En, dispLow, true);
                                     let w = minInt(54000 + minInt(ucnt, 10) * 1000, 65535);
-                                    let kc = 1.15 * intToFloat(l) + (if (cellGet(hadExactFull)) -3.0 else -0.8) + 0.35 * log(intToFloat(ucnt) + 1.0);
-                                    pushEdge(edgesByEnd, st, actualEnd, SylMatchLatin { display: disp, weight: w, isOov: false, isExplicitUpper: false }, exactLpVal, kc, Exact, disp)
+                                    let kc = 1.35 * intToFloat(l) - latinSwitchPrior();
+                                    pushEdge(edgesByEnd, st, actualEnd, SylMatchLatin { display: disp, weight: w, isOov: false, isExplicitUpper: false, minLogpFloor: latinUserLogpFloor(ucnt) }, exactLpVal, kc, Exact, disp)
                                 };
                                 cellSet(ui, cellGet(ui) + 1)
                             };
@@ -1287,8 +1287,8 @@ def buildT9Lattice(observations: Vec KeyObs, t9LockedSyls: Vec (Int, String), de
                                 let e = vecGetOr(dHits, cellGet(di), dummyEn);
                                 if (!mapContains(seenT9En, e.key)) {
                                     mapInsert(seenT9En, e.key, true);
-                                    let kc = 1.05 * intToFloat(l) + (if (cellGet(hadExactFull)) -4.6 else -1.6) + intToFloat(e.weight) / 65535.0;
-                                    pushEdge(edgesByEnd, st, actualEnd, SylMatchLatin { display: e.display, weight: e.weight, isOov: false, isExplicitUpper: false }, exactLpVal, kc, Exact, e.display)
+                                    let kc = 1.35 * intToFloat(l) - latinSwitchPrior();
+                                    pushEdge(edgesByEnd, st, actualEnd, SylMatchLatin { display: e.display, weight: e.weight, isOov: false, isExplicitUpper: false, minLogpFloor: -1.0e9 }, exactLpVal, kc, Exact, e.display)
                                 };
                                 cellSet(di, cellGet(di) + 1)
                             }
@@ -1322,11 +1322,11 @@ def edgeParentLimit(edge: LatticeEdge): Int = {
             else if (isExactCorr(edge.correction)) 6
             else 2,
         SylMatchPrefix(_) -> 3,
-        SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper } ->
+        SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper, minLogpFloor: _ } ->
             if (span > top2StateWindow()) 1
             else if (span > fullStateWindow()) 2
-            else if (isExplicitUpper) 4
-            else 2,
+            else if (isExplicitUpper) 6
+            else 6,
     }
 }
 
@@ -1342,7 +1342,7 @@ def nonPrefixEdgeSig(edges: Vec LatticeEdge): Int = {
         let skip =
             match e.syl {
                 SylMatchPrefix(_) -> true,
-                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper } ->
+                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper, minLogpFloor: _ } ->
                     !isExplicitUpper && e.kindCost < -1.0,
                 _ -> false,
             };
@@ -1361,7 +1361,7 @@ def nonPrefixEdgeSig(edges: Vec LatticeEdge): Int = {
                     cellSet(cur, mixHash(cellGet(cur), 2));
                     cellSet(cur, mixHash(cellGet(cur), id | (if (dg) 65536 else 0)))
                 },
-                SylMatchLatin { display, weight, isOov, isExplicitUpper } -> {
+                SylMatchLatin { display, weight, isOov, isExplicitUpper, minLogpFloor: _ } -> {
                     cellSet(cur, mixHash(cellGet(cur), 3));
                     let flags = weight | (if (isOov) 65536 else 0) | (if (isExplicitUpper) 131072 else 0);
                     cellSet(cur, mixHash(cellGet(cur), flags));
@@ -1492,6 +1492,7 @@ data StepItem {
         text: String,
         cp: Int,
         isLatin: Bool,
+        minLogpFloor: Float,
         score: Float,
         sylDisplay: String,
         sylId: Option Int,
@@ -1507,6 +1508,7 @@ def dummyStepItem(): StepItem =
         text: "",
         cp: 0,
         isLatin: false,
+        minLogpFloor: -1.0e9,
         score: negInf(),
         sylDisplay: "",
         sylId: None,
@@ -1666,7 +1668,7 @@ def collectEdgeCharsForRescue(
             };
             out
         },
-        SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _ } -> vecNew(),
+        SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> vecNew(),
     }
 
 def insertTopCharScore(top: Vec (Int, Float, Bool), cap: Int, cp: Int, lp: Float, heteroPen: Bool): Void = {
@@ -1836,12 +1838,12 @@ def scoreCharOrStatic(decoder: PinyinDecoder, st: RwkvState, ch: Int, w: Int64):
 
 def pushStepItem(
     steps: Vec StepItem, parent: BeamPath PinyinBoundary, parentSt: RwkvState,
-    text: String, cp: Int, isLatin: Bool, score: Float,
+    text: String, cp: Int, isLatin: Bool, minLogpFloor: Float, score: Float,
     sylDisplay: String, sylId: Option Int, correction: CorrectionKind, end: Int,
 ): Void =
     vecPush(steps, MkStepItem {
         parent: parent, parentSt: parentSt, text: text, cp: cp, isLatin: isLatin,
-        score: score, sylDisplay: sylDisplay, sylId: sylId, correction: correction, end: end,
+        minLogpFloor: minLogpFloor, score: score, sylDisplay: sylDisplay, sylId: sylId, correction: correction, end: end,
     })
 
 def expandCandCharsForParents(
@@ -1873,7 +1875,7 @@ def expandCandCharsForParents(
                 let ti = cellNew(0);
                 while (cellGet(ti) < vecLen(top)) {
                     let (ch, lp) = vecGetOr(top, cellGet(ti), (0, negInf()));
-                    pushStepItem(steps, parent, parentSt, codepointToString(ch), ch, false, parent.score + sylScore + lp, edge.displaySyl, None, edge.correction, end);
+                    pushStepItem(steps, parent, parentSt, codepointToString(ch), ch, false, -1.0e9, parent.score + sylScore + lp, edge.displaySyl, None, edge.correction, end);
                     cellSet(ti, cellGet(ti) + 1)
                 }
             },
@@ -1969,7 +1971,7 @@ def extendPinyinLayer(
                     if (parentCap > 0) {
                         let sylScore = 1.8 * edge.spatialLogp + edge.kindCost;
                         match edge.syl {
-                            SylMatchLatin { display, weight: _, isOov: _, isExplicitUpper: _ } -> match utf8FirstChar(display) {
+                            SylMatchLatin { display, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor } -> match utf8FirstChar(display) {
                                 None -> (),
                                 Some(firstCp) -> {
                                     let sharedBias = sylScore + (if (decoder.config.dynamicWordFreq) userStoreUnigramBoost(decoder.user, display) else 0.0);
@@ -1979,8 +1981,8 @@ def extendPinyinLayer(
                                         match pinyinPathReadyState(parent) {
                                             None -> (),
                                             Some(parentSt) -> {
-                                                let est = match decoder.model { Some(nv) -> neuralEstimateLatinLogp(nv, parentSt, display), None -> 0.0 };
-                                                pushStepItem(steps, parent, parentSt, display, firstCp, true, parent.score + sharedBias + est, edge.displaySyl, None, edge.correction, end)
+                                                let est = match decoder.model { Some(nv) -> maxFloat(neuralEstimateLatinLogp(nv, parentSt, display), minLogpFloor), None -> 0.0 };
+                                                pushStepItem(steps, parent, parentSt, display, firstCp, true, minLogpFloor, parent.score + sharedBias + est, edge.displaySyl, None, edge.correction, end)
                                             },
                                         };
                                         cellSet(pi, cellGet(pi) + 1)
@@ -2031,7 +2033,7 @@ def extendPinyinLayer(
                                                         let b0 = vecGetOr(parent.boundaries, 0, dummyBoundary());
                                                         if (isExactCorr(b0.correction) && match b0.sylId { Some(_) -> true, None -> false }) coldStartBigramBonus(decoder, parent.text, ch) else 0.0
                                                     } else 0.0;
-                                                    pushStepItem(steps, parent, parentSt, codepointToString(ch), ch, false, parent.score + sylScore + lp + biBonus, edge.displaySyl, Some(sid), edge.correction, end);
+                                                    pushStepItem(steps, parent, parentSt, codepointToString(ch), ch, false, -1.0e9, parent.score + sylScore + lp + biBonus, edge.displaySyl, Some(sid), edge.correction, end);
                                                     cellSet(ti, cellGet(ti) + 1)
                                                 }
                                             },
@@ -2118,8 +2120,9 @@ def extendPinyinLayer(
                     let pathState = match decoder.model {
                         Some(nv) ->
                             if (step.isLatin) {
-                                let est = neuralEstimateLatinLogp(nv, step.parentSt, step.text);
-                                let (lp, st) = neuralScoreAndStepLatin(nv, step.parentSt, step.text, true);
+                                let est = maxFloat(neuralEstimateLatinLogp(nv, step.parentSt, step.text), step.minLogpFloor);
+                                let (rawLp, st) = neuralScoreAndStepLatin(nv, step.parentSt, step.text, true);
+                                let lp = maxFloat(rawLp, step.minLogpFloor);
                                 cellSet(scoreCell, cellGet(scoreCell) - est + lp);
                                 BeamReady(st)
                             } else BeamPendingChar { parent: step.parentSt, tok: neuralCharToToken(nv, step.cp) },
@@ -2317,7 +2320,7 @@ def extendPinyinLayer(
                                             SylMatchFull(sid) -> vecPush(constraints, ud.SylFull(sid)),
                                             SylMatchInitial(id, dg) -> { cellSet(initCnt, cellGet(initCnt) + 1); vecPush(constraints, ud.SylInitial(id, dg)) },
                                             SylMatchPrefix(p) -> vecPush(constraints, ud.SylPrefix(p)),
-                                            SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _ } -> cellSet(validChain, false),
+                                            SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> cellSet(validChain, false),
                                         };
                                         cellSet(k, cellGet(k) + 1)
                                     };
@@ -2361,7 +2364,7 @@ def extendPinyinLayer(
                                                                     };
                                                                     cellGet(bestW)
                                                                 },
-                                                                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _ } -> 1i64,
+                                                                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> 1i64,
                                                             };
                                                             cellSet(accLp, cellGet(accLp) + scoreCharPureNeural(nv, st, ch, charW, decoder.dict));
                                                             if (idx + 1 < cLen) neuralStepToken(nv, neuralCharToToken(nv, ch), st);
@@ -2436,7 +2439,7 @@ def extendPinyinLayer(
                                                 SylMatchFull(sid) -> vecPush(constraints, pd.SylFull(sid)),
                                                 SylMatchInitial(id, dg) -> vecPush(constraints, pd.SylInitial(id, dg)),
                                                 SylMatchPrefix(p) -> vecPush(constraints, pd.SylPrefix(p)),
-                                                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _ } -> cellSet(validChain, false),
+                                                SylMatchLatin { display: _, weight: _, isOov: _, isExplicitUpper: _, minLogpFloor: _ } -> cellSet(validChain, false),
                                             };
                                             cellSet(k, cellGet(k) + 1)
                                         };

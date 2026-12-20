@@ -744,7 +744,7 @@ pub def userStoreRecordEnglishWord(s: UserStore, word: String): Void = {
     }
 }
 
-pub def userStoreRecordEnglishWordFromReturn(s: UserStore, raw: String, inEnglishDict: Bool, isShapeSchema: Bool): Void = {
+pub def userStoreRecordEnglishWordFromReturn(s: UserStore, raw: String, inEnglishDict: Bool, shapeMaxCodeLen: Int): Void = {
     let trimmed = strTrim(raw);
     if (isPlausibleEnglishToken(trimmed)) {
         let hasAnchor = cellNew(false); let i = cellNew(0);
@@ -753,8 +753,9 @@ pub def userStoreRecordEnglishWordFromReturn(s: UserStore, raw: String, inEnglis
             if (isAsciiUpperByte(b) || isAsciiDigitByte(b) || b == 45 || b == 95 || b == 46 || b == 43 || b == 35) cellSet(hasAnchor, true);
             cellSet(i, cellGet(i) + 1)
         };
-        if (cellGet(hasAnchor) || inEnglishDict || !isShapeSchema) userStoreRecordEnglishWord(s, trimmed)
-        else if (strLen(trimmed) >= 3) {
+        let isShortLowerShape = shapeMaxCodeLen > 0 && !cellGet(hasAnchor) && strLen(trimmed) <= shapeMaxCodeLen;
+        if (cellGet(hasAnchor) || shapeMaxCodeLen <= 0 || (inEnglishDict && !isShortLowerShape)) userStoreRecordEnglishWord(s, trimmed)
+        else if (strLen(trimmed) >= 2 && (inEnglishDict || strLen(trimmed) >= 3)) {
             let lower = strToLowerAscii(trimmed);
             if (mapContains(s.englishWords, lower)) userStoreRecordEnglishWord(s, trimmed)
             else {

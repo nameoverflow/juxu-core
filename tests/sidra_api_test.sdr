@@ -15,7 +15,7 @@ use neural.{neuralEvalNextCharCalibration, rwkvStateEmpty}
 use personalization.{personalContinuationsNew, personalScore, personalStateBonus, contextEmpty}
 use juxu_core.{
     JuxuEngine, JuxuError, EmptyPath, formatError,
-    InputSchema, Pinyin, Wubi86, Wubi98,
+    InputSchema, Pinyin, Wubi86, Wubi98, Wubi06, Xiaohe, Cangjie3, Cangjie5, Cangjie6,
     DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
     ConfigFormat, Toml, Json,
     PagePrev, PageNext,
@@ -375,7 +375,151 @@ def main(): Void = {
     let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25500) });
     assertTrue(hasUserPhrase(engAp5, "榴莲"), "PENDING restored across restart promotes on 2nd hit");
 
-    // 13. Clear & trimMemory
+    // 13. Unified 1.0x RWKV probability mixed-English regression suite (Wubi 98/86/06, Xiaohe, Cangjie 3/5/6, Pinyin)
+    let engMix = engineNew();
+    let _ = loadDict(engMix, PinyinDict, dictRoot + "/pinyin.pydict");
+    let _ = loadDict(engMix, AuxModel, dictRoot + "/wubi_aux.wbaux");
+    let _ = loadDict(engMix, EnglishDict, dictRoot + "/english.endict");
+    let _ = loadDict(engMix, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+    let _ = loadDict(engMix, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict");
+    let _ = loadDict(engMix, SchemaDict(Wubi06), dictRoot + "/wubi06.wbdict");
+    let _ = loadDict(engMix, SchemaDict(Xiaohe), dictRoot + "/xiaohe.wbdict");
+    let _ = loadDict(engMix, SchemaDict(Cangjie3), dictRoot + "/cangjie3.wbdict");
+    let _ = loadDict(engMix, SchemaDict(Cangjie5), dictRoot + "/cangjie5.wbdict");
+    let _ = loadDict(engMix, SchemaDict(Cangjie6), dictRoot + "/cangjie6.wbdict");
+
+    let checkTop1 = (code: String, expected: String, label: String) -> {
+        clear(engMix); setContext(engMix, "");
+        let snap = typeAscii(engMix, code, intToI64(30000), intToI64(50));
+        assertEqStr(vecGetOr(snap.pageCandidates, 0, emptyCandidate()).text, expected, label)
+    };
+    let checkTop1NotAscii = (code: String, label: String) -> {
+        clear(engMix); setContext(engMix, "");
+        let snap = typeAscii(engMix, code, intToI64(30000), intToI64(50));
+        let t = vecGetOr(snap.pageCandidates, 0, emptyCandidate()).text;
+        assertTrue(strLen(t) > 0 && strByteAt(t, 0) >= 128, label + " got: " + t)
+    };
+
+    // 13a. Wubi 98 spaceless + strict_shortcode: shortcodes & multi-segment combos must not be hijacked
+    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+    checkTop1("et", "用", "wubi98 et -> 用");
+    checkTop1("iv", "当", "wubi98 iv -> 当");
+    checkTop1("is", "浦", "wubi98 is -> 浦 (exact 1-seg Chinese, no Latin promotion)");
+    checkTop1("of", "庄", "wubi98 of -> 庄");
+    checkTop1("on", "断", "wubi98 on -> 断");
+    checkTop1("he", "肯", "wubi98 he -> 肯");
+    checkTop1("if", "汗", "wubi98 if -> 汗");
+    checkTop1("an", "艺", "wubi98 an -> 艺");
+    checkTop1("at", "攻", "wubi98 at -> 攻");
+    checkTop1("al", "苗", "wubi98 al -> 苗");
+    checkTop1("ari", "区", "wubi98 ari -> 区 (strict_shortcode must not leak to EN)");
+    checkTop1("ray", "找", "wubi98 ray -> 找");
+    checkTop1("ent", "力", "wubi98 ent -> 力");
+    checkTop1("ire", "派", "wubi98 ire -> 派");
+    checkTop1("dpi", "达", "wubi98 dpi -> 达");
+    checkTop1("rug", "拉", "wubi98 rug -> 拉");
+    checkTop1("ter", "务", "wubi98 ter -> 务");
+    checkTop1("pei", "农", "wubi98 pei -> 农");
+    checkTop1("you", "亦", "wubi98 you -> 亦");
+    checkTop1("and", "巨", "wubi98 and -> 巨");
+    checkTop1("set", "杉", "wubi98 set -> 杉");
+    checkTop1("qset", "我要用", "wubi98 qset -> 我要用");
+    checkTop1("qive", "我当有", "wubi98 qive -> 我当有");
+    checkTop1("get", "瑶", "wubi98 get -> 瑶");
+    checkTop1("div", "在当", "wubi98 div -> 在当");
+    checkTop1("ive", "当有", "wubi98 ive -> 当有");
+    checkTop1("bush", "联想", "wubi98 bush -> 联想");
+    checkTop1("iptv", "常委", "wubi98 iptv -> 常委");
+    checkTop1("igor", "辉煌", "wubi98 igor -> 辉煌");
+    checkTop1("been", "阻力", "wubi98 been -> 阻力");
+    // Explicit uppercase anchors & long English words still win top1
+    checkTop1("OK", "OK", "wubi98 OK -> OK");
+    checkTop1("AI", "AI", "wubi98 AI -> AI");
+    checkTop1("UI", "UI", "wubi98 UI -> UI");
+    checkTop1("ID", "ID", "wubi98 ID -> ID");
+    checkTop1("Git", "Git", "wubi98 Git -> Git");
+    checkTop1("API", "API", "wubi98 API -> API");
+    checkTop1("Et", "Et", "wubi98 Et -> Et");
+    checkTop1("Iv", "Iv", "wubi98 Iv -> Iv");
+    checkTop1("hello", "hello", "wubi98 hello -> hello");
+    checkTop1("python", "Python", "wubi98 python -> Python");
+    checkTop1("github", "GitHub", "wubi98 github -> GitHub");
+    checkTop1("docker", "Docker", "wubi98 docker -> Docker");
+    checkTop1("config", "config", "wubi98 config -> config");
+    checkTop1("swift", "Swift", "wubi98 swift -> Swift");
+    checkTop1("apple", "Apple", "wubi98 apple -> Apple");
+    checkTop1("linux", "Linux", "wubi98 linux -> Linux");
+    checkTop1("claude", "Claude", "wubi98 claude -> Claude");
+    checkTop1("iphone", "iPhone", "wubi98 iphone -> iPhone");
+    checkTop1("macos", "macOS", "wubi98 macos -> macOS");
+    checkTop1("kubernetes", "Kubernetes", "wubi98 kubernetes -> Kubernetes");
+    checkTop1("typescript", "TypeScript", "wubi98 typescript -> TypeScript");
+    checkTop1("javascript", "JavaScript", "wubi98 javascript -> JavaScript");
+    checkTop1("frontend", "frontend", "wubi98 frontend -> frontend");
+    checkTop1("backend", "backend", "wubi98 backend -> backend");
+    checkTop1("workflow", "Workflow", "wubi98 workflow -> Workflow");
+    checkTop1("transformer", "transformer", "wubi98 transformer -> transformer");
+    checkTop1("deployment", "deployment", "wubi98 deployment -> deployment");
+
+    // 13b. Anti-pollution Return gate (2-hit confirmation for short lowercase shape codes)
+    //      + Empirical Bayes mixture prevents learned ENWORD from hijacking core shortcodes
+    clear(engMix); setContext(engMix, "");
+    let _ = typeAscii(engMix, "et", intToI64(31000), intToI64(50));
+    let _ = step(engMix, keySpecial(KeyReturn, intToI64(31200)));
+    assertTrue(!strContains(exportUserDataTsv(engMix), "ENWORD\tet\t"), "1st lowercase Return on wubi98 et must stay pending");
+    importUserDataTsv(engMix, "ENWORD\tet\tet\t5\t10\nENWORD\tiv\tiv\t5\t10\nENWORD\tai\tAI\t5\t10\nENWORD\tui\tUI\t7\t10\n");
+    checkTop1("et", "用", "wubi98 et stays 用 even with ENWORD");
+    checkTop1("iv", "当", "wubi98 iv stays 当 even with ENWORD");
+    checkTop1("ai", "东", "wubi98 ai stays 东 even with ENWORD");
+    checkTop1("ui", "冰", "wubi98 ui stays 冰 even with ENWORD");
+
+    // 13c. Cross-schema check across Wubi86 / Wubi06 / Xiaohe / Cangjie 3/5/6
+    applyConfig(engMix, Toml, "[general]\nschema = \"86\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+    checkTop1("et", "用", "wubi86 et -> 用");
+    checkTop1("iv", "当", "wubi86 iv -> 当");
+    checkTop1("rat", "找", "wubi86 rat -> 找");
+    checkTop1("tit", "秒", "wubi86 tit -> 秒");
+    checkTop1("ire", "派", "wubi86 ire -> 派");
+    checkTop1("dpi", "达", "wubi86 dpi -> 达");
+    applyConfig(engMix, Toml, "[general]\nschema = \"06\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+    checkTop1("on", "断", "wubi06 on -> 断");
+    checkTop1("at", "攻", "wubi06 at -> 攻");
+    checkTop1("eve", "腿", "wubi06 eve -> 腿");
+    checkTop1("he", "肯", "wubi06 he -> 肯");
+    applyConfig(engMix, Toml, "[general]\nschema = \"xiaohe\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+    checkTop1("pot", "坡", "xiaohe pot -> 坡");
+    checkTop1("pod", "泼", "xiaohe pod -> 泼");
+    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie3\"\n[typing]\nspaceless = true\n");
+    checkTop1("it", "戒", "cangjie3 it -> 戒");
+    checkTop1("re", "叹", "cangjie3 re -> 叹");
+    checkTop1("of", "伙", "cangjie3 of -> 伙");
+    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie5\"\n[typing]\nspaceless = true\n");
+    checkTop1("it", "戒", "cangjie5 it -> 戒");
+    checkTop1("re", "叹", "cangjie5 re -> 叹");
+    checkTop1("sup", "忌", "cangjie5 sup -> 忌");
+    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie6\"\n[typing]\nspaceless = true\n");
+    checkTop1("of", "伙", "cangjie6 of -> 伙");
+
+    // 13d. Full Pinyin mixed Chinese-English & pure-Pinyin zero-regression
+    applyConfig(engMix, Toml, "[general]\nschema = \"pinyin\"\npage_size = 9\n");
+    checkTop1("woyongpythonxiedaima", "我用Python写代码", "pinyin woyongpythonxiedaima");
+    checkTop1("dakaigithub", "打开GitHub", "pinyin dakaigithub");
+    checkTop1("peizhidocker", "配置Docker", "pinyin peizhidocker");
+    checkTop1("xiegesql", "写个SQL", "pinyin xiegesql");
+    checkTop1("yongmackaifa", "用Mac开发", "pinyin yongmackaifa");
+    checkTop1("zaiiosshangyunxing", "在iOS上运行", "pinyin zaiiosshangyunxing");
+    checkTop1("nideid", "你的ID", "pinyin nideid");
+    checkTop1("zhegeconfigzenmegai", "这个config怎么改", "pinyin zhegeconfigzenmegai");
+    checkTop1NotAscii("ta", "pinyin ta stays Chinese");
+    checkTop1NotAscii("he", "pinyin he stays Chinese");
+    checkTop1NotAscii("de", "pinyin de stays Chinese");
+    checkTop1NotAscii("can", "pinyin can stays Chinese");
+    checkTop1NotAscii("man", "pinyin man stays Chinese");
+    checkTop1NotAscii("you", "pinyin you stays Chinese");
+    checkTop1NotAscii("run", "pinyin run stays Chinese");
+    checkTop1NotAscii("long", "pinyin long stays Chinese");
+
+    // 14. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
     printLn("sidra_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")

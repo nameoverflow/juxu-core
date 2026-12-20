@@ -10,7 +10,7 @@ use util.{
     utf8Next, utf8CharCount, utf8ToCodepoints, codepointToString, strToLowerAscii,
     maxFloat, minFloat, minInt, maxInt, vecSortBy, u32I64ToFloat,
 }
-use code.{PackedCode, packedEmpty, packedFromAscii, packedLen, packedAsString}
+use code.{PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString}
 use config.{JuxuConfig, schemaMaxCodeLen, schemaAllowsZCode}
 use format.{
     DictView, DictEntryRef, MkDictEntryRef, AuxView,
@@ -42,6 +42,7 @@ use beam_stream.{
 use latin_edge.{
     maxLatinEdgeLen, latinAllAsciiAlpha, latinHasAsciiUpper,
     latinShouldSkipMidUpper, latinLookupUpperAnchored, latinScoreKnownOrOov,
+    latinExplicitAnchorFloor,
 }
 
 def beamWidth(): Int = 8
@@ -57,7 +58,7 @@ pub data SpacelessDecoder {
     },
 }
 
-pub data Boundary { MkBoundary { keys: Int, textBytes: Int, code: PackedCode, correction: CorrectionKind } }
+pub data Boundary { MkBoundary { keys: Int, textBytes: Int, code: PackedCode, correction: CorrectionKind, shortPen: Float } }
 pub data Segment { MkSegment { text: String, code: PackedCode, correction: CorrectionKind } }
 pub type SpacelessPath = BeamPath Boundary
 
@@ -71,7 +72,25 @@ pub instance BeamBoundary Boundary {
 pub data StablePrefix { MkStablePrefix { keys: Int, segments: Vec Segment, codes: Vec String } }
 pub data SpacelessStream { MkSpacelessStream { layers: Cell (Vec (Vec SpacelessPath)), first: Cell Int } }
 
-def dummyBoundary(): Boundary = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact }
+def dummyBoundary(): Boundary = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact, shortPen: 0.0 }
+
+pub def pathHasLatin(p: BeamPath Boundary): Bool = {
+    let d = dummyBoundary(); let n = vecLen(p.boundaries); let i = cellNew(0); let found = cellNew(false);
+    while (cellGet(i) < n && !cellGet(found)) {
+        if (packedIsEmpty(vecGetOr(p.boundaries, cellGet(i), d).code)) cellSet(found, true);
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+pub def pathTotalShortPen(p: BeamPath Boundary): Float = {
+    let d = dummyBoundary(); let n = vecLen(p.boundaries); let i = cellNew(0); let acc = cellNew(0.0);
+    while (cellGet(i) < n) {
+        cellSet(acc, cellGet(acc) + vecGetOr(p.boundaries, cellGet(i), d).shortPen);
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(acc)
+}
 def dummyPath(): SpacelessPath = beamDummyPath()
 def isExactKind(k: CorrectionKind): Bool = match k { Exact -> true, _ -> false }
 def isNeighborKind(k: CorrectionKind): Bool = match k { NeighborKey -> true, _ -> false }
@@ -238,7 +257,7 @@ pub def streamTakeStablePrefix(
                                 let newBounds: Vec Boundary = vecNew(); let j = cellNew(bIdx + 1);
                                 while (cellGet(j) < vecLen(p.boundaries)) {
                                     let oldB = vecGetOr(p.boundaries, cellGet(j), dBound);
-                                    vecPush(newBounds, MkBoundary { keys: oldB.keys - boundary.keys, textBytes: oldB.textBytes - boundary.textBytes, code: oldB.code, correction: oldB.correction });
+                                    vecPush(newBounds, MkBoundary { keys: oldB.keys - boundary.keys, textBytes: oldB.textBytes - boundary.textBytes, code: oldB.code, correction: oldB.correction, shortPen: oldB.shortPen });
                                     cellSet(j, cellGet(j) + 1)
                                 };
                                 vecPush(keptPaths, BeamPath { text: strSlice(p.text, boundary.textBytes, strLen(p.text)), score: p.score - scoreBase, boundaries: newBounds, state: p.state, anyCorrected: p.anyCorrected })
@@ -263,12 +282,12 @@ data BeamStep {
     MkBeamStep {
         parent: BeamPath Boundary, parentPos: Int, parentIdx: Int, text: String,
         firstCp: Int, firstByteLen: Int, nChars: Int, isLatin: Bool,
-        estimate: Cell Float, bias: Float, code: PackedCode, correction: CorrectionKind,
+        estimate: Cell Float, bias: Float, minLogpFloor: Float, shortPen: Float, code: PackedCode, correction: CorrectionKind,
     },
 }
 
 def dummyStep(): BeamStep =
-    MkBeamStep { parent: dummyPath(), parentPos: 0, parentIdx: 0, text: "", firstCp: 0, firstByteLen: 0, nChars: 0, isLatin: false, estimate: cellNew(0.0), bias: 0.0, code: packedEmpty(), correction: Exact }
+    MkBeamStep { parent: dummyPath(), parentPos: 0, parentIdx: 0, text: "", firstCp: 0, firstByteLen: 0, nChars: 0, isLatin: false, estimate: cellNew(0.0), bias: 0.0, minLogpFloor: -1.0e9, shortPen: 0.0, code: packedEmpty(), correction: Exact }
 
 def sortStepsDesc(v: Vec BeamStep): Void =
     vecSortBy(v, dummyStep(), (a: BeamStep, b: BeamStep) -> { let ea = cellGet(a.estimate); let eb = cellGet(b.estimate); if (eb > ea) 1 else if (eb < ea) -1 else 0 })
@@ -337,13 +356,16 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                                 let nChars = utf8CharCount(text);
                                 let bias = cellNew(intToFloat(minInt(nChars, 2)) * 0.32 - 0.40 - penalty);
                                 let hasShorterPrimary = cellNew(false);
+                                let stepShortPen = cellNew(0.0);
                                 if (nChars == 1) match charMeta(decoder.dict, firstCp) {
                                     Some(meta) -> {
                                         let shortLen = packedLen(meta.primaryShortCode);
                                         if (shortLen > 0 && shortLen < len) {
                                             cellSet(hasShorterPrimary, true);
                                             let diff = intToFloat(len - shortLen - 1);
-                                            cellSet(bias, cellGet(bias) - (if (decoder.config.strictShortcode) 2.5 + 0.5 * diff else 0.75 + 0.35 * diff))
+                                            let sp = if (decoder.config.strictShortcode) 2.5 + 0.5 * diff else 0.75 + 0.35 * diff;
+                                            cellSet(stepShortPen, sp);
+                                            cellSet(bias, cellGet(bias) - sp)
                                         }
                                     },
                                     None -> (),
@@ -401,7 +423,7 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                                             vecPush(steps, MkBeamStep {
                                                 parent: parent, parentPos: parentPos, parentIdx: parentIdx, text: text,
                                                 firstCp: firstCp, firstByteLen: pos1, nChars: nChars, isLatin: false,
-                                                estimate: cellNew(parent.score + cbv + est), bias: cbv, code: key, correction: correction,
+                                                estimate: cellNew(parent.score + cbv + est), bias: cbv, minLogpFloor: -1.0e9, shortPen: cellGet(stepShortPen), code: key, correction: correction,
                                             })
                                         },
                                         None -> (),
@@ -440,33 +462,34 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                     let startsUpper = vecGetOr(observations, wordStart, dummyObs).isUpper;
                     let lower = strToLowerAscii(rawSlice);
                     if (!latinShouldSkipMidUpper(decoder.english, decoder.user, lower, cellGet(hasUpper), startsUpper)) {
-                        let latinCand: Option (String, Float) = if (startsUpper && !(hasLeadApos && hasTrailApos)) {
+                        let latinCand: Option (String, Float, Float) = if (startsUpper && !(hasLeadApos && hasTrailApos)) {
                             let (isKnown, _) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
-                            if (isKnown || len >= 2 || end == strLen(decoder.rawCode)) Some((rawSlice, 1.2 * intToFloat(len) + if (isKnown) 3.5 else 1.8)) else None
+                            if (isKnown || len >= 2 || end == strLen(decoder.rawCode)) Some((rawSlice, 0.0, latinExplicitAnchorFloor())) else None
                         } else {
-                            let wubiHasExact = len <= maxCodeLen && match packedFromAscii(lower) { Some(c) -> !vecIsEmpty(lookupExact(decoder.dict, c, false)), None -> false };
                             match latinScoreKnownOrOov(
                                 decoder.english, decoder.user, rawSlice, lower, cellGet(hasUpper),
-                                hasLeadApos, hasTrailApos, wubiHasExact,
-                                0.55, 1.5, 1.8, 0.4, 2.8, 1.2, 0.0,
-                                false, 4, 0.35, 2.6,
+                                hasLeadApos, hasTrailApos, true,
+                                0.0, false, 4,
                             ) {
-                                Some(se) -> Some((se.display, se.score)),
+                                Some(se) -> Some((se.display, se.score, se.minLogpFloor)),
                                 None -> None,
                             }
                         };
                         match latinCand {
-                            Some((display, bias)) if (strLen(display) > 0) -> {
+                            Some((display, bias, minFloor)) if (strLen(display) > 0) -> {
                                 let (firstCp, pos1) = utf8Next(display, 0); let nChars = utf8CharCount(display); let pi = cellNew(0);
                                 while (cellGet(pi) < vecLen(parents)) {
                                     let parentIdx = cellGet(pi); let parent = vecGetOr(parents, parentIdx, dPath);
                                     match beamPathReadyState(parent) {
-                                        Some(parentState) -> vecPush(steps, MkBeamStep {
-                                            parent: parent, parentPos: parentPos, parentIdx: parentIdx, text: display,
-                                            firstCp: firstCp, firstByteLen: pos1, nChars: nChars, isLatin: true,
-                                            estimate: cellNew(parent.score + bias + neuralEstimateLatinLogp(decoder.model, parentState, display)),
-                                            bias: bias, code: packedEmpty(), correction: Exact,
-                                        }),
+                                        Some(parentState) -> {
+                                            let estLp = maxFloat(neuralEstimateLatinLogp(decoder.model, parentState, display), minFloor);
+                                            vecPush(steps, MkBeamStep {
+                                                parent: parent, parentPos: parentPos, parentIdx: parentIdx, text: display,
+                                                firstCp: firstCp, firstByteLen: pos1, nChars: nChars, isLatin: true,
+                                                estimate: cellNew(parent.score + bias + estLp),
+                                                bias: bias, minLogpFloor: minFloor, shortPen: 0.0, code: packedEmpty(), correction: Exact,
+                                            })
+                                        },
                                         None -> (),
                                     };
                                     cellSet(pi, parentIdx + 1)
@@ -517,8 +540,8 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
             Some(parentState) -> {
                 let score = cellNew(step.parent.score + step.bias);
                 let newState = if (step.isLatin) {
-                    let (lp, st) = neuralScoreAndStepLatin(decoder.model, parentState, step.text, true);
-                    cellSet(score, cellGet(score) + lp); st
+                    let (rawLp, st) = neuralScoreAndStepLatin(decoder.model, parentState, step.text, true);
+                    cellSet(score, cellGet(score) + maxFloat(rawLp, step.minLogpFloor)); st
                 } else {
                     cellSet(score, cellGet(score) + neuralScoreNextChar(decoder.model, parentState, step.firstCp));
                     let cacheKey = intToStr(step.parentPos) + ":" + intToStr(step.parentIdx) + ":" + intToStr(step.firstCp);
@@ -537,7 +560,7 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                 };
                 let newText = step.parent.text + step.text;
                 let newBounds = cloneBoundaries(step.parent.boundaries);
-                vecPush(newBounds, MkBoundary { keys: end, textBytes: strLen(newText), code: step.code, correction: step.correction });
+                vecPush(newBounds, MkBoundary { keys: end, textBytes: strLen(newText), code: step.code, correction: step.correction, shortPen: step.shortPen });
                 beamPushDedup(paths, BeamPath { text: newText, score: cellGet(score), boundaries: newBounds, state: cellNew(BeamReady(newState)), anyCorrected: step.parent.anyCorrected || !isExactKind(step.correction) })
             },
             None -> (),
