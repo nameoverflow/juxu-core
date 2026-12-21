@@ -4,6 +4,7 @@ use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecGetOr, vecSet}
 use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr}
 use std.map.{Map, mapContains, mapInsert}
+use sys.ffi
 
 extern noalloc "juxu_fmt_f64" def c_juxu_fmt_f64(v: Float, decimals: Int, buf: Ptr, cap: Int): Int
 
