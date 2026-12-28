@@ -7,7 +7,7 @@
 
 /* Sidra runtime & exported entry points */
 extern void __sidra_init(void);
-extern void gc_set_mem_limit(size_t soft_limit_bytes);
+extern void rc_set_external_soft_limit(int64_t soft_limit_bytes);
 
 extern int64_t sdr_juxu_engine_new(void *fv);
 extern void sdr_juxu_engine_free(int64_t h, void *fv);
@@ -65,7 +65,7 @@ static pthread_once_t g_juxu_init_once = PTHREAD_ONCE_INIT;
 
 static void juxu_do_init(void) {
     __sidra_init();
-    gc_set_mem_limit(24u * 1024u * 1024u);
+    rc_set_external_soft_limit(24u * 1024u * 1024u);
 }
 static inline void ensure_init(void) { pthread_once(&g_juxu_init_once, juxu_do_init); }
 static inline int64_t to_handle(const JuxuEngineHandle *h) { return (int64_t)(uintptr_t)h; }
