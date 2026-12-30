@@ -14,68 +14,68 @@ pub def enFlagAbbr(): Int = 1
 def u32ToI64(v: Int): Int64 = intToI64(v) & ((1 << 32) - 1)
 
 pub def packT9Digits(digits: String): Option Int64 = {
-    let n = strLen(digits);
-    if (n < 2 || n > 12) None
-    else {
-        let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
-        while (cellGet(i) < n && cellGet(ok)) {
-            let b = strByteAt(digits, cellGet(i));
-            if (b < 50 || b > 57) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48));
-            cellSet(i, cellGet(i) + 1)
-        };
-        if (cellGet(ok)) Some(cellGet(acc)) else None
-    }
+  let n = strLen(digits);
+  if (n < 2 || n > 12) None
+  else {
+    let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
+    while (cellGet(i) < n && cellGet(ok)) {
+      let b = strByteAt(digits, cellGet(i));
+      if (b < 50 || b > 57) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48));
+      cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(ok)) Some(cellGet(acc)) else None
+  }
 }
 
 pub def packWordToT9Key(word: String): Option Int64 = {
-    let n = strLen(word);
-    if (n < 2 || n > 12) None
-    else {
-        let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
-        while (cellGet(i) < n && cellGet(ok)) {
-            let d = letterToT9Num(strByteAt(word, cellGet(i)));
-            if (d == 0) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
-            cellSet(i, cellGet(i) + 1)
-        };
-        if (cellGet(ok)) Some(cellGet(acc)) else None
-    }
+  let n = strLen(word);
+  if (n < 2 || n > 12) None
+  else {
+    let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
+    while (cellGet(i) < n && cellGet(ok)) {
+      let d = letterToT9Num(strByteAt(word, cellGet(i)));
+      if (d == 0) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
+      cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(ok)) Some(cellGet(acc)) else None
+  }
 }
 
 def wordToT9Digits(word: String): Option String = {
-    let n = strLen(word);
-    if (n < 2 || n > 12) None
-    else {
-        let out = bufNew(); let ok = cellNew(true); let i = cellNew(0);
-        while (cellGet(i) < n && cellGet(ok)) {
-            let d = letterToT9Num(strByteAt(word, cellGet(i)));
-            if (d == 0) cellSet(ok, false) else bufPushByte(out, 48 + d);
-            cellSet(i, cellGet(i) + 1)
-        };
-        if (cellGet(ok)) Some(bufToString(out)) else None
-    }
+  let n = strLen(word);
+  if (n < 2 || n > 12) None
+  else {
+    let out = bufNew(); let ok = cellNew(true); let i = cellNew(0);
+    while (cellGet(i) < n && cellGet(ok)) {
+      let d = letterToT9Num(strByteAt(word, cellGet(i)));
+      if (d == 0) cellSet(ok, false) else bufPushByte(out, 48 + d);
+      cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(ok)) Some(bufToString(out)) else None
+  }
 }
 
 def isValidT9Digits(digits: String): Bool = {
-    let n = strLen(digits);
-    if (n < 2 || n > 12) false
-    else {
-        let ok = cellNew(true); let i = cellNew(0);
-        while (cellGet(i) < n && cellGet(ok)) { let b = strByteAt(digits, cellGet(i)); if (b < 50 || b > 57) cellSet(ok, false); cellSet(i, cellGet(i) + 1) };
-        cellGet(ok)
-    }
+  let n = strLen(digits);
+  if (n < 2 || n > 12) false
+  else {
+    let ok = cellNew(true); let i = cellNew(0);
+    while (cellGet(i) < n && cellGet(ok)) { let b = strByteAt(digits, cellGet(i)); if (b < 50 || b > 57) cellSet(ok, false); cellSet(i, cellGet(i) + 1) };
+    cellGet(ok)
+  }
 }
 
 pub data EnEntry { MkEnEntry { key: String, display: String, weight: Int, flags: Int } }
 pub data EnMorphHit { MkEnMorphHit { display: String, weight: Int, flags: Int } }
 pub data EnDictView {
-    MkEnDictView { mmap: Option Mmap, ptr: Ptr, byteLen: Int, entryCount: Int, entriesOff: Int, strOff: Int, t9Index: Cell (Option (Map String (Vec Int))) },
+  MkEnDictView { mmap: Option Mmap, ptr: Ptr, byteLen: Int, entryCount: Int, entriesOff: Int, strOff: Int, t9Index: Cell (Option (Map String (Vec Int))) },
 }
 
 pub def enDictOpenMmap(path: String): Result EnDictView String =
-    match mmapOpen(path) {
-        Err(e) -> Err(e),
-        Ok(m) -> match parseEnDictView(Some(m), m.ptr, i64ToInt(m.len)) { Ok(v) -> Ok(v), Err(e) -> { mmapClose(m); Err(e) } },
-    }
+  match mmapOpen(path) {
+    Err(e) -> Err(e),
+    Ok(m) -> match parseEnDictView(Some(m), m.ptr, i64ToInt(m.len)) { Ok(v) -> Ok(v), Err(e) -> { mmapClose(m); Err(e) } },
+  }
 
 pub def enDictFromPtr(ptr: Ptr, byteLen: Int): Result EnDictView String = parseEnDictView(None, ptr, byteLen)
 pub def enDictClose(d: EnDictView): Void = match d.mmap { Some(m) -> mmapClose(m), None -> () }
@@ -84,177 +84,177 @@ pub def enDictIsEmpty(d: EnDictView): Bool = d.entryCount == 0
 pub def englishWeightNorm(weight: Int): Float = intToFloat(weight) / 65535.0
 
 def parseEnDictView(m: Option Mmap, ptr: Ptr, byteLen: Int): Result EnDictView String =
-    if (byteLen < 32 || !matchMagic8(ptr, byteLen, "ENDICT01")) Err("invalid ENDICT01 magic")
-    else if (ptrReadU32Le(ptr, 8) != 1) Err("unsupported ENDICT01 version")
-    else {
-        let entryCount = ptrReadU32Le(ptr, 12); let entriesOff = ptrReadU32Le(ptr, 16); let strOff = ptrReadU32Le(ptr, 20);
-        let strOff64 = u32ToI64(strOff);
-        if (u32ToI64(entriesOff) + u32ToI64(entryCount) * 16 > strOff64 || strOff64 > intToI64(byteLen)) Err("ENDICT01 truncated")
-        else Ok(MkEnDictView { mmap: m, ptr: ptr, byteLen: byteLen, entryCount: entryCount, entriesOff: entriesOff, strOff: strOff, t9Index: cellNew(None) })
-    }
+  if (byteLen < 32 || !matchMagic8(ptr, byteLen, "ENDICT01")) Err("invalid ENDICT01 magic")
+  else if (ptrReadU32Le(ptr, 8) != 1) Err("unsupported ENDICT01 version")
+  else {
+    let entryCount = ptrReadU32Le(ptr, 12); let entriesOff = ptrReadU32Le(ptr, 16); let strOff = ptrReadU32Le(ptr, 20);
+    let strOff64 = u32ToI64(strOff);
+    if (u32ToI64(entriesOff) + u32ToI64(entryCount) * 16 > strOff64 || strOff64 > intToI64(byteLen)) Err("ENDICT01 truncated")
+    else Ok(MkEnDictView { mmap: m, ptr: ptr, byteLen: byteLen, entryCount: entryCount, entriesOff: entriesOff, strOff: strOff, t9Index: cellNew(None) })
+  }
 
 def entryAt(d: EnDictView, idx: Int): EnEntry = {
-    let off = d.entriesOff + idx * 16;
-    let keyOff = d.strOff + ptrReadU32Le(d.ptr, off); let dispOff = d.strOff + ptrReadU32Le(d.ptr, off + 4);
-    let keyLen = ptrReadU16Le(d.ptr, off + 8); let dispLen = ptrReadU16Le(d.ptr, off + 10);
-    let key = if (keyOff >= 0 && keyOff + keyLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, keyOff), keyLen) else "";
-    let display = if (dispOff >= 0 && dispOff + dispLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, dispOff), dispLen) else key;
-    MkEnEntry { key: key, display: display, weight: ptrReadU16Le(d.ptr, off + 12), flags: ptrReadU16Le(d.ptr, off + 14) }
+  let off = d.entriesOff + idx * 16;
+  let keyOff = d.strOff + ptrReadU32Le(d.ptr, off); let dispOff = d.strOff + ptrReadU32Le(d.ptr, off + 4);
+  let keyLen = ptrReadU16Le(d.ptr, off + 8); let dispLen = ptrReadU16Le(d.ptr, off + 10);
+  let key = if (keyOff >= 0 && keyOff + keyLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, keyOff), keyLen) else "";
+  let display = if (dispOff >= 0 && dispOff + dispLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, dispOff), dispLen) else key;
+  MkEnEntry { key: key, display: display, weight: ptrReadU16Le(d.ptr, off + 12), flags: ptrReadU16Le(d.ptr, off + 14) }
 }
 
 def entryKeyAt(d: EnDictView, idx: Int): String = {
-    let off = d.entriesOff + idx * 16;
-    let keyOff = d.strOff + ptrReadU32Le(d.ptr, off); let keyLen = ptrReadU16Le(d.ptr, off + 8);
-    if (keyOff >= 0 && keyOff + keyLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, keyOff), keyLen) else ""
+  let off = d.entriesOff + idx * 16;
+  let keyOff = d.strOff + ptrReadU32Le(d.ptr, off); let keyLen = ptrReadU16Le(d.ptr, off + 8);
+  if (keyOff >= 0 && keyOff + keyLen <= d.byteLen) ptrSliceToString(ptrOffset(d.ptr, keyOff), keyLen) else ""
 }
 
 def lowerBound(d: EnDictView, lower: String): Int = {
-    let lo = cellNew(0); let hi = cellNew(d.entryCount);
-    while (cellGet(lo) < cellGet(hi)) { let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2; if (entryKeyAt(d, mid) < lower) cellSet(lo, mid + 1) else cellSet(hi, mid) };
-    cellGet(lo)
+  let lo = cellNew(0); let hi = cellNew(d.entryCount);
+  while (cellGet(lo) < cellGet(hi)) { let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2; if (entryKeyAt(d, mid) < lower) cellSet(lo, mid + 1) else cellSet(hi, mid) };
+  cellGet(lo)
 }
 
 pub def lookupExact(d: EnDictView, lower: String): Option EnEntry =
-    if (strLen(lower) <= 0 || d.entryCount <= 0) None
-    else { let idx = lowerBound(d, lower); if (idx < d.entryCount) { let e = entryAt(d, idx); if (e.key == lower) Some(e) else None } else None }
+  if (strLen(lower) <= 0 || d.entryCount <= 0) None
+  else { let idx = lowerBound(d, lower); if (idx < d.entryCount) { let e = entryAt(d, idx); if (e.key == lower) Some(e) else None } else None }
 
 def tryMorphStem(d: EnDictView, stem: String, suffix: String): Option EnMorphHit =
-    if (strLen(stem) < 3) None
-    else match lookupExact(d, stem) {
-        None -> None,
-        Some(e) ->
-            if ((e.flags & 1) != 0 && suffix != "s") None
-            else if (suffix == "ies" || suffix == "ied") {
-                let dlen = strLen(e.display);
-                if (dlen > 0 && (strByteAt(e.display, dlen - 1) == 121 || strByteAt(e.display, dlen - 1) == 89)) {
-                    Some(MkEnMorphHit { display: strSlice(e.display, 0, dlen - 1) + suffix, weight: (e.weight * 3) / 4, flags: e.flags })
-                } else None
-            } else Some(MkEnMorphHit { display: e.display + suffix, weight: (e.weight * 3) / 4, flags: e.flags }),
-    }
+  if (strLen(stem) < 3) None
+  else match lookupExact(d, stem) {
+    None -> None,
+    Some(e) ->
+      if ((e.flags & 1) != 0 && suffix != "s") None
+      else if (suffix == "ies" || suffix == "ied") {
+        let dlen = strLen(e.display);
+        if (dlen > 0 && (strByteAt(e.display, dlen - 1) == 121 || strByteAt(e.display, dlen - 1) == 89)) {
+          Some(MkEnMorphHit { display: strSlice(e.display, 0, dlen - 1) + suffix, weight: (e.weight * 3) / 4, flags: e.flags })
+        } else None
+      } else Some(MkEnMorphHit { display: e.display + suffix, weight: (e.weight * 3) / 4, flags: e.flags }),
+  }
 
 def trySuffixWithSilentE(d: EnDictView, lower: String, suf: String, allowSilentE: Bool): Option EnMorphHit =
-    if (!strEndsWith(lower, suf)) None
-    else {
-        let stem = strSlice(lower, 0, strLen(lower) - strLen(suf));
-        match tryMorphStem(d, stem, suf) {
-            Some(hit) -> Some(hit),
-            None -> if (allowSilentE && strLen(stem) >= 3) match lookupExact(d, stem + "e") {
-                Some(e) if (strLen(e.display) > 0 && strByteAt(e.display, strLen(e.display) - 1) == 101) ->
-                    Some(MkEnMorphHit { display: strSlice(e.display, 0, strLen(e.display) - 1) + suf, weight: (e.weight * 3) / 4, flags: e.flags }),
-                _ -> None,
-            } else None,
-        }
+  if (!strEndsWith(lower, suf)) None
+  else {
+    let stem = strSlice(lower, 0, strLen(lower) - strLen(suf));
+    match tryMorphStem(d, stem, suf) {
+      Some(hit) -> Some(hit),
+      None -> if (allowSilentE && strLen(stem) >= 3) match lookupExact(d, stem + "e") {
+        Some(e) if (strLen(e.display) > 0 && strByteAt(e.display, strLen(e.display) - 1) == 101) ->
+          Some(MkEnMorphHit { display: strSlice(e.display, 0, strLen(e.display) - 1) + suf, weight: (e.weight * 3) / 4, flags: e.flags }),
+        _ -> None,
+      } else None,
     }
+  }
 
 pub def lookupWithMorphology(d: EnDictView, lower: String): Option EnMorphHit =
-    match lookupExact(d, lower) {
-        Some(e) -> Some(MkEnMorphHit { display: e.display, weight: e.weight, flags: e.flags }),
-        None -> {
-            let n = strLen(lower); let allLo = cellNew(n >= 4); let i = cellNew(0);
-            while (cellGet(i) < n && cellGet(allLo)) { if (!isAsciiLowerByte(strByteAt(lower, cellGet(i)))) cellSet(allLo, false); cellSet(i, cellGet(i) + 1) };
-            if (!cellGet(allLo)) None
-            else {
-                let res: Cell (Option EnMorphHit) = cellNew(
-                    if (strEndsWith(lower, "ies")) tryMorphStem(d, strSlice(lower, 0, n - 3) + "y", "ies")
-                    else if (strEndsWith(lower, "ied")) tryMorphStem(d, strSlice(lower, 0, n - 3) + "y", "ied")
-                    else None
-                );
-                let trySuf = (suf: String, silentE: Bool) -> match cellGet(res) { None -> cellSet(res, trySuffixWithSilentE(d, lower, suf, silentE)), Some(_) -> () };
-                trySuf("ing", true); trySuf("ed", true); trySuf("es", false);
-                trySuf("er", true); trySuf("ly", false); trySuf("s", false); trySuf("d", false);
-                cellGet(res)
-            }
-        },
-    }
+  match lookupExact(d, lower) {
+    Some(e) -> Some(MkEnMorphHit { display: e.display, weight: e.weight, flags: e.flags }),
+    None -> {
+      let n = strLen(lower); let allLo = cellNew(n >= 4); let i = cellNew(0);
+      while (cellGet(i) < n && cellGet(allLo)) { if (!isAsciiLowerByte(strByteAt(lower, cellGet(i)))) cellSet(allLo, false); cellSet(i, cellGet(i) + 1) };
+      if (!cellGet(allLo)) None
+      else {
+        let res: Cell (Option EnMorphHit) = cellNew(
+          if (strEndsWith(lower, "ies")) tryMorphStem(d, strSlice(lower, 0, n - 3) + "y", "ies")
+          else if (strEndsWith(lower, "ied")) tryMorphStem(d, strSlice(lower, 0, n - 3) + "y", "ied")
+          else None
+        );
+        let trySuf = (suf: String, silentE: Bool) -> match cellGet(res) { None -> cellSet(res, trySuffixWithSilentE(d, lower, suf, silentE)), Some(_) -> () };
+        trySuf("ing", true); trySuf("ed", true); trySuf("es", false);
+        trySuf("er", true); trySuf("ly", false); trySuf("s", false); trySuf("d", false);
+        cellGet(res)
+      }
+    },
+  }
 
 pub def prefixInfo(d: EnDictView, lower: String): Option (Int, Bool) =
-    if (strLen(lower) <= 0 || d.entryCount <= 0) None
-    else {
-        let lowerLen = strLen(lower); let idx = cellNew(lowerBound(d, lower));
-        let maxW = cellNew(0); let found = cellNew(false); let hasLonger = cellNew(false); let scanned = cellNew(0); let stop = cellNew(false);
-        while (cellGet(idx) < d.entryCount && cellGet(scanned) < 96 && !cellGet(stop)) {
-            let e = entryAt(d, cellGet(idx));
-            if (!strStartsWith(e.key, lower)) cellSet(stop, true)
-            else {
-                cellSet(found, true); if (e.weight > cellGet(maxW)) cellSet(maxW, e.weight);
-                if (strLen(e.key) > lowerLen) cellSet(hasLonger, true);
-                cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1)
-            }
-        };
-        if (cellGet(found)) Some((cellGet(maxW), cellGet(hasLonger))) else None
-    }
+  if (strLen(lower) <= 0 || d.entryCount <= 0) None
+  else {
+    let lowerLen = strLen(lower); let idx = cellNew(lowerBound(d, lower));
+    let maxW = cellNew(0); let found = cellNew(false); let hasLonger = cellNew(false); let scanned = cellNew(0); let stop = cellNew(false);
+    while (cellGet(idx) < d.entryCount && cellGet(scanned) < 96 && !cellGet(stop)) {
+      let e = entryAt(d, cellGet(idx));
+      if (!strStartsWith(e.key, lower)) cellSet(stop, true)
+      else {
+        cellSet(found, true); if (e.weight > cellGet(maxW)) cellSet(maxW, e.weight);
+        if (strLen(e.key) > lowerLen) cellSet(hasLonger, true);
+        cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1)
+      }
+    };
+    if (cellGet(found)) Some((cellGet(maxW), cellGet(hasLonger))) else None
+  }
 
 pub def lookupPrefix(d: EnDictView, lower: String, limit: Int): Vec EnEntry =
-    if (strLen(lower) <= 0 || limit <= 0 || d.entryCount <= 0) vecNew()
-    else {
-        let lowerLen = strLen(lower); let idx = cellNew(lowerBound(d, lower));
-        let pool: Vec EnEntry = vecNew(); let scanned = cellNew(0); let stop = cellNew(false);
-        while (cellGet(idx) < d.entryCount && cellGet(scanned) < 160 && !cellGet(stop)) {
-            let e = entryAt(d, cellGet(idx));
-            if (!strStartsWith(e.key, lower)) cellSet(stop, true)
-            else { vecPush(pool, e); cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1) }
-        };
-        vecSortBy(pool, MkEnEntry { key: "", display: "", weight: 0, flags: 0 }, (a: EnEntry, b: EnEntry) -> {
-            let aEx = if (strLen(a.key) == lowerLen) 1 else 0; let bEx = if (strLen(b.key) == lowerLen) 1 else 0;
-            if (bEx != aEx) bEx - aEx else if (b.weight != a.weight) b.weight - a.weight else strLen(a.key) - strLen(b.key)
-        });
-        while (vecLen(pool) > limit) { let _ = vecPop(pool); () };
-        pool
-    }
+  if (strLen(lower) <= 0 || limit <= 0 || d.entryCount <= 0) vecNew()
+  else {
+    let lowerLen = strLen(lower); let idx = cellNew(lowerBound(d, lower));
+    let pool: Vec EnEntry = vecNew(); let scanned = cellNew(0); let stop = cellNew(false);
+    while (cellGet(idx) < d.entryCount && cellGet(scanned) < 160 && !cellGet(stop)) {
+      let e = entryAt(d, cellGet(idx));
+      if (!strStartsWith(e.key, lower)) cellSet(stop, true)
+      else { vecPush(pool, e); cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1) }
+    };
+    vecSortBy(pool, MkEnEntry { key: "", display: "", weight: 0, flags: 0 }, (a: EnEntry, b: EnEntry) -> {
+      let aEx = if (strLen(a.key) == lowerLen) 1 else 0; let bEx = if (strLen(b.key) == lowerLen) 1 else 0;
+      if (bEx != aEx) bEx - aEx else if (b.weight != a.weight) b.weight - a.weight else strLen(a.key) - strLen(b.key)
+    });
+    while (vecLen(pool) > limit) { let _ = vecPop(pool); () };
+    pool
+  }
 
 def getOrBuildT9Index(d: EnDictView): Map String (Vec Int) =
-    match cellGet(d.t9Index) {
-        Some(m) -> m,
-        None -> {
-            let m: Map String (Vec Int) = mapNew(); let keys: Vec String = vecNew(); let i = cellNew(0);
-            while (cellGet(i) < d.entryCount) {
-                let idx = cellGet(i); let e = entryAt(d, idx); let klen = strLen(e.key);
-                if (e.weight >= (if (klen == 2) 50000 else if (klen == 3) 42000 else 32000)) {
-                    match wordToT9Digits(e.key) {
-                        Some(k) -> match mapGet(m, k) {
-                            Some(b) -> vecPush(b, idx),
-                            None -> { let b: Vec Int = vecNew(); vecPush(b, idx); mapInsert(m, k, b); vecPush(keys, k) },
-                        },
-                        None -> (),
-                    }
-                };
-                cellSet(i, idx + 1)
-            };
-            let ki = cellNew(0);
-            while (cellGet(ki) < vecLen(keys)) {
-                match mapGet(m, vecGetOr(keys, cellGet(ki), "")) {
-                    Some(bucket) -> {
-                        vecSortBy(bucket, 0, (a: Int, b: Int) -> entryAt(d, b).weight - entryAt(d, a).weight);
-                        while (vecLen(bucket) > 4) { let _ = vecPop(bucket); () }
-                    },
-                    None -> (),
-                };
-                cellSet(ki, cellGet(ki) + 1)
-            };
-            cellSet(d.t9Index, Some(m)); m
-        },
-    }
+  match cellGet(d.t9Index) {
+    Some(m) -> m,
+    None -> {
+      let m: Map String (Vec Int) = mapNew(); let keys: Vec String = vecNew(); let i = cellNew(0);
+      while (cellGet(i) < d.entryCount) {
+        let idx = cellGet(i); let e = entryAt(d, idx); let klen = strLen(e.key);
+        if (e.weight >= (if (klen == 2) 50000 else if (klen == 3) 42000 else 32000)) {
+          match wordToT9Digits(e.key) {
+            Some(k) -> match mapGet(m, k) {
+              Some(b) -> vecPush(b, idx),
+              None -> { let b: Vec Int = vecNew(); vecPush(b, idx); mapInsert(m, k, b); vecPush(keys, k) },
+            },
+            None -> (),
+          }
+        };
+        cellSet(i, idx + 1)
+      };
+      let ki = cellNew(0);
+      while (cellGet(ki) < vecLen(keys)) {
+        match mapGet(m, vecGetOr(keys, cellGet(ki), "")) {
+          Some(bucket) -> {
+            vecSortBy(bucket, 0, (a: Int, b: Int) -> entryAt(d, b).weight - entryAt(d, a).weight);
+            while (vecLen(bucket) > 4) { let _ = vecPop(bucket); () }
+          },
+          None -> (),
+        };
+        cellSet(ki, cellGet(ki) + 1)
+      };
+      cellSet(d.t9Index, Some(m)); m
+    },
+  }
 
 pub def lookupT9(d: EnDictView, digits: String, limit: Int): Vec EnEntry =
-    if (limit <= 0 || d.entryCount <= 0 || !isValidT9Digits(digits)) vecNew()
-    else match mapGet(getOrBuildT9Index(d), digits) {
-        None -> vecNew(),
-        Some(indices) -> {
-            let takeN = minInt(limit, vecLen(indices)); let out: Vec EnEntry = vecWithCap(takeN); let i = cellNew(0);
-            while (cellGet(i) < takeN) { vecPush(out, entryAt(d, vecGetOr(indices, cellGet(i), 0))); cellSet(i, cellGet(i) + 1) };
-            out
-        },
-    }
+  if (limit <= 0 || d.entryCount <= 0 || !isValidT9Digits(digits)) vecNew()
+  else match mapGet(getOrBuildT9Index(d), digits) {
+    None -> vecNew(),
+    Some(indices) -> {
+      let takeN = minInt(limit, vecLen(indices)); let out: Vec EnEntry = vecWithCap(takeN); let i = cellNew(0);
+      while (cellGet(i) < takeN) { vecPush(out, entryAt(d, vecGetOr(indices, cellGet(i), 0))); cellSet(i, cellGet(i) + 1) };
+      out
+    },
+  }
 
 pub def formatEnglishDisplay(rawSlice: String, canonical: String): String =
-    if (hasUpperAscii(rawSlice)) rawSlice else canonical
+  if (hasUpperAscii(rawSlice)) rawSlice else canonical
 
 pub def resolveEnglishDisplay(rawSlice: String, userDisp: Option String, dictDisp: Option String): String =
-    if (hasUpperAscii(rawSlice)) rawSlice
-    else match userDisp {
-        Some(ud) if (hasUpperAscii(ud)) -> ud,
-        _ -> match dictDisp {
-            Some(dd) if (hasUpperAscii(dd)) -> dd,
-            _ -> match userDisp { Some(ud) -> ud, None -> match dictDisp { Some(dd) -> dd, None -> rawSlice } },
-        },
-    }
+  if (hasUpperAscii(rawSlice)) rawSlice
+  else match userDisp {
+    Some(ud) if (hasUpperAscii(ud)) -> ud,
+    _ -> match dictDisp {
+      Some(dd) if (hasUpperAscii(dd)) -> dd,
+      _ -> match userDisp { Some(ud) -> ud, None -> match dictDisp { Some(dd) -> dd, None -> rawSlice } },
+    },
+  }

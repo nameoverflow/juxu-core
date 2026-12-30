@@ -15,689 +15,689 @@ use emoji.{emojiInjectCandidates, emojiInjectSpacelessCandidates}
 use neural.{neuralEvalNextCharCalibration, rwkvStateEmpty}
 use personalization.{personalContinuationsNew, personalScore, personalStateBonus, contextEmpty}
 use juxu_core.{
-    JuxuEngine, JuxuError, EmptyPath, formatError,
-    InputSchema, Pinyin, Wubi86, Wubi98, Wubi06, Xiaohe, Cangjie3, Cangjie5, Cangjie6,
-    DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
-    ConfigFormat, Toml, Json,
-    PagePrev, PageNext,
-    SpecialKey, KeyBackspace, KeyReturn, KeySpace,
-    InputEvent, SelectPage, SelectAbs, TurnPage, ToggleAscii, keyChar, keySpecial,
-    CandidateBadge, NoBadge, Wildcard, candidateBadge, emptyCandidate,
-    EngineSnapshot, formatSnapshot, snapConsumed, snapCommitText,
-    engineNew, loadDict, hasActiveDict,
-    applyConfig, exportConfig, convertConfig, getSchema,
-    step, typeAscii, clear,
-    setContext, predictNext, acceptPrediction, allCandidates,
-    addUserPhrase, removeUserPhrase, listUserPhrases,
-    exportUserDataTsv, importUserDataTsv,
-    importUserDataTsv, exportUserDataTsv,
-    trimMemory, snapshotToJson,
+  JuxuEngine, JuxuError, EmptyPath, formatError,
+  InputSchema, Pinyin, Wubi86, Wubi98, Wubi06, Xiaohe, Cangjie3, Cangjie5, Cangjie6,
+  DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
+  ConfigFormat, Toml, Json,
+  PagePrev, PageNext,
+  SpecialKey, KeyBackspace, KeyReturn, KeySpace,
+  InputEvent, SelectPage, SelectAbs, TurnPage, ToggleAscii, keyChar, keySpecial,
+  CandidateBadge, NoBadge, Wildcard, candidateBadge, emptyCandidate,
+  EngineSnapshot, formatSnapshot, snapConsumed, snapCommitText,
+  engineNew, loadDict, hasActiveDict,
+  applyConfig, exportConfig, convertConfig, getSchema,
+  step, typeAscii, clear,
+  setContext, predictNext, acceptPrediction, allCandidates,
+  addUserPhrase, removeUserPhrase, listUserPhrases,
+  exportUserDataTsv, importUserDataTsv,
+  importUserDataTsv, exportUserDataTsv,
+  trimMemory, snapshotToJson,
 }
 
 def strContains(hay: String, needle: String): Bool = {
-    let hl = strLen(hay);
-    let nl = strLen(needle);
-    if (nl == 0) true
-    else if (nl > hl) false
-    else {
-        let found = cellNew(false);
-        let i = cellNew(0);
-        while (cellGet(i) <= hl - nl && !cellGet(found)) {
-            let j = cellNew(0);
-            let ok = cellNew(true);
-            while (cellGet(j) < nl && cellGet(ok)) {
-                if (strByteAt(hay, cellGet(i) + cellGet(j)) != strByteAt(needle, cellGet(j))) {
-                    cellSet(ok, false)
-                } else ();
-                cellSet(j, cellGet(j) + 1)
-            };
-            if (cellGet(ok)) cellSet(found, true) else ();
-            cellSet(i, cellGet(i) + 1)
-        };
-        cellGet(found)
-    }
+  let hl = strLen(hay);
+  let nl = strLen(needle);
+  if (nl == 0) true
+  else if (nl > hl) false
+  else {
+    let found = cellNew(false);
+    let i = cellNew(0);
+    while (cellGet(i) <= hl - nl && !cellGet(found)) {
+      let j = cellNew(0);
+      let ok = cellNew(true);
+      while (cellGet(j) < nl && cellGet(ok)) {
+        if (strByteAt(hay, cellGet(i) + cellGet(j)) != strByteAt(needle, cellGet(j))) {
+          cellSet(ok, false)
+        } else ();
+        cellSet(j, cellGet(j) + 1)
+      };
+      if (cellGet(ok)) cellSet(found, true) else ();
+      cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+  }
 }
 
 def fail(msg: String): Void = {
-    printLn("ASSERT FAILED: " + msg);
-    exit(1)
+  printLn("ASSERT FAILED: " + msg);
+  exit(1)
 }
 
 def assertTrue(cond: Bool, msg: String): Void =
-    if (!cond) fail(msg) else ()
+  if (!cond) fail(msg) else ()
 
 def assertEqStr(actual: String, expected: String, msg: String): Void =
-    if (actual != expected) {
-        fail(msg + ": expected `" + expected + "`, got `" + actual + "`")
-    } else ()
+  if (actual != expected) {
+    fail(msg + ": expected `" + expected + "`, got `" + actual + "`")
+  } else ()
 
 def loadAllDicts(eng: JuxuEngine, dictRoot: String): Result Void JuxuError = {
-    loadDict(eng, PinyinDict, dictRoot + "/pinyin.pydict")?;
-    loadDict(eng, AuxModel, dictRoot + "/wubi_aux.wbaux")?;
-    loadDict(eng, EnglishDict, dictRoot + "/english.endict")?;
-    loadDict(eng, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict")?;
-    loadDict(eng, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict")?;
-    Ok(())
+  loadDict(eng, PinyinDict, dictRoot + "/pinyin.pydict")?;
+  loadDict(eng, AuxModel, dictRoot + "/wubi_aux.wbaux")?;
+  loadDict(eng, EnglishDict, dictRoot + "/english.endict")?;
+  loadDict(eng, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict")?;
+  loadDict(eng, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict")?;
+  Ok(())
 }
 
 def main(): Void = {
-    let dictRoot = "/Users/nomofu/code/juxu/Resources/Dicts";
-    let eng = engineNew();
+  let dictRoot = "/Users/nomofu/code/juxu/Resources/Dicts";
+  let eng = engineNew();
 
-    // 1. Structured JuxuError + `Eq` + `?` propagation
-    match loadDict(eng, PinyinDict, "") {
-        Err(e) -> assertTrue(e == EmptyPath, "empty path -> Err(EmptyPath)"),
-        Ok(_) -> fail("empty path should fail"),
+  // 1. Structured JuxuError + `Eq` + `?` propagation
+  match loadDict(eng, PinyinDict, "") {
+    Err(e) -> assertTrue(e == EmptyPath, "empty path -> Err(EmptyPath)"),
+    Ok(_) -> fail("empty path should fail"),
+  };
+  match loadAllDicts(eng, dictRoot) {
+    Ok(_) -> (),
+    Err(e) -> fail("loadAllDicts failed: " + formatError(e)),
+  };
+
+  // 2. ConfigFormat ADT (`Toml` / `Json`) + typed `getSchema`
+  applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\n");
+  assertTrue(getSchema(eng) == Pinyin, "schema == Pinyin");
+  assertTrue(hasActiveDict(eng), "hasActiveDict(Pinyin)");
+  assertTrue(strContains(exportConfig(eng, Toml), "pinyin"), "exportConfig(Toml) contains pinyin");
+  let cfgJson = convertConfig(Toml, Json, "[general]\nschema = \"pinyin\"\npage_size = 7\n");
+  assertTrue(strContains(cfgJson, "\"pageSize\":7"), "convertConfig Toml->Json");
+  assertTrue(strContains(convertConfig(Json, Toml, cfgJson), "pinyin"), "convertConfig Json->Toml");
+
+  // 3. Ergonomic `typeAscii` + `EngineSnapshot` + `Show` + `CandidateBadge`
+  let s1 = typeAscii(eng, "nihao", intToI64(1000), intToI64(50));
+  assertTrue(snapConsumed(s1), "nihao consumed");
+  assertTrue(vecLen(s1.pageCandidates) > 0, "nihao has candidates");
+  let top1 = vecGetOr(s1.pageCandidates, 0, emptyCandidate());
+  assertEqStr(top1.text, "你好", "nihao top1");
+  assertTrue(candidateBadge(top1) == NoBadge, "top1 badge == NoBadge");
+  assertTrue(strContains(formatSnapshot(s1), "你好"), "formatSnapshot contains 你好");
+  assertTrue(strContains(snapshotToJson(eng, s1), "\"你好\""), "snapshotToJson contains 你好");
+
+  // 4. Unified `step` with algebraic `InputEvent` variants
+  let sPage = step(eng, TurnPage(PageNext));
+  assertTrue(snapConsumed(sPage), "TurnPage(PageNext) consumed");
+  let _ = step(eng, TurnPage(PagePrev));
+  let sCommit = step(eng, SelectPage { index: 0, atMs: intToI64(2000) });
+  assertEqStr(snapCommitText(sCommit), "你好", "SelectPage commits 你好");
+
+  // Special key via `SpecialKey` ADT
+  let sBs = step(eng, keySpecial(KeyBackspace, intToI64(2100)));
+  assertTrue(!snapConsumed(sBs), "Backspace on empty composition passes through");
+
+  // 5. Context & next-word prediction
+  setContext(eng, "今天天气");
+  let preds = predictNext(eng, 5);
+  assertTrue(vecLen(preds) > 0, "predictNext returns predictions");
+
+  // 6. Toggle ASCII via `InputEvent`
+  let sAsc = step(eng, ToggleAscii);
+  assertTrue(sAsc.asciiMode, "ToggleAscii on");
+  let sZh = step(eng, ToggleAscii);
+  assertTrue(!sZh.asciiMode, "ToggleAscii off");
+
+  // 7. User phrases (Wubi86 schema) + `Show`/`Eq`
+  applyConfig(eng, Toml, "[general]\nschema = \"86\"\n");
+  assertTrue(getSchema(eng) == Wubi86, "schema == Wubi86");
+  match addUserPhrase(eng, "句序核心") {
+    Some(code) -> assertTrue(strLen(code) > 0, "addUserPhrase code non-empty"),
+    None -> fail("addUserPhrase returned None"),
+  };
+  let phrases = listUserPhrases(eng);
+  assertTrue(vecLen(phrases) >= 1, "listUserPhrases >= 1");
+  assertTrue(removeUserPhrase(eng, "句序核心"), "removeUserPhrase true");
+
+  // 8. Wubi98 spaceless: 1-segment exact single-char preferred over spurious multi-segment splits
+  applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\n");
+  clear(eng);
+  setContext(eng, "");
+  let sTmh = typeAscii(eng, "tmh", intToI64(3000), intToI64(50));
+  assertEqStr(vecGetOr(sTmh.pageCandidates, 0, emptyCandidate()).text, "币", "tmh top1 == 币");
+  assertEqStr(sTmh.displayPreedit, "币", "tmh preedit == 币");
+  // Continuing to `tmhe` still extends the intact underlying beam (`身上` + `有`)
+  let sTmhe = typeAscii(eng, "e", intToI64(3200), intToI64(50));
+  assertEqStr(vecGetOr(sTmhe.pageCandidates, 0, emptyCandidate()).text, "身上有", "tmhe top1 == 身上有");
+  clear(eng);
+  setContext(eng, "温柔");
+  let sRpv = typeAscii(eng, "rpv", intToI64(3400), intToI64(50));
+  assertEqStr(vecGetOr(sRpv.pageCandidates, 0, emptyCandidate()).text, "按", "温柔+rpv top1 == 按");
+  clear(eng);
+  setContext(eng, "");
+  let sQii = typeAscii(eng, "qii", intToI64(3600), intToI64(50));
+  assertEqStr(vecGetOr(sQii.pageCandidates, 0, emptyCandidate()).text, "兆", "qii top1 == 兆");
+  clear(eng);
+  setContext(eng, "");
+  let sGme = typeAscii(eng, "gme", intToI64(3800), intToI64(50));
+  assertEqStr(vecGetOr(sGme.pageCandidates, 0, emptyCandidate()).text, "现有", "gme top1 == 现有");
+  // High-freq 3-code single char protected even under strong context (`到+tmh -> 币`), while `dhe -> 还有` stays intact
+  clear(eng);
+  setContext(eng, "搞点丰富的因子到");
+  let sTmhCtx = typeAscii(eng, "tmh", intToI64(4000), intToI64(50));
+  assertEqStr(vecGetOr(sTmhCtx.pageCandidates, 0, emptyCandidate()).text, "币", "到+tmh top1 == 币");
+  clear(eng);
+  setContext(eng, "");
+  let sDhe = typeAscii(eng, "dhe", intToI64(4200), intToI64(50));
+  assertEqStr(vecGetOr(sDhe.pageCandidates, 0, emptyCandidate()).text, "还有", "dhe top1 == 还有");
+  // z-key pinyin reverse lookup RWKV context reranking
+  clear(eng);
+  setContext(eng, "发型的麻花");
+  let sZbian = typeAscii(eng, "zbian", intToI64(4400), intToI64(50));
+  assertEqStr(vecGetOr(sZbian.pageCandidates, 0, emptyCandidate()).text, "辫", "发型的麻花+zbian top1 == 辫");
+  clear(eng);
+  setContext(eng, "而是正常垂下来长");
+  let sZbin = typeAscii(eng, "zbin", intToI64(4600), intToI64(50));
+  assertEqStr(vecGetOr(sZbin.pageCandidates, 0, emptyCandidate()).text, "鬓", "而是正常垂下来长+zbin top1 == 鬓");
+
+  // 9. Pinyin single-syllable guard (`jie` / `xian` must not be hijacked by `ji'e`/`xi'an`) & Emoji placement
+  applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\nemoji_candidates = true\n");
+  clear(eng);
+  setContext(eng, "");
+  let sJie = typeAscii(eng, "jie", intToI64(5000), intToI64(50));
+  assertTrue(vecGetOr(sJie.pageCandidates, 0, emptyCandidate()).text != "饥饿", "jie top1 must not be 饥饿");
+  clear(eng);
+  setContext(eng, "");
+  let sXian = typeAscii(eng, "xian", intToI64(5200), intToI64(50));
+  assertTrue(vecGetOr(sXian.pageCandidates, 0, emptyCandidate()).text != "西安", "xian top1 must not be 西安");
+  clear(eng);
+  setContext(eng, "");
+  let sXiAn = typeAscii(eng, "xi'an", intToI64(5400), intToI64(50));
+  assertEqStr(vecGetOr(sXiAn.pageCandidates, 0, emptyCandidate()).text, "西安", "xi'an with apostrophe top1 == 西安");
+  clear(eng);
+  setContext(eng, "");
+  let sYou = typeAscii(eng, "you", intToI64(5600), intToI64(50));
+  assertTrue(vecGetOr(sYou.pageCandidates, 1, emptyCandidate()).badge != 6, "you rank2 must not be emoji");
+
+  // 10. Regression tests (Astra review fixes)
+  // 10a. Stable sort tie-breaking on aux lookupPinyin("ba", 200)
+  match auxOpenMmap(dictRoot + "/wubi_aux.wbaux") {
+    Ok(auxV) -> {
+      let baHits = lookupPinyin(auxV, "ba", 200);
+      assertTrue(vecLen(baHits) > 68, "lookupPinyin(ba, 200) has >68 hits");
+      let dummyHit = MkPinyinReverseHit { cp: 0, weight: 0, pinyin: "", exact: false };
+      assertEqStr(codepointToString(vecGetOr(baHits, 66, dummyHit).cp), "坺", "ba index 66 (rank 67) stable tie == 坺");
+    },
+    Err(e) -> fail("auxOpenMmap failed: " + e),
+  };
+  // 10b. QWERTY touch tie-breaking at (0.5, 0.0) -> q, w, a
+  let choices05 = keyChoicesForObs(keyObsTouch(113, 0.5, 0.0, 0), keyLayoutDefault(), touchProfileNew(), false, false);
+  assertTrue(vecLen(choices05) >= 3, "keyChoicesForObs(0.5, 0.0) has >=3 choices");
+  let dummyChoice = MkKeyChoice { key: 0, relLogp: 0.0, isPressed: false, isBoundary: false };
+  assertTrue(vecGetOr(choices05, 0, dummyChoice).key == 17, "touch (0.5,0) choice0 == q (17)");
+  assertTrue(vecGetOr(choices05, 1, dummyChoice).key == 23, "touch (0.5,0) choice1 == w (23)");
+  assertTrue(vecGetOr(choices05, 2, dummyChoice).key == 1, "touch (0.5,0) choice2 == a (1)");
+  // 10c. Config cross-format boolean alias isolation
+  let cfgTomlBleed = configFromTomlStr("[general]\nsmartPunctuation = false\n");
+  assertTrue(cfgTomlBleed.smartPunctuation, "TOML must ignore camelCase smartPunctuation");
+  let cfgJsonBleed = configFromJsonStr("{\"smart_punctuation\": false}");
+  assertTrue(cfgJsonBleed.smartPunctuation, "JSON must ignore snake_case smart_punctuation");
+  // 10d. Unsigned u32 weight >= 2^31 must not overflow to negative / NaN JSON
+  assertTrue(u32I64ToFloat(3088047558) > 3000000000.0, "u32I64ToFloat(3088047558) > 3e9");
+  applyConfig(eng, Toml, "[general]\nschema = \"wubi98\"\nspaceless = false\n");
+  clear(eng);
+  setContext(eng, "");
+  let sTrwu = typeAscii(eng, "trwu", intToI64(6000), intToI64(50));
+  let trwuJson = snapshotToJson(eng, sTrwu);
+  assertTrue(!strContains(trwuJson, "nan") && !strContains(trwuJson, "NaN"), "wubi98 trwu JSON has no NaN");
+  // 10e. PersonalContinuations TSV export/import roundtrip (CONT_SEQ/CONT_MODEL/CONT_UNI/CONT)
+  let sampleContTsv = "CONT_SEQ\t42\nCONT_MODEL\t1234\nCONT_UNI\t42\t3.0000\t4e2d:42:3.0000\nCONT\t4e2d\t42\t2.0000\t6587:2.0000\n";
+  let engRt = engineNew();
+  importUserDataTsv(engRt, sampleContTsv);
+  let exportedRt = exportUserDataTsv(engRt);
+  assertTrue(strContains(exportedRt, "CONT_SEQ\t42"), "roundtrip preserves CONT_SEQ");
+  assertTrue(strContains(exportedRt, "CONT_MODEL\t1234"), "roundtrip preserves CONT_MODEL");
+  assertTrue(strContains(exportedRt, "CONT_UNI\t42"), "roundtrip preserves CONT_UNI");
+  assertTrue(strContains(exportedRt, "CONT\t4e2d\t42"), "roundtrip preserves CONT row");
+  // 10f. Submodule public API compatibility
+  let t9a = match letterToT9Digit(97) { Some(d) -> d, None -> -1 };
+  assertTrue(t9a == 50, "letterToT9Digit('a') == Some(50)");
+  let t9bad = match letterToT9Digit(48) { Some(_) -> false, None -> true };
+  assertTrue(t9bad, "letterToT9Digit('0') == None");
+  assertTrue(syllableToT9Digits("nihao") == "64426", "pinyin_dict.syllableToT9Digits('nihao') == '64426'");
+  let pEmpty = personalContinuationsNew();
+  assertTrue(personalScore(pEmpty, contextEmpty(), "你好") == 0.0, "personalScore empty == 0.0");
+  assertTrue(personalStateBonus(pEmpty, contextEmpty(), 20320, rwkvStateEmpty()) == 0.0, "personalStateBonus empty == 0.0");
+  let _ = emojiInjectCandidates;
+  let _ = emojiInjectSpacelessCandidates;
+  let _ = neuralEvalNextCharCalibration;
+
+  // 11. Unified mixed Chinese-English & sentence escape hatches (Pinyin + Spaceless Wubi98)
+  applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\npage_size = 9\n");
+  clear(eng); setContext(eng, "");
+  let sGit = typeAscii(eng, "yonggittijiaoyixia", intToI64(7000), intToI64(50));
+  assertEqStr(vecGetOr(sGit.pageCandidates, 0, emptyCandidate()).text, "用Git提交一下", "mid-sentence Git top1");
+  clear(eng); setContext(eng, "");
+  let sApiBug = typeAscii(eng, "zhegeapiyoubug", intToI64(7200), intToI64(50));
+  assertEqStr(vecGetOr(sApiBug.pageCandidates, 0, emptyCandidate()).text, "这个API有bug", "mid-sentence API+bug top1");
+  clear(eng); setContext(eng, "");
+  let sQuoted = typeAscii(eng, "wogangcaikandao'juxu'zhegewenti", intToI64(7400), intToI64(50));
+  assertEqStr(vecGetOr(sQuoted.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "quoted mid-sentence English top1");
+  clear(eng); setContext(eng, "");
+  let sLong = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7600), intToI64(50));
+  let longPrefIdx = cellNew(-1); let lpi = cellNew(0);
+  while (cellGet(lpi) < vecLen(sLong.pageCandidates)) {
+    if (vecGetOr(sLong.pageCandidates, cellGet(lpi), emptyCandidate()).text == "我刚才看到" && cellGet(longPrefIdx) < 0) cellSet(longPrefIdx, cellGet(lpi));
+    cellSet(lpi, cellGet(lpi) + 1)
+  };
+  assertTrue(cellGet(longPrefIdx) >= 0, "long-sentence >=5 char prefix available");
+  let sAfterPref = step(eng, SelectPage { index: cellGet(longPrefIdx), atMs: intToI64(7700) });
+  assertEqStr(snapCommitText(sAfterPref), "我刚才看到", "partial commit 5-char prefix");
+  let escIdx = cellNew(-1); let ei2 = cellNew(0);
+  while (cellGet(ei2) < vecLen(sAfterPref.pageCandidates)) {
+    if (vecGetOr(sAfterPref.pageCandidates, cellGet(ei2), emptyCandidate()).text == "juxu这个问题" && cellGet(escIdx) < 0) cellSet(escIdx, cellGet(ei2));
+    cellSet(ei2, cellGet(ei2) + 1)
+  };
+  assertTrue(cellGet(escIdx) >= 0, "head-English + Chinese-tail escape available");
+  let sEsc = step(eng, SelectPage { index: cellGet(escIdx), atMs: intToI64(7800) });
+  assertEqStr(snapCommitText(sEsc), "juxu这个问题", "commit head-English + Chinese-tail escape");
+  clear(eng); setContext(eng, "");
+  let s1Shot = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7900), intToI64(50));
+  assertEqStr(vecGetOr(s1Shot.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "1-shot lowercase English learned");
+  // Spaceless Wubi98 partial commit + Return trailing English
+  applyConfig(eng, Toml, "[general]\nschema = \"98\"\npage_size = 9\n[typing]\nspaceless = true\nsemicolon_quote_select = false\n");
+  clear(eng); setContext(eng, "");
+  let sWubiMix = typeAscii(eng, "tmhejuxu", intToI64(8000), intToI64(50));
+  let wbPrefIdx = cellNew(-1); let wi2 = cellNew(0);
+  while (cellGet(wi2) < vecLen(sWubiMix.pageCandidates)) {
+    if (vecGetOr(sWubiMix.pageCandidates, cellGet(wi2), emptyCandidate()).text == "身上有" && cellGet(wbPrefIdx) < 0) cellSet(wbPrefIdx, cellGet(wi2));
+    cellSet(wi2, cellGet(wi2) + 1)
+  };
+  assertTrue(cellGet(wbPrefIdx) >= 0, "spaceless Wubi98 prefix candidate available");
+  let sWbRem = step(eng, SelectPage { index: cellGet(wbPrefIdx), atMs: intToI64(8100) });
+  assertEqStr(snapCommitText(sWbRem), "身上有", "spaceless Wubi98 partial commit prefix");
+  let sWbRet = step(eng, keySpecial(KeyReturn, intToI64(8200)));
+  assertEqStr(snapCommitText(sWbRet), "juxu", "spaceless Wubi98 Return commits remaining English");
+
+  // 12. Min-cut auto-phrase cohesion, prediction auto-phrase, Pinyin single-char auto-phrase & PENDING TSV persistence
+  let hasUserPhrase = (e: JuxuEngine, target: String) -> {
+    let ps = listUserPhrases(e); let found = cellNew(false); let k = cellNew(0);
+    while (cellGet(k) < vecLen(ps) && !cellGet(found)) {
+      match vecGet(ps, cellGet(k)) { Some(p) if (p.phrase.text == target) -> cellSet(found, true), _ -> () };
+      cellSet(k, cellGet(k) + 1)
     };
-    match loadAllDicts(eng, dictRoot) {
-        Ok(_) -> (),
-        Err(e) -> fail("loadAllDicts failed: " + formatError(e)),
+    cellGet(found)
+  };
+  // 12a. Wubi98 spaceless: "的" + "榴" + "莲" must compose "榴莲" without being preempted by "的榴莲"
+  let engAp1 = engineNew();
+  assertTrue(match loadDict(engAp1, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict") { Ok(_) -> true, Err(_) -> false }, "load wubi98 for auto-phrase");
+  assertTrue(match loadDict(engAp1, AuxModel, dictRoot + "/wubi_aux.wbaux") { Ok(_) -> true, Err(_) -> false }, "load aux for auto-phrase");
+  applyConfig(engAp1, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+  let _ = typeAscii(engAp1, "r", intToI64(9000), intToI64(50));
+  let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9100) });
+  let _ = typeAscii(engAp1, "sqy", intToI64(9200), intToI64(50));
+  let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9400) });
+  let _ = typeAscii(engAp1, "alp", intToI64(9500), intToI64(50));
+  let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9700) });
+  assertTrue(hasUserPhrase(engAp1, "榴莲"), "min-cut allows 榴莲 after 的");
+  assertTrue(!hasUserPhrase(engAp1, "的榴莲"), "min-cut rejects spurious 的榴莲");
+  // 12b. Accepting idle prediction "莲" after "榴" also composes "榴莲"
+  let engAp2 = engineNew();
+  let _ = loadDict(engAp2, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+  let _ = loadDict(engAp2, AuxModel, dictRoot + "/wubi_aux.wbaux");
+  applyConfig(engAp2, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+  let _ = typeAscii(engAp2, "sqy", intToI64(10000), intToI64(50));
+  let _ = step(engAp2, SelectPage { index: 0, atMs: intToI64(10200) });
+  acceptPrediction(engAp2, "莲", intToI64(10400));
+  assertTrue(hasUserPhrase(engAp2, "榴莲"), "acceptPrediction participates in auto-phrase");
+  // 12c. Pinyin separate single-char commits ("liu" -> 榴, "lian" -> 莲) compose "榴莲"
+  let engAp3 = engineNew();
+  let _ = loadDict(engAp3, PinyinDict, dictRoot + "/pinyin.pydict");
+  let _ = loadDict(engAp3, AuxModel, dictRoot + "/wubi_aux.wbaux");
+  applyConfig(engAp3, Toml, "[general]\nschema = \"pinyin\"\n[typing]\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+  let pyPick = (keys: String, target: String, t0: Int64) -> {
+    let _ = typeAscii(engAp3, keys, t0, intToI64(50));
+    let allC = allCandidates(engAp3, 80); let idx = cellNew(0); let hit = cellNew(-1);
+    while (cellGet(idx) < vecLen(allC) && cellGet(hit) < 0) {
+      if (vecGetOr(allC, cellGet(idx), emptyCandidate()).text == target) cellSet(hit, cellGet(idx));
+      cellSet(idx, cellGet(idx) + 1)
     };
+    assertTrue(cellGet(hit) >= 0, "pinyin candidate found: " + target);
+    let _ = step(engAp3, SelectAbs { index: cellGet(hit), atMs: t0 + intToI64(300) }); ()
+  };
+  pyPick("liu", "榴", intToI64(11000));
+  pyPick("lian", "莲", intToI64(11500));
+  assertTrue(hasUserPhrase(engAp3, "榴莲"), "pinyin separate single-char commits compose 榴莲");
+  // 12d. PENDING ngrams persist across TSV export/import restart
+  let engAp4 = engineNew();
+  let _ = loadDict(engAp4, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+  applyConfig(engAp4, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = false\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+  let _ = typeAscii(engAp4, "sqy", intToI64(12000), intToI64(50));
+  let _ = step(engAp4, SelectPage { index: 0, atMs: intToI64(12200) });
+  let _ = typeAscii(engAp4, "alp", intToI64(12300), intToI64(50));
+  let _ = step(engAp4, SelectPage { index: 0, atMs: intToI64(12500) });
+  assertTrue(!hasUserPhrase(engAp4, "榴莲"), "first hit without LM stays pending");
+  let pendTsv = exportUserDataTsv(engAp4);
+  assertTrue(strContains(pendTsv, "PENDING\t榴莲\t1"), "PENDING row exported in TSV");
+  let engAp5 = engineNew();
+  let _ = loadDict(engAp5, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+  applyConfig(engAp5, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = false\nauto_phrase = true\nauto_phrase_threshold = 2\n");
+  importUserDataTsv(engAp5, pendTsv);
+  let _ = typeAscii(engAp5, "sqy", intToI64(25000), intToI64(50));
+  let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25200) });
+  let _ = typeAscii(engAp5, "alp", intToI64(25300), intToI64(50));
+  let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25500) });
+  assertTrue(hasUserPhrase(engAp5, "榴莲"), "PENDING restored across restart promotes on 2nd hit");
 
-    // 2. ConfigFormat ADT (`Toml` / `Json`) + typed `getSchema`
-    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\n");
-    assertTrue(getSchema(eng) == Pinyin, "schema == Pinyin");
-    assertTrue(hasActiveDict(eng), "hasActiveDict(Pinyin)");
-    assertTrue(strContains(exportConfig(eng, Toml), "pinyin"), "exportConfig(Toml) contains pinyin");
-    let cfgJson = convertConfig(Toml, Json, "[general]\nschema = \"pinyin\"\npage_size = 7\n");
-    assertTrue(strContains(cfgJson, "\"pageSize\":7"), "convertConfig Toml->Json");
-    assertTrue(strContains(convertConfig(Json, Toml, cfgJson), "pinyin"), "convertConfig Json->Toml");
+  // 13. Unified 1.0x RWKV probability mixed-English regression suite (Wubi 98/86/06, Xiaohe, Cangjie 3/5/6, Pinyin)
+  let engMix = engineNew();
+  let _ = loadDict(engMix, PinyinDict, dictRoot + "/pinyin.pydict");
+  let _ = loadDict(engMix, AuxModel, dictRoot + "/wubi_aux.wbaux");
+  let _ = loadDict(engMix, EnglishDict, dictRoot + "/english.endict");
+  let _ = loadDict(engMix, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
+  let _ = loadDict(engMix, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict");
+  let _ = loadDict(engMix, SchemaDict(Wubi06), dictRoot + "/wubi06.wbdict");
+  let _ = loadDict(engMix, SchemaDict(Xiaohe), dictRoot + "/xiaohe.wbdict");
+  let _ = loadDict(engMix, SchemaDict(Cangjie3), dictRoot + "/cangjie3.wbdict");
+  let _ = loadDict(engMix, SchemaDict(Cangjie5), dictRoot + "/cangjie5.wbdict");
+  let _ = loadDict(engMix, SchemaDict(Cangjie6), dictRoot + "/cangjie6.wbdict");
 
-    // 3. Ergonomic `typeAscii` + `EngineSnapshot` + `Show` + `CandidateBadge`
-    let s1 = typeAscii(eng, "nihao", intToI64(1000), intToI64(50));
-    assertTrue(snapConsumed(s1), "nihao consumed");
-    assertTrue(vecLen(s1.pageCandidates) > 0, "nihao has candidates");
-    let top1 = vecGetOr(s1.pageCandidates, 0, emptyCandidate());
-    assertEqStr(top1.text, "你好", "nihao top1");
-    assertTrue(candidateBadge(top1) == NoBadge, "top1 badge == NoBadge");
-    assertTrue(strContains(formatSnapshot(s1), "你好"), "formatSnapshot contains 你好");
-    assertTrue(strContains(snapshotToJson(eng, s1), "\"你好\""), "snapshotToJson contains 你好");
-
-    // 4. Unified `step` with algebraic `InputEvent` variants
-    let sPage = step(eng, TurnPage(PageNext));
-    assertTrue(snapConsumed(sPage), "TurnPage(PageNext) consumed");
-    let _ = step(eng, TurnPage(PagePrev));
-    let sCommit = step(eng, SelectPage { index: 0, atMs: intToI64(2000) });
-    assertEqStr(snapCommitText(sCommit), "你好", "SelectPage commits 你好");
-
-    // Special key via `SpecialKey` ADT
-    let sBs = step(eng, keySpecial(KeyBackspace, intToI64(2100)));
-    assertTrue(!snapConsumed(sBs), "Backspace on empty composition passes through");
-
-    // 5. Context & next-word prediction
-    setContext(eng, "今天天气");
-    let preds = predictNext(eng, 5);
-    assertTrue(vecLen(preds) > 0, "predictNext returns predictions");
-
-    // 6. Toggle ASCII via `InputEvent`
-    let sAsc = step(eng, ToggleAscii);
-    assertTrue(sAsc.asciiMode, "ToggleAscii on");
-    let sZh = step(eng, ToggleAscii);
-    assertTrue(!sZh.asciiMode, "ToggleAscii off");
-
-    // 7. User phrases (Wubi86 schema) + `Show`/`Eq`
-    applyConfig(eng, Toml, "[general]\nschema = \"86\"\n");
-    assertTrue(getSchema(eng) == Wubi86, "schema == Wubi86");
-    match addUserPhrase(eng, "句序核心") {
-        Some(code) -> assertTrue(strLen(code) > 0, "addUserPhrase code non-empty"),
-        None -> fail("addUserPhrase returned None"),
-    };
-    let phrases = listUserPhrases(eng);
-    assertTrue(vecLen(phrases) >= 1, "listUserPhrases >= 1");
-    assertTrue(removeUserPhrase(eng, "句序核心"), "removeUserPhrase true");
-
-    // 8. Wubi98 spaceless: 1-segment exact single-char preferred over spurious multi-segment splits
-    applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\n");
-    clear(eng);
-    setContext(eng, "");
-    let sTmh = typeAscii(eng, "tmh", intToI64(3000), intToI64(50));
-    assertEqStr(vecGetOr(sTmh.pageCandidates, 0, emptyCandidate()).text, "币", "tmh top1 == 币");
-    assertEqStr(sTmh.displayPreedit, "币", "tmh preedit == 币");
-    // Continuing to `tmhe` still extends the intact underlying beam (`身上` + `有`)
-    let sTmhe = typeAscii(eng, "e", intToI64(3200), intToI64(50));
-    assertEqStr(vecGetOr(sTmhe.pageCandidates, 0, emptyCandidate()).text, "身上有", "tmhe top1 == 身上有");
-    clear(eng);
-    setContext(eng, "温柔");
-    let sRpv = typeAscii(eng, "rpv", intToI64(3400), intToI64(50));
-    assertEqStr(vecGetOr(sRpv.pageCandidates, 0, emptyCandidate()).text, "按", "温柔+rpv top1 == 按");
-    clear(eng);
-    setContext(eng, "");
-    let sQii = typeAscii(eng, "qii", intToI64(3600), intToI64(50));
-    assertEqStr(vecGetOr(sQii.pageCandidates, 0, emptyCandidate()).text, "兆", "qii top1 == 兆");
-    clear(eng);
-    setContext(eng, "");
-    let sGme = typeAscii(eng, "gme", intToI64(3800), intToI64(50));
-    assertEqStr(vecGetOr(sGme.pageCandidates, 0, emptyCandidate()).text, "现有", "gme top1 == 现有");
-    // High-freq 3-code single char protected even under strong context (`到+tmh -> 币`), while `dhe -> 还有` stays intact
-    clear(eng);
-    setContext(eng, "搞点丰富的因子到");
-    let sTmhCtx = typeAscii(eng, "tmh", intToI64(4000), intToI64(50));
-    assertEqStr(vecGetOr(sTmhCtx.pageCandidates, 0, emptyCandidate()).text, "币", "到+tmh top1 == 币");
-    clear(eng);
-    setContext(eng, "");
-    let sDhe = typeAscii(eng, "dhe", intToI64(4200), intToI64(50));
-    assertEqStr(vecGetOr(sDhe.pageCandidates, 0, emptyCandidate()).text, "还有", "dhe top1 == 还有");
-    // z-key pinyin reverse lookup RWKV context reranking
-    clear(eng);
-    setContext(eng, "发型的麻花");
-    let sZbian = typeAscii(eng, "zbian", intToI64(4400), intToI64(50));
-    assertEqStr(vecGetOr(sZbian.pageCandidates, 0, emptyCandidate()).text, "辫", "发型的麻花+zbian top1 == 辫");
-    clear(eng);
-    setContext(eng, "而是正常垂下来长");
-    let sZbin = typeAscii(eng, "zbin", intToI64(4600), intToI64(50));
-    assertEqStr(vecGetOr(sZbin.pageCandidates, 0, emptyCandidate()).text, "鬓", "而是正常垂下来长+zbin top1 == 鬓");
-
-    // 9. Pinyin single-syllable guard (`jie` / `xian` must not be hijacked by `ji'e`/`xi'an`) & Emoji placement
-    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\nemoji_candidates = true\n");
-    clear(eng);
-    setContext(eng, "");
-    let sJie = typeAscii(eng, "jie", intToI64(5000), intToI64(50));
-    assertTrue(vecGetOr(sJie.pageCandidates, 0, emptyCandidate()).text != "饥饿", "jie top1 must not be 饥饿");
-    clear(eng);
-    setContext(eng, "");
-    let sXian = typeAscii(eng, "xian", intToI64(5200), intToI64(50));
-    assertTrue(vecGetOr(sXian.pageCandidates, 0, emptyCandidate()).text != "西安", "xian top1 must not be 西安");
-    clear(eng);
-    setContext(eng, "");
-    let sXiAn = typeAscii(eng, "xi'an", intToI64(5400), intToI64(50));
-    assertEqStr(vecGetOr(sXiAn.pageCandidates, 0, emptyCandidate()).text, "西安", "xi'an with apostrophe top1 == 西安");
-    clear(eng);
-    setContext(eng, "");
-    let sYou = typeAscii(eng, "you", intToI64(5600), intToI64(50));
-    assertTrue(vecGetOr(sYou.pageCandidates, 1, emptyCandidate()).badge != 6, "you rank2 must not be emoji");
-
-    // 10. Regression tests (Astra review fixes)
-    // 10a. Stable sort tie-breaking on aux lookupPinyin("ba", 200)
-    match auxOpenMmap(dictRoot + "/wubi_aux.wbaux") {
-        Ok(auxV) -> {
-            let baHits = lookupPinyin(auxV, "ba", 200);
-            assertTrue(vecLen(baHits) > 68, "lookupPinyin(ba, 200) has >68 hits");
-            let dummyHit = MkPinyinReverseHit { cp: 0, weight: 0, pinyin: "", exact: false };
-            assertEqStr(codepointToString(vecGetOr(baHits, 66, dummyHit).cp), "坺", "ba index 66 (rank 67) stable tie == 坺");
-        },
-        Err(e) -> fail("auxOpenMmap failed: " + e),
-    };
-    // 10b. QWERTY touch tie-breaking at (0.5, 0.0) -> q, w, a
-    let choices05 = keyChoicesForObs(keyObsTouch(113, 0.5, 0.0, 0), keyLayoutDefault(), touchProfileNew(), false, false);
-    assertTrue(vecLen(choices05) >= 3, "keyChoicesForObs(0.5, 0.0) has >=3 choices");
-    let dummyChoice = MkKeyChoice { key: 0, relLogp: 0.0, isPressed: false, isBoundary: false };
-    assertTrue(vecGetOr(choices05, 0, dummyChoice).key == 17, "touch (0.5,0) choice0 == q (17)");
-    assertTrue(vecGetOr(choices05, 1, dummyChoice).key == 23, "touch (0.5,0) choice1 == w (23)");
-    assertTrue(vecGetOr(choices05, 2, dummyChoice).key == 1, "touch (0.5,0) choice2 == a (1)");
-    // 10c. Config cross-format boolean alias isolation
-    let cfgTomlBleed = configFromTomlStr("[general]\nsmartPunctuation = false\n");
-    assertTrue(cfgTomlBleed.smartPunctuation, "TOML must ignore camelCase smartPunctuation");
-    let cfgJsonBleed = configFromJsonStr("{\"smart_punctuation\": false}");
-    assertTrue(cfgJsonBleed.smartPunctuation, "JSON must ignore snake_case smart_punctuation");
-    // 10d. Unsigned u32 weight >= 2^31 must not overflow to negative / NaN JSON
-    assertTrue(u32I64ToFloat(3088047558) > 3000000000.0, "u32I64ToFloat(3088047558) > 3e9");
-    applyConfig(eng, Toml, "[general]\nschema = \"wubi98\"\nspaceless = false\n");
-    clear(eng);
-    setContext(eng, "");
-    let sTrwu = typeAscii(eng, "trwu", intToI64(6000), intToI64(50));
-    let trwuJson = snapshotToJson(eng, sTrwu);
-    assertTrue(!strContains(trwuJson, "nan") && !strContains(trwuJson, "NaN"), "wubi98 trwu JSON has no NaN");
-    // 10e. PersonalContinuations TSV export/import roundtrip (CONT_SEQ/CONT_MODEL/CONT_UNI/CONT)
-    let sampleContTsv = "CONT_SEQ\t42\nCONT_MODEL\t1234\nCONT_UNI\t42\t3.0000\t4e2d:42:3.0000\nCONT\t4e2d\t42\t2.0000\t6587:2.0000\n";
-    let engRt = engineNew();
-    importUserDataTsv(engRt, sampleContTsv);
-    let exportedRt = exportUserDataTsv(engRt);
-    assertTrue(strContains(exportedRt, "CONT_SEQ\t42"), "roundtrip preserves CONT_SEQ");
-    assertTrue(strContains(exportedRt, "CONT_MODEL\t1234"), "roundtrip preserves CONT_MODEL");
-    assertTrue(strContains(exportedRt, "CONT_UNI\t42"), "roundtrip preserves CONT_UNI");
-    assertTrue(strContains(exportedRt, "CONT\t4e2d\t42"), "roundtrip preserves CONT row");
-    // 10f. Submodule public API compatibility
-    let t9a = match letterToT9Digit(97) { Some(d) -> d, None -> -1 };
-    assertTrue(t9a == 50, "letterToT9Digit('a') == Some(50)");
-    let t9bad = match letterToT9Digit(48) { Some(_) -> false, None -> true };
-    assertTrue(t9bad, "letterToT9Digit('0') == None");
-    assertTrue(syllableToT9Digits("nihao") == "64426", "pinyin_dict.syllableToT9Digits('nihao') == '64426'");
-    let pEmpty = personalContinuationsNew();
-    assertTrue(personalScore(pEmpty, contextEmpty(), "你好") == 0.0, "personalScore empty == 0.0");
-    assertTrue(personalStateBonus(pEmpty, contextEmpty(), 20320, rwkvStateEmpty()) == 0.0, "personalStateBonus empty == 0.0");
-    let _ = emojiInjectCandidates;
-    let _ = emojiInjectSpacelessCandidates;
-    let _ = neuralEvalNextCharCalibration;
-
-    // 11. Unified mixed Chinese-English & sentence escape hatches (Pinyin + Spaceless Wubi98)
-    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\npage_size = 9\n");
-    clear(eng); setContext(eng, "");
-    let sGit = typeAscii(eng, "yonggittijiaoyixia", intToI64(7000), intToI64(50));
-    assertEqStr(vecGetOr(sGit.pageCandidates, 0, emptyCandidate()).text, "用Git提交一下", "mid-sentence Git top1");
-    clear(eng); setContext(eng, "");
-    let sApiBug = typeAscii(eng, "zhegeapiyoubug", intToI64(7200), intToI64(50));
-    assertEqStr(vecGetOr(sApiBug.pageCandidates, 0, emptyCandidate()).text, "这个API有bug", "mid-sentence API+bug top1");
-    clear(eng); setContext(eng, "");
-    let sQuoted = typeAscii(eng, "wogangcaikandao'juxu'zhegewenti", intToI64(7400), intToI64(50));
-    assertEqStr(vecGetOr(sQuoted.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "quoted mid-sentence English top1");
-    clear(eng); setContext(eng, "");
-    let sLong = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7600), intToI64(50));
-    let longPrefIdx = cellNew(-1); let lpi = cellNew(0);
-    while (cellGet(lpi) < vecLen(sLong.pageCandidates)) {
-        if (vecGetOr(sLong.pageCandidates, cellGet(lpi), emptyCandidate()).text == "我刚才看到" && cellGet(longPrefIdx) < 0) cellSet(longPrefIdx, cellGet(lpi));
-        cellSet(lpi, cellGet(lpi) + 1)
-    };
-    assertTrue(cellGet(longPrefIdx) >= 0, "long-sentence >=5 char prefix available");
-    let sAfterPref = step(eng, SelectPage { index: cellGet(longPrefIdx), atMs: intToI64(7700) });
-    assertEqStr(snapCommitText(sAfterPref), "我刚才看到", "partial commit 5-char prefix");
-    let escIdx = cellNew(-1); let ei2 = cellNew(0);
-    while (cellGet(ei2) < vecLen(sAfterPref.pageCandidates)) {
-        if (vecGetOr(sAfterPref.pageCandidates, cellGet(ei2), emptyCandidate()).text == "juxu这个问题" && cellGet(escIdx) < 0) cellSet(escIdx, cellGet(ei2));
-        cellSet(ei2, cellGet(ei2) + 1)
-    };
-    assertTrue(cellGet(escIdx) >= 0, "head-English + Chinese-tail escape available");
-    let sEsc = step(eng, SelectPage { index: cellGet(escIdx), atMs: intToI64(7800) });
-    assertEqStr(snapCommitText(sEsc), "juxu这个问题", "commit head-English + Chinese-tail escape");
-    clear(eng); setContext(eng, "");
-    let s1Shot = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7900), intToI64(50));
-    assertEqStr(vecGetOr(s1Shot.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "1-shot lowercase English learned");
-    // Spaceless Wubi98 partial commit + Return trailing English
-    applyConfig(eng, Toml, "[general]\nschema = \"98\"\npage_size = 9\n[typing]\nspaceless = true\nsemicolon_quote_select = false\n");
-    clear(eng); setContext(eng, "");
-    let sWubiMix = typeAscii(eng, "tmhejuxu", intToI64(8000), intToI64(50));
-    let wbPrefIdx = cellNew(-1); let wi2 = cellNew(0);
-    while (cellGet(wi2) < vecLen(sWubiMix.pageCandidates)) {
-        if (vecGetOr(sWubiMix.pageCandidates, cellGet(wi2), emptyCandidate()).text == "身上有" && cellGet(wbPrefIdx) < 0) cellSet(wbPrefIdx, cellGet(wi2));
-        cellSet(wi2, cellGet(wi2) + 1)
-    };
-    assertTrue(cellGet(wbPrefIdx) >= 0, "spaceless Wubi98 prefix candidate available");
-    let sWbRem = step(eng, SelectPage { index: cellGet(wbPrefIdx), atMs: intToI64(8100) });
-    assertEqStr(snapCommitText(sWbRem), "身上有", "spaceless Wubi98 partial commit prefix");
-    let sWbRet = step(eng, keySpecial(KeyReturn, intToI64(8200)));
-    assertEqStr(snapCommitText(sWbRet), "juxu", "spaceless Wubi98 Return commits remaining English");
-
-    // 12. Min-cut auto-phrase cohesion, prediction auto-phrase, Pinyin single-char auto-phrase & PENDING TSV persistence
-    let hasUserPhrase = (e: JuxuEngine, target: String) -> {
-        let ps = listUserPhrases(e); let found = cellNew(false); let k = cellNew(0);
-        while (cellGet(k) < vecLen(ps) && !cellGet(found)) {
-            match vecGet(ps, cellGet(k)) { Some(p) if (p.phrase.text == target) -> cellSet(found, true), _ -> () };
-            cellSet(k, cellGet(k) + 1)
-        };
-        cellGet(found)
-    };
-    // 12a. Wubi98 spaceless: "的" + "榴" + "莲" must compose "榴莲" without being preempted by "的榴莲"
-    let engAp1 = engineNew();
-    assertTrue(match loadDict(engAp1, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict") { Ok(_) -> true, Err(_) -> false }, "load wubi98 for auto-phrase");
-    assertTrue(match loadDict(engAp1, AuxModel, dictRoot + "/wubi_aux.wbaux") { Ok(_) -> true, Err(_) -> false }, "load aux for auto-phrase");
-    applyConfig(engAp1, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nauto_phrase = true\nauto_phrase_threshold = 2\n");
-    let _ = typeAscii(engAp1, "r", intToI64(9000), intToI64(50));
-    let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9100) });
-    let _ = typeAscii(engAp1, "sqy", intToI64(9200), intToI64(50));
-    let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9400) });
-    let _ = typeAscii(engAp1, "alp", intToI64(9500), intToI64(50));
-    let _ = step(engAp1, SelectPage { index: 0, atMs: intToI64(9700) });
-    assertTrue(hasUserPhrase(engAp1, "榴莲"), "min-cut allows 榴莲 after 的");
-    assertTrue(!hasUserPhrase(engAp1, "的榴莲"), "min-cut rejects spurious 的榴莲");
-    // 12b. Accepting idle prediction "莲" after "榴" also composes "榴莲"
-    let engAp2 = engineNew();
-    let _ = loadDict(engAp2, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
-    let _ = loadDict(engAp2, AuxModel, dictRoot + "/wubi_aux.wbaux");
-    applyConfig(engAp2, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nauto_phrase = true\nauto_phrase_threshold = 2\n");
-    let _ = typeAscii(engAp2, "sqy", intToI64(10000), intToI64(50));
-    let _ = step(engAp2, SelectPage { index: 0, atMs: intToI64(10200) });
-    acceptPrediction(engAp2, "莲", intToI64(10400));
-    assertTrue(hasUserPhrase(engAp2, "榴莲"), "acceptPrediction participates in auto-phrase");
-    // 12c. Pinyin separate single-char commits ("liu" -> 榴, "lian" -> 莲) compose "榴莲"
-    let engAp3 = engineNew();
-    let _ = loadDict(engAp3, PinyinDict, dictRoot + "/pinyin.pydict");
-    let _ = loadDict(engAp3, AuxModel, dictRoot + "/wubi_aux.wbaux");
-    applyConfig(engAp3, Toml, "[general]\nschema = \"pinyin\"\n[typing]\nauto_phrase = true\nauto_phrase_threshold = 2\n");
-    let pyPick = (keys: String, target: String, t0: Int64) -> {
-        let _ = typeAscii(engAp3, keys, t0, intToI64(50));
-        let allC = allCandidates(engAp3, 80); let idx = cellNew(0); let hit = cellNew(-1);
-        while (cellGet(idx) < vecLen(allC) && cellGet(hit) < 0) {
-            if (vecGetOr(allC, cellGet(idx), emptyCandidate()).text == target) cellSet(hit, cellGet(idx));
-            cellSet(idx, cellGet(idx) + 1)
-        };
-        assertTrue(cellGet(hit) >= 0, "pinyin candidate found: " + target);
-        let _ = step(engAp3, SelectAbs { index: cellGet(hit), atMs: t0 + intToI64(300) }); ()
-    };
-    pyPick("liu", "榴", intToI64(11000));
-    pyPick("lian", "莲", intToI64(11500));
-    assertTrue(hasUserPhrase(engAp3, "榴莲"), "pinyin separate single-char commits compose 榴莲");
-    // 12d. PENDING ngrams persist across TSV export/import restart
-    let engAp4 = engineNew();
-    let _ = loadDict(engAp4, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
-    applyConfig(engAp4, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = false\nauto_phrase = true\nauto_phrase_threshold = 2\n");
-    let _ = typeAscii(engAp4, "sqy", intToI64(12000), intToI64(50));
-    let _ = step(engAp4, SelectPage { index: 0, atMs: intToI64(12200) });
-    let _ = typeAscii(engAp4, "alp", intToI64(12300), intToI64(50));
-    let _ = step(engAp4, SelectPage { index: 0, atMs: intToI64(12500) });
-    assertTrue(!hasUserPhrase(engAp4, "榴莲"), "first hit without LM stays pending");
-    let pendTsv = exportUserDataTsv(engAp4);
-    assertTrue(strContains(pendTsv, "PENDING\t榴莲\t1"), "PENDING row exported in TSV");
-    let engAp5 = engineNew();
-    let _ = loadDict(engAp5, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
-    applyConfig(engAp5, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = false\nauto_phrase = true\nauto_phrase_threshold = 2\n");
-    importUserDataTsv(engAp5, pendTsv);
-    let _ = typeAscii(engAp5, "sqy", intToI64(25000), intToI64(50));
-    let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25200) });
-    let _ = typeAscii(engAp5, "alp", intToI64(25300), intToI64(50));
-    let _ = step(engAp5, SelectPage { index: 0, atMs: intToI64(25500) });
-    assertTrue(hasUserPhrase(engAp5, "榴莲"), "PENDING restored across restart promotes on 2nd hit");
-
-    // 13. Unified 1.0x RWKV probability mixed-English regression suite (Wubi 98/86/06, Xiaohe, Cangjie 3/5/6, Pinyin)
-    let engMix = engineNew();
-    let _ = loadDict(engMix, PinyinDict, dictRoot + "/pinyin.pydict");
-    let _ = loadDict(engMix, AuxModel, dictRoot + "/wubi_aux.wbaux");
-    let _ = loadDict(engMix, EnglishDict, dictRoot + "/english.endict");
-    let _ = loadDict(engMix, SchemaDict(Wubi98), dictRoot + "/wubi98.wbdict");
-    let _ = loadDict(engMix, SchemaDict(Wubi86), dictRoot + "/wubi86.wbdict");
-    let _ = loadDict(engMix, SchemaDict(Wubi06), dictRoot + "/wubi06.wbdict");
-    let _ = loadDict(engMix, SchemaDict(Xiaohe), dictRoot + "/xiaohe.wbdict");
-    let _ = loadDict(engMix, SchemaDict(Cangjie3), dictRoot + "/cangjie3.wbdict");
-    let _ = loadDict(engMix, SchemaDict(Cangjie5), dictRoot + "/cangjie5.wbdict");
-    let _ = loadDict(engMix, SchemaDict(Cangjie6), dictRoot + "/cangjie6.wbdict");
-
-    let checkTop1 = (code: String, expected: String, label: String) -> {
-        clear(engMix); setContext(engMix, "");
-        let snap = typeAscii(engMix, code, intToI64(30000), intToI64(50));
-        assertEqStr(vecGetOr(snap.pageCandidates, 0, emptyCandidate()).text, expected, label)
-    };
-    let checkTop1NotAscii = (code: String, label: String) -> {
-        clear(engMix); setContext(engMix, "");
-        let snap = typeAscii(engMix, code, intToI64(30000), intToI64(50));
-        let t = vecGetOr(snap.pageCandidates, 0, emptyCandidate()).text;
-        assertTrue(strLen(t) > 0 && strByteAt(t, 0) >= 128, label + " got: " + t)
-    };
-
-    // 13a. Wubi 98 spaceless + strict_shortcode: shortcodes & multi-segment combos must not be hijacked
-    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
-    checkTop1("et", "用", "wubi98 et -> 用");
-    checkTop1("iv", "当", "wubi98 iv -> 当");
-    checkTop1("is", "浦", "wubi98 is -> 浦 (exact 1-seg Chinese, no Latin promotion)");
-    checkTop1("of", "庄", "wubi98 of -> 庄");
-    checkTop1("on", "断", "wubi98 on -> 断");
-    checkTop1("he", "肯", "wubi98 he -> 肯");
-    checkTop1("if", "汗", "wubi98 if -> 汗");
-    checkTop1("an", "艺", "wubi98 an -> 艺");
-    checkTop1("at", "攻", "wubi98 at -> 攻");
-    checkTop1("al", "苗", "wubi98 al -> 苗");
-    checkTop1("ari", "区", "wubi98 ari -> 区 (strict_shortcode must not leak to EN)");
-    checkTop1("ray", "找", "wubi98 ray -> 找");
-    checkTop1("ent", "力", "wubi98 ent -> 力");
-    checkTop1("ire", "派", "wubi98 ire -> 派");
-    checkTop1("dpi", "达", "wubi98 dpi -> 达");
-    checkTop1("rug", "拉", "wubi98 rug -> 拉");
-    checkTop1("ter", "务", "wubi98 ter -> 务");
-    checkTop1("pei", "农", "wubi98 pei -> 农");
-    checkTop1("you", "亦", "wubi98 you -> 亦");
-    checkTop1("and", "巨", "wubi98 and -> 巨");
-    checkTop1("set", "杉", "wubi98 set -> 杉");
-    checkTop1("qset", "我要用", "wubi98 qset -> 我要用");
-    checkTop1("qive", "我当有", "wubi98 qive -> 我当有");
-    checkTop1("get", "瑶", "wubi98 get -> 瑶");
-    checkTop1("div", "在当", "wubi98 div -> 在当");
-    checkTop1("ive", "当有", "wubi98 ive -> 当有");
-    checkTop1("bush", "联想", "wubi98 bush -> 联想");
-    checkTop1("iptv", "常委", "wubi98 iptv -> 常委");
-    checkTop1("igor", "辉煌", "wubi98 igor -> 辉煌");
-    checkTop1("been", "阻力", "wubi98 been -> 阻力");
-    // Explicit uppercase anchors & long English words still win top1
-    checkTop1("OK", "OK", "wubi98 OK -> OK");
-    checkTop1("AI", "AI", "wubi98 AI -> AI");
-    checkTop1("UI", "UI", "wubi98 UI -> UI");
-    checkTop1("ID", "ID", "wubi98 ID -> ID");
-    checkTop1("Git", "Git", "wubi98 Git -> Git");
-    checkTop1("API", "API", "wubi98 API -> API");
-    checkTop1("Et", "Et", "wubi98 Et -> Et");
-    checkTop1("Iv", "Iv", "wubi98 Iv -> Iv");
-    checkTop1("hello", "hello", "wubi98 hello -> hello");
-    checkTop1("python", "Python", "wubi98 python -> Python");
-    checkTop1("github", "GitHub", "wubi98 github -> GitHub");
-    checkTop1("docker", "Docker", "wubi98 docker -> Docker");
-    checkTop1("config", "config", "wubi98 config -> config");
-    checkTop1("swift", "Swift", "wubi98 swift -> Swift");
-    checkTop1("apple", "Apple", "wubi98 apple -> Apple");
-    checkTop1("linux", "Linux", "wubi98 linux -> Linux");
-    checkTop1("claude", "Claude", "wubi98 claude -> Claude");
-    checkTop1("iphone", "iPhone", "wubi98 iphone -> iPhone");
-    checkTop1("macos", "macOS", "wubi98 macos -> macOS");
-    checkTop1("kubernetes", "Kubernetes", "wubi98 kubernetes -> Kubernetes");
-    checkTop1("typescript", "TypeScript", "wubi98 typescript -> TypeScript");
-    checkTop1("javascript", "JavaScript", "wubi98 javascript -> JavaScript");
-    checkTop1("frontend", "frontend", "wubi98 frontend -> frontend");
-    checkTop1("backend", "backend", "wubi98 backend -> backend");
-    checkTop1("workflow", "Workflow", "wubi98 workflow -> Workflow");
-    checkTop1("transformer", "transformer", "wubi98 transformer -> transformer");
-    checkTop1("deployment", "deployment", "wubi98 deployment -> deployment");
-
-    // 13b. Anti-pollution Return gate (2-hit confirmation for short lowercase shape codes)
-    //      + Empirical Bayes mixture prevents learned ENWORD from hijacking core shortcodes
+  let checkTop1 = (code: String, expected: String, label: String) -> {
     clear(engMix); setContext(engMix, "");
-    let _ = typeAscii(engMix, "et", intToI64(31000), intToI64(50));
-    let _ = step(engMix, keySpecial(KeyReturn, intToI64(31200)));
-    assertTrue(!strContains(exportUserDataTsv(engMix), "ENWORD\tet\t"), "1st lowercase Return on wubi98 et must stay pending");
-    importUserDataTsv(engMix, "ENWORD\tet\tet\t5\t10\nENWORD\tiv\tiv\t5\t10\nENWORD\tai\tAI\t5\t10\nENWORD\tui\tUI\t7\t10\n");
-    checkTop1("et", "用", "wubi98 et stays 用 even with ENWORD");
-    checkTop1("iv", "当", "wubi98 iv stays 当 even with ENWORD");
-    checkTop1("ai", "东", "wubi98 ai stays 东 even with ENWORD");
-    checkTop1("ui", "冰", "wubi98 ui stays 冰 even with ENWORD");
+    let snap = typeAscii(engMix, code, intToI64(30000), intToI64(50));
+    assertEqStr(vecGetOr(snap.pageCandidates, 0, emptyCandidate()).text, expected, label)
+  };
+  let checkTop1NotAscii = (code: String, label: String) -> {
+    clear(engMix); setContext(engMix, "");
+    let snap = typeAscii(engMix, code, intToI64(30000), intToI64(50));
+    let t = vecGetOr(snap.pageCandidates, 0, emptyCandidate()).text;
+    assertTrue(strLen(t) > 0 && strByteAt(t, 0) >= 128, label + " got: " + t)
+  };
 
-    // 13c. Cross-schema check across Wubi86 / Wubi06 / Xiaohe / Cangjie 3/5/6
-    applyConfig(engMix, Toml, "[general]\nschema = \"86\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
-    checkTop1("et", "用", "wubi86 et -> 用");
-    checkTop1("iv", "当", "wubi86 iv -> 当");
-    checkTop1("rat", "找", "wubi86 rat -> 找");
-    checkTop1("tit", "秒", "wubi86 tit -> 秒");
-    checkTop1("ire", "派", "wubi86 ire -> 派");
-    checkTop1("dpi", "达", "wubi86 dpi -> 达");
-    applyConfig(engMix, Toml, "[general]\nschema = \"06\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
-    checkTop1("on", "断", "wubi06 on -> 断");
-    checkTop1("at", "攻", "wubi06 at -> 攻");
-    checkTop1("eve", "腿", "wubi06 eve -> 腿");
-    checkTop1("he", "肯", "wubi06 he -> 肯");
-    applyConfig(engMix, Toml, "[general]\nschema = \"xiaohe\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
-    checkTop1("pot", "坡", "xiaohe pot -> 坡");
-    checkTop1("pod", "泼", "xiaohe pod -> 泼");
-    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie3\"\n[typing]\nspaceless = true\n");
-    checkTop1("it", "戒", "cangjie3 it -> 戒");
-    checkTop1("re", "叹", "cangjie3 re -> 叹");
-    checkTop1("of", "伙", "cangjie3 of -> 伙");
-    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie5\"\n[typing]\nspaceless = true\n");
-    checkTop1("it", "戒", "cangjie5 it -> 戒");
-    checkTop1("re", "叹", "cangjie5 re -> 叹");
-    checkTop1("sup", "忌", "cangjie5 sup -> 忌");
-    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie6\"\n[typing]\nspaceless = true\n");
-    checkTop1("of", "伙", "cangjie6 of -> 伙");
+  // 13a. Wubi 98 spaceless + strict_shortcode: shortcodes & multi-segment combos must not be hijacked
+  applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+  checkTop1("et", "用", "wubi98 et -> 用");
+  checkTop1("iv", "当", "wubi98 iv -> 当");
+  checkTop1("is", "浦", "wubi98 is -> 浦 (exact 1-seg Chinese, no Latin promotion)");
+  checkTop1("of", "庄", "wubi98 of -> 庄");
+  checkTop1("on", "断", "wubi98 on -> 断");
+  checkTop1("he", "肯", "wubi98 he -> 肯");
+  checkTop1("if", "汗", "wubi98 if -> 汗");
+  checkTop1("an", "艺", "wubi98 an -> 艺");
+  checkTop1("at", "攻", "wubi98 at -> 攻");
+  checkTop1("al", "苗", "wubi98 al -> 苗");
+  checkTop1("ari", "区", "wubi98 ari -> 区 (strict_shortcode must not leak to EN)");
+  checkTop1("ray", "找", "wubi98 ray -> 找");
+  checkTop1("ent", "力", "wubi98 ent -> 力");
+  checkTop1("ire", "派", "wubi98 ire -> 派");
+  checkTop1("dpi", "达", "wubi98 dpi -> 达");
+  checkTop1("rug", "拉", "wubi98 rug -> 拉");
+  checkTop1("ter", "务", "wubi98 ter -> 务");
+  checkTop1("pei", "农", "wubi98 pei -> 农");
+  checkTop1("you", "亦", "wubi98 you -> 亦");
+  checkTop1("and", "巨", "wubi98 and -> 巨");
+  checkTop1("set", "杉", "wubi98 set -> 杉");
+  checkTop1("qset", "我要用", "wubi98 qset -> 我要用");
+  checkTop1("qive", "我当有", "wubi98 qive -> 我当有");
+  checkTop1("get", "瑶", "wubi98 get -> 瑶");
+  checkTop1("div", "在当", "wubi98 div -> 在当");
+  checkTop1("ive", "当有", "wubi98 ive -> 当有");
+  checkTop1("bush", "联想", "wubi98 bush -> 联想");
+  checkTop1("iptv", "常委", "wubi98 iptv -> 常委");
+  checkTop1("igor", "辉煌", "wubi98 igor -> 辉煌");
+  checkTop1("been", "阻力", "wubi98 been -> 阻力");
+  // Explicit uppercase anchors & long English words still win top1
+  checkTop1("OK", "OK", "wubi98 OK -> OK");
+  checkTop1("AI", "AI", "wubi98 AI -> AI");
+  checkTop1("UI", "UI", "wubi98 UI -> UI");
+  checkTop1("ID", "ID", "wubi98 ID -> ID");
+  checkTop1("Git", "Git", "wubi98 Git -> Git");
+  checkTop1("API", "API", "wubi98 API -> API");
+  checkTop1("Et", "Et", "wubi98 Et -> Et");
+  checkTop1("Iv", "Iv", "wubi98 Iv -> Iv");
+  checkTop1("hello", "hello", "wubi98 hello -> hello");
+  checkTop1("python", "Python", "wubi98 python -> Python");
+  checkTop1("github", "GitHub", "wubi98 github -> GitHub");
+  checkTop1("docker", "Docker", "wubi98 docker -> Docker");
+  checkTop1("config", "config", "wubi98 config -> config");
+  checkTop1("swift", "Swift", "wubi98 swift -> Swift");
+  checkTop1("apple", "Apple", "wubi98 apple -> Apple");
+  checkTop1("linux", "Linux", "wubi98 linux -> Linux");
+  checkTop1("claude", "Claude", "wubi98 claude -> Claude");
+  checkTop1("iphone", "iPhone", "wubi98 iphone -> iPhone");
+  checkTop1("macos", "macOS", "wubi98 macos -> macOS");
+  checkTop1("kubernetes", "Kubernetes", "wubi98 kubernetes -> Kubernetes");
+  checkTop1("typescript", "TypeScript", "wubi98 typescript -> TypeScript");
+  checkTop1("javascript", "JavaScript", "wubi98 javascript -> JavaScript");
+  checkTop1("frontend", "frontend", "wubi98 frontend -> frontend");
+  checkTop1("backend", "backend", "wubi98 backend -> backend");
+  checkTop1("workflow", "Workflow", "wubi98 workflow -> Workflow");
+  checkTop1("transformer", "transformer", "wubi98 transformer -> transformer");
+  checkTop1("deployment", "deployment", "wubi98 deployment -> deployment");
 
-    // 13d. Full Pinyin mixed Chinese-English & pure-Pinyin zero-regression
-    applyConfig(engMix, Toml, "[general]\nschema = \"pinyin\"\npage_size = 9\n");
-    checkTop1("woyongpythonxiedaima", "我用Python写代码", "pinyin woyongpythonxiedaima");
-    checkTop1("dakaigithub", "打开GitHub", "pinyin dakaigithub");
-    checkTop1("peizhidocker", "配置Docker", "pinyin peizhidocker");
-    checkTop1("xiegesql", "写个SQL", "pinyin xiegesql");
-    checkTop1("yongmackaifa", "用Mac开发", "pinyin yongmackaifa");
-    checkTop1("zaiiosshangyunxing", "在iOS上运行", "pinyin zaiiosshangyunxing");
-    checkTop1("nideid", "你的ID", "pinyin nideid");
-    checkTop1("zhegeconfigzenmegai", "这个config怎么改", "pinyin zhegeconfigzenmegai");
-    checkTop1NotAscii("ta", "pinyin ta stays Chinese");
-    checkTop1NotAscii("he", "pinyin he stays Chinese");
-    checkTop1NotAscii("de", "pinyin de stays Chinese");
-    checkTop1NotAscii("can", "pinyin can stays Chinese");
-    checkTop1NotAscii("man", "pinyin man stays Chinese");
-    checkTop1NotAscii("you", "pinyin you stays Chinese");
-    checkTop1NotAscii("run", "pinyin run stays Chinese");
-    checkTop1NotAscii("long", "pinyin long stays Chinese");
+  // 13b. Anti-pollution Return gate (2-hit confirmation for short lowercase shape codes)
+  //      + Empirical Bayes mixture prevents learned ENWORD from hijacking core shortcodes
+  clear(engMix); setContext(engMix, "");
+  let _ = typeAscii(engMix, "et", intToI64(31000), intToI64(50));
+  let _ = step(engMix, keySpecial(KeyReturn, intToI64(31200)));
+  assertTrue(!strContains(exportUserDataTsv(engMix), "ENWORD\tet\t"), "1st lowercase Return on wubi98 et must stay pending");
+  importUserDataTsv(engMix, "ENWORD\tet\tet\t5\t10\nENWORD\tiv\tiv\t5\t10\nENWORD\tai\tAI\t5\t10\nENWORD\tui\tUI\t7\t10\n");
+  checkTop1("et", "用", "wubi98 et stays 用 even with ENWORD");
+  checkTop1("iv", "当", "wubi98 iv stays 当 even with ENWORD");
+  checkTop1("ai", "东", "wubi98 ai stays 东 even with ENWORD");
+  checkTop1("ui", "冰", "wubi98 ui stays 冰 even with ENWORD");
 
-    // 13e. Wubi / Cangjie 'z' non-interruption, mixed-English, wildcard & Z-lookup regression suite
-    let typeTrackZ = (text: String, label: String) -> {
-        clear(engMix); setContext(engMix, "");
-        let n = strLen(text);
-        let committed = cell "";
-        let last = cell (step(engMix, keyChar(strByteAt(text, 0), 40000)));
-        assertEqStr(snapCommitText(@last), "", label + " key[0] no forced commit");
-        let i = cell 1;
-        while (@i < n) {
-            let b = strByteAt(text, @i);
-            let s = step(engMix, keyChar(b, 40000 + @i * 50));
-            let c = snapCommitText(s);
-            if (b == 122 || @i < 7) {
-                assertEqStr(c, "", label + " key[" + intToStr(@i) + "] no forced commit")
-            };
-            if (strLen(c) > 0) { committed <- @committed + c };
-            last <- s;
-            i <- @i + 1
-        };
-        (@committed, @last)
+  // 13c. Cross-schema check across Wubi86 / Wubi06 / Xiaohe / Cangjie 3/5/6
+  applyConfig(engMix, Toml, "[general]\nschema = \"86\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+  checkTop1("et", "用", "wubi86 et -> 用");
+  checkTop1("iv", "当", "wubi86 iv -> 当");
+  checkTop1("rat", "找", "wubi86 rat -> 找");
+  checkTop1("tit", "秒", "wubi86 tit -> 秒");
+  checkTop1("ire", "派", "wubi86 ire -> 派");
+  checkTop1("dpi", "达", "wubi86 dpi -> 达");
+  applyConfig(engMix, Toml, "[general]\nschema = \"06\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+  checkTop1("on", "断", "wubi06 on -> 断");
+  checkTop1("at", "攻", "wubi06 at -> 攻");
+  checkTop1("eve", "腿", "wubi06 eve -> 腿");
+  checkTop1("he", "肯", "wubi06 he -> 肯");
+  applyConfig(engMix, Toml, "[general]\nschema = \"xiaohe\"\n[typing]\nspaceless = true\nstrict_shortcode = true\n");
+  checkTop1("pot", "坡", "xiaohe pot -> 坡");
+  checkTop1("pod", "泼", "xiaohe pod -> 泼");
+  applyConfig(engMix, Toml, "[general]\nschema = \"cangjie3\"\n[typing]\nspaceless = true\n");
+  checkTop1("it", "戒", "cangjie3 it -> 戒");
+  checkTop1("re", "叹", "cangjie3 re -> 叹");
+  checkTop1("of", "伙", "cangjie3 of -> 伙");
+  applyConfig(engMix, Toml, "[general]\nschema = \"cangjie5\"\n[typing]\nspaceless = true\n");
+  checkTop1("it", "戒", "cangjie5 it -> 戒");
+  checkTop1("re", "叹", "cangjie5 re -> 叹");
+  checkTop1("sup", "忌", "cangjie5 sup -> 忌");
+  applyConfig(engMix, Toml, "[general]\nschema = \"cangjie6\"\n[typing]\nspaceless = true\n");
+  checkTop1("of", "伙", "cangjie6 of -> 伙");
+
+  // 13d. Full Pinyin mixed Chinese-English & pure-Pinyin zero-regression
+  applyConfig(engMix, Toml, "[general]\nschema = \"pinyin\"\npage_size = 9\n");
+  checkTop1("woyongpythonxiedaima", "我用Python写代码", "pinyin woyongpythonxiedaima");
+  checkTop1("dakaigithub", "打开GitHub", "pinyin dakaigithub");
+  checkTop1("peizhidocker", "配置Docker", "pinyin peizhidocker");
+  checkTop1("xiegesql", "写个SQL", "pinyin xiegesql");
+  checkTop1("yongmackaifa", "用Mac开发", "pinyin yongmackaifa");
+  checkTop1("zaiiosshangyunxing", "在iOS上运行", "pinyin zaiiosshangyunxing");
+  checkTop1("nideid", "你的ID", "pinyin nideid");
+  checkTop1("zhegeconfigzenmegai", "这个config怎么改", "pinyin zhegeconfigzenmegai");
+  checkTop1NotAscii("ta", "pinyin ta stays Chinese");
+  checkTop1NotAscii("he", "pinyin he stays Chinese");
+  checkTop1NotAscii("de", "pinyin de stays Chinese");
+  checkTop1NotAscii("can", "pinyin can stays Chinese");
+  checkTop1NotAscii("man", "pinyin man stays Chinese");
+  checkTop1NotAscii("you", "pinyin you stays Chinese");
+  checkTop1NotAscii("run", "pinyin run stays Chinese");
+  checkTop1NotAscii("long", "pinyin long stays Chinese");
+
+  // 13e. Wubi / Cangjie 'z' non-interruption, mixed-English, wildcard & Z-lookup regression suite
+  let typeTrackZ = (text: String, label: String) -> {
+    clear(engMix); setContext(engMix, "");
+    let n = strLen(text);
+    let committed = cell "";
+    let last = cell (step(engMix, keyChar(strByteAt(text, 0), 40000)));
+    assertEqStr(snapCommitText(@last), "", label + " key[0] no forced commit");
+    let i = cell 1;
+    while (@i < n) {
+      let b = strByteAt(text, @i);
+      let s = step(engMix, keyChar(b, 40000 + @i * 50));
+      let c = snapCommitText(s);
+      if (b == 122 || @i < 7) {
+        assertEqStr(c, "", label + " key[" + intToStr(@i) + "] no forced commit")
+      };
+      if (strLen(c) > 0) { committed <- @committed + c };
+      last <- s;
+      i <- @i + 1
     };
-    let typeNoCommit = (text: String, label: String) -> {
-        let (c, s) = typeTrackZ(text, label);
-        assertEqStr(c, "", label + " total committed must be empty");
-        s
+    (@committed, @last)
+  };
+  let typeNoCommit = (text: String, label: String) -> {
+    let (c, s) = typeTrackZ(text, label);
+    assertEqStr(c, "", label + " total committed must be empty");
+    s
+  };
+  let typeFullTop1 = (text: String, label: String) -> {
+    let (c, s) = typeTrackZ(text, label);
+    c + vecGetOr(s.pageCandidates, 0, emptyCandidate()).text
+  };
+  let hasCandText = (target: String) -> {
+    let cs = allCandidates(engMix, 30);
+    let found = cell false; let i = cell 0;
+    while (@i < vecLen(cs) && !@found) {
+      if (vecGetOr(cs, @i, emptyCandidate()).text == target) { found <- true };
+      i <- @i + 1
     };
-    let typeFullTop1 = (text: String, label: String) -> {
-        let (c, s) = typeTrackZ(text, label);
-        c + vecGetOr(s.pageCandidates, 0, emptyCandidate()).text
-    };
-    let hasCandText = (target: String) -> {
-        let cs = allCandidates(engMix, 30);
-        let found = cell false; let i = cell 0;
-        while (@i < vecLen(cs) && !@found) {
-            if (vecGetOr(cs, @i, emptyCandidate()).text == target) { found <- true };
-            i <- @i + 1
-        };
-        @found
-    };
+    @found
+  };
 
-    // Wubi98 spaceless + z_omnipotent = true
-    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nstrict_shortcode = true\nz_omnipotent = true\n");
-    // Mid-sentence English words containing 'z' (never interrupt, top1 exact mixed sentence)
-    assertEqStr(vecGetOr(typeNoCommit("size", "wubi98 size").pageCandidates, 0, emptyCandidate()).text, "size", "wubi98 spaceless size -> size");
-    assertEqStr(vecGetOr(typeNoCommit("fuzzy", "wubi98 fuzzy").pageCandidates, 0, emptyCandidate()).text, "fuzzy", "wubi98 spaceless fuzzy -> fuzzy");
-    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi98 qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi98 spaceless qetsize -> 我用size");
-    assertEqStr(vecGetOr(typeNoCommit("qetfuzzy", "wubi98 qetfuzzy").pageCandidates, 0, emptyCandidate()).text, "我用fuzzy", "wubi98 spaceless qetfuzzy -> 我用fuzzy");
-    assertEqStr(vecGetOr(typeNoCommit("qetzero", "wubi98 qetzero").pageCandidates, 0, emptyCandidate()).text, "我用zero", "wubi98 spaceless qetzero -> 我用zero");
-    assertEqStr(vecGetOr(typeNoCommit("qetlazy", "wubi98 qetlazy").pageCandidates, 0, emptyCandidate()).text, "我用lazy", "wubi98 spaceless qetlazy -> 我用lazy");
-    assertEqStr(typeFullTop1("qetoptimize", "wubi98 qetoptimize"), "我用optimize", "wubi98 spaceless qetoptimize -> 我用optimize");
-    assertEqStr(typeFullTop1("qetsizeqet", "wubi98 qetsizeqet"), "我用size我用", "wubi98 spaceless qetsizeqet -> 我用size我用");
-    assertEqStr(typeFullTop1("qetzeroqet", "wubi98 qetzeroqet"), "我用zero我用", "wubi98 spaceless qetzeroqet -> 我用zero我用");
-    assertEqStr(vecGetOr(typeNoCommit("qetZero", "wubi98 qetZero").pageCandidates, 0, emptyCandidate()).text, "我用Zero", "wubi98 spaceless qetZero -> 我用Zero");
+  // Wubi98 spaceless + z_omnipotent = true
+  applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nstrict_shortcode = true\nz_omnipotent = true\n");
+  // Mid-sentence English words containing 'z' (never interrupt, top1 exact mixed sentence)
+  assertEqStr(vecGetOr(typeNoCommit("size", "wubi98 size").pageCandidates, 0, emptyCandidate()).text, "size", "wubi98 spaceless size -> size");
+  assertEqStr(vecGetOr(typeNoCommit("fuzzy", "wubi98 fuzzy").pageCandidates, 0, emptyCandidate()).text, "fuzzy", "wubi98 spaceless fuzzy -> fuzzy");
+  assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi98 qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi98 spaceless qetsize -> 我用size");
+  assertEqStr(vecGetOr(typeNoCommit("qetfuzzy", "wubi98 qetfuzzy").pageCandidates, 0, emptyCandidate()).text, "我用fuzzy", "wubi98 spaceless qetfuzzy -> 我用fuzzy");
+  assertEqStr(vecGetOr(typeNoCommit("qetzero", "wubi98 qetzero").pageCandidates, 0, emptyCandidate()).text, "我用zero", "wubi98 spaceless qetzero -> 我用zero");
+  assertEqStr(vecGetOr(typeNoCommit("qetlazy", "wubi98 qetlazy").pageCandidates, 0, emptyCandidate()).text, "我用lazy", "wubi98 spaceless qetlazy -> 我用lazy");
+  assertEqStr(typeFullTop1("qetoptimize", "wubi98 qetoptimize"), "我用optimize", "wubi98 spaceless qetoptimize -> 我用optimize");
+  assertEqStr(typeFullTop1("qetsizeqet", "wubi98 qetsizeqet"), "我用size我用", "wubi98 spaceless qetsizeqet -> 我用size我用");
+  assertEqStr(typeFullTop1("qetzeroqet", "wubi98 qetzeroqet"), "我用zero我用", "wubi98 spaceless qetzeroqet -> 我用zero我用");
+  assertEqStr(vecGetOr(typeNoCommit("qetZero", "wubi98 qetZero").pageCandidates, 0, emptyCandidate()).text, "我用Zero", "wubi98 spaceless qetZero -> 我用Zero");
 
-    // Mid-sentence Wubi 'z' wildcard in spaceless mode
-    let sTrzu = typeNoCommit("trzu", "wubi98 trzu");
-    let cTrzu0 = vecGetOr(sTrzu.pageCandidates, 0, emptyCandidate());
-    assertEqStr(cTrzu0.text, "我们", "wubi98 spaceless wildcard trzu -> 我们");
-    assertTrue(candidateBadge(cTrzu0) == Wildcard, "wubi98 spaceless wildcard trzu has Wildcard badge");
-    let sQetTrzu = typeNoCommit("qettrzu", "wubi98 qettrzu");
-    assertEqStr(vecGetOr(sQetTrzu.pageCandidates, 0, emptyCandidate()).text, "我用我们", "wubi98 spaceless mid-sentence wildcard qettrzu -> 我用我们");
-    assertEqStr(typeFullTop1("qettrzuqet", "wubi98 qettrzuqet"), "我用我们我用", "wubi98 spaceless wildcard + continuation qettrzuqet -> 我用我们我用");
+  // Mid-sentence Wubi 'z' wildcard in spaceless mode
+  let sTrzu = typeNoCommit("trzu", "wubi98 trzu");
+  let cTrzu0 = vecGetOr(sTrzu.pageCandidates, 0, emptyCandidate());
+  assertEqStr(cTrzu0.text, "我们", "wubi98 spaceless wildcard trzu -> 我们");
+  assertTrue(candidateBadge(cTrzu0) == Wildcard, "wubi98 spaceless wildcard trzu has Wildcard badge");
+  let sQetTrzu = typeNoCommit("qettrzu", "wubi98 qettrzu");
+  assertEqStr(vecGetOr(sQetTrzu.pageCandidates, 0, emptyCandidate()).text, "我用我们", "wubi98 spaceless mid-sentence wildcard qettrzu -> 我用我们");
+  assertEqStr(typeFullTop1("qettrzuqet", "wubi98 qettrzuqet"), "我用我们我用", "wubi98 spaceless wildcard + continuation qettrzuqet -> 我用我们我用");
 
-    // Trailing 'z' mid-sentence: never commits, preserves literal "我用z" candidate, Backspace restores "我用", Space commits cleanly
-    let sQetz = typeNoCommit("qetz", "wubi98 qetz");
-    assertTrue(strLen(sQetz.displayPreedit) > 0, "wubi98 spaceless qetz stays composing");
-    assertTrue(hasCandText("我用z"), "wubi98 spaceless qetz preserves literal 我用z candidate");
-    let sBsZ = step(engMix, keySpecial(KeyBackspace, 41000));
-    assertEqStr(sBsZ.displayPreedit, "我用", "backspace after mid-sentence z restores 我用");
-    assertEqStr(vecGetOr(sBsZ.pageCandidates, 0, emptyCandidate()).text, "我用", "backspace after mid-sentence z restores top1 我用");
-    let _ = typeNoCommit("qetz", "wubi98 qetz space");
-    let sSpZ = step(engMix, keySpecial(KeySpace, 41100));
-    assertTrue(strLen(snapCommitText(sSpZ)) > 0, "space after qetz commits cleanly");
-    let sQetzQet = typeNoCommit("qetzqet", "wubi98 qetzqet");
-    assertTrue(strLen(sQetzQet.displayPreedit) > 0 && vecLen(sQetzQet.pageCandidates) > 0, "continuing normal Wubi after mid-sentence z stays alive");
+  // Trailing 'z' mid-sentence: never commits, preserves literal "我用z" candidate, Backspace restores "我用", Space commits cleanly
+  let sQetz = typeNoCommit("qetz", "wubi98 qetz");
+  assertTrue(strLen(sQetz.displayPreedit) > 0, "wubi98 spaceless qetz stays composing");
+  assertTrue(hasCandText("我用z"), "wubi98 spaceless qetz preserves literal 我用z candidate");
+  let sBsZ = step(engMix, keySpecial(KeyBackspace, 41000));
+  assertEqStr(sBsZ.displayPreedit, "我用", "backspace after mid-sentence z restores 我用");
+  assertEqStr(vecGetOr(sBsZ.pageCandidates, 0, emptyCandidate()).text, "我用", "backspace after mid-sentence z restores top1 我用");
+  let _ = typeNoCommit("qetz", "wubi98 qetz space");
+  let sSpZ = step(engMix, keySpecial(KeySpace, 41100));
+  assertTrue(strLen(snapCommitText(sSpZ)) > 0, "space after qetz commits cleanly");
+  let sQetzQet = typeNoCommit("qetzqet", "wubi98 qetzqet");
+  assertTrue(strLen(sQetzQet.displayPreedit) > 0 && vecLen(sQetzQet.pageCandidates) > 0, "continuing normal Wubi after mid-sentence z stays alive");
 
-    // Backspace from mid-sentence English with 'z' back to Chinese prefix
-    let _ = typeNoCommit("qetzero", "wubi98 qetzero bs");
-    let _ = step(engMix, keySpecial(KeyBackspace, 42000));
-    let _ = step(engMix, keySpecial(KeyBackspace, 42050));
-    let _ = step(engMix, keySpecial(KeyBackspace, 42100));
-    let sBsZero = step(engMix, keySpecial(KeyBackspace, 42150));
-    assertEqStr(sBsZero.displayPreedit, "我用", "4x backspace from qetzero restores 我用");
+  // Backspace from mid-sentence English with 'z' back to Chinese prefix
+  let _ = typeNoCommit("qetzero", "wubi98 qetzero bs");
+  let _ = step(engMix, keySpecial(KeyBackspace, 42000));
+  let _ = step(engMix, keySpecial(KeyBackspace, 42050));
+  let _ = step(engMix, keySpecial(KeyBackspace, 42100));
+  let sBsZero = step(engMix, keySpecial(KeyBackspace, 42150));
+  assertEqStr(sBsZero.displayPreedit, "我用", "4x backspace from qetzero restores 我用");
 
-    // Leading 'z' at empty buffer: preserves Z-Pinyin reverse lookup & extends smoothly to English words ('zero', 'zoom', 'zookeeper')
-    let sLeadZ = typeNoCommit("z", "wubi98 lead z");
-    assertEqStr(sLeadZ.displayPreedit, "z", "leading z keeps preedit z");
-    assertEqStr(vecGetOr(sLeadZ.pageCandidates, 0, emptyCandidate()).text, "，", "leading z keeps Z-mode prompt");
-    let sZguo = typeNoCommit("zguo", "wubi98 zguo");
-    assertTrue(hasCandText("国"), "leading zguo reverse-looks up 国");
-    let sZero = typeNoCommit("zero", "wubi98 lead zero");
-    assertEqStr(vecGetOr(sZero.pageCandidates, 0, emptyCandidate()).text, "zero", "leading zero falls back to English zero");
-    let sZeroSpace = step(engMix, keySpecial(KeySpace, 43000));
-    assertEqStr(snapCommitText(sZeroSpace), "zero", "space on leading zero commits zero");
-    let sZoom = typeNoCommit("zoom", "wubi98 lead zoom");
-    assertEqStr(vecGetOr(sZoom.pageCandidates, 0, emptyCandidate()).text, "zoom", "leading zoom -> zoom");
-    let sZookeep = typeNoCommit("zookeeper", "wubi98 lead zookeeper");
-    assertEqStr(vecGetOr(sZookeep.pageCandidates, 0, emptyCandidate()).text, "ZooKeeper", "leading zookeeper (>7 chars) extends without blocking");
-    let _ = typeNoCommit("zero", "wubi98 lead zero bs");
-    let sZerBs = step(engMix, keySpecial(KeyBackspace, 43100));
-    assertEqStr(sZerBs.displayPreedit, "zer", "backspace from leading zero returns to zer");
-    assertTrue(hasCandText("而") || hasCandText("儿") || hasCandText("二"), "backspace from leading zero restores Z-pinyin er");
+  // Leading 'z' at empty buffer: preserves Z-Pinyin reverse lookup & extends smoothly to English words ('zero', 'zoom', 'zookeeper')
+  let sLeadZ = typeNoCommit("z", "wubi98 lead z");
+  assertEqStr(sLeadZ.displayPreedit, "z", "leading z keeps preedit z");
+  assertEqStr(vecGetOr(sLeadZ.pageCandidates, 0, emptyCandidate()).text, "，", "leading z keeps Z-mode prompt");
+  let sZguo = typeNoCommit("zguo", "wubi98 zguo");
+  assertTrue(hasCandText("国"), "leading zguo reverse-looks up 国");
+  let sZero = typeNoCommit("zero", "wubi98 lead zero");
+  assertEqStr(vecGetOr(sZero.pageCandidates, 0, emptyCandidate()).text, "zero", "leading zero falls back to English zero");
+  let sZeroSpace = step(engMix, keySpecial(KeySpace, 43000));
+  assertEqStr(snapCommitText(sZeroSpace), "zero", "space on leading zero commits zero");
+  let sZoom = typeNoCommit("zoom", "wubi98 lead zoom");
+  assertEqStr(vecGetOr(sZoom.pageCandidates, 0, emptyCandidate()).text, "zoom", "leading zoom -> zoom");
+  let sZookeep = typeNoCommit("zookeeper", "wubi98 lead zookeeper");
+  assertEqStr(vecGetOr(sZookeep.pageCandidates, 0, emptyCandidate()).text, "ZooKeeper", "leading zookeeper (>7 chars) extends without blocking");
+  let _ = typeNoCommit("zero", "wubi98 lead zero bs");
+  let sZerBs = step(engMix, keySpecial(KeyBackspace, 43100));
+  assertEqStr(sZerBs.displayPreedit, "zer", "backspace from leading zero returns to zer");
+  assertTrue(hasCandText("而") || hasCandText("儿") || hasCandText("二"), "backspace from leading zero restores Z-pinyin er");
 
-    // Wubi98 spaceless with z_omnipotent = false: literal 'z' & continuation stay exact
-    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = false\n");
-    assertEqStr(vecGetOr(typeNoCommit("qetz", "wubi98 no-zopt qetz").pageCandidates, 0, emptyCandidate()).text, "我用z", "wubi98 zOmnipotent=false qetz -> 我用z");
-    assertEqStr(vecGetOr(typeNoCommit("qetzqet", "wubi98 no-zopt qetzqet").pageCandidates, 0, emptyCandidate()).text, "我用z我用", "wubi98 zOmnipotent=false qetzqet -> 我用z我用");
-    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi98 no-zopt qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi98 zOmnipotent=false qetsize -> 我用size");
+  // Wubi98 spaceless with z_omnipotent = false: literal 'z' & continuation stay exact
+  applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = false\n");
+  assertEqStr(vecGetOr(typeNoCommit("qetz", "wubi98 no-zopt qetz").pageCandidates, 0, emptyCandidate()).text, "我用z", "wubi98 zOmnipotent=false qetz -> 我用z");
+  assertEqStr(vecGetOr(typeNoCommit("qetzqet", "wubi98 no-zopt qetzqet").pageCandidates, 0, emptyCandidate()).text, "我用z我用", "wubi98 zOmnipotent=false qetzqet -> 我用z我用");
+  assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi98 no-zopt qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi98 zOmnipotent=false qetsize -> 我用size");
 
-    // Wubi86 & Wubi06 & Cangjie5 spaceless mid-sentence 'z' never interrupts
-    applyConfig(engMix, Toml, "[general]\nschema = \"86\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
-    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi86 qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi86 spaceless qetsize -> 我用size");
-    assertEqStr(vecGetOr(typeNoCommit("qetfuzzy", "wubi86 qetfuzzy").pageCandidates, 0, emptyCandidate()).text, "我用fuzzy", "wubi86 spaceless qetfuzzy -> 我用fuzzy");
-    assertEqStr(vecGetOr(typeNoCommit("qettrzu", "wubi86 qettrzu").pageCandidates, 0, emptyCandidate()).text, "我用我们", "wubi86 spaceless wildcard qettrzu -> 我用我们");
-    applyConfig(engMix, Toml, "[general]\nschema = \"06\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
-    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi06 qetsize").pageCandidates, 0, emptyCandidate()).text, "解和size", "wubi06 spaceless qetsize -> 解和size");
-    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie5\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
-    assertEqStr(vecGetOr(typeNoCommit("hqisize", "cj5 hqisize").pageCandidates, 0, emptyCandidate()).text, "我size", "cangjie5 spaceless hqisize -> 我size");
+  // Wubi86 & Wubi06 & Cangjie5 spaceless mid-sentence 'z' never interrupts
+  applyConfig(engMix, Toml, "[general]\nschema = \"86\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+  assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi86 qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi86 spaceless qetsize -> 我用size");
+  assertEqStr(vecGetOr(typeNoCommit("qetfuzzy", "wubi86 qetfuzzy").pageCandidates, 0, emptyCandidate()).text, "我用fuzzy", "wubi86 spaceless qetfuzzy -> 我用fuzzy");
+  assertEqStr(vecGetOr(typeNoCommit("qettrzu", "wubi86 qettrzu").pageCandidates, 0, emptyCandidate()).text, "我用我们", "wubi86 spaceless wildcard qettrzu -> 我用我们");
+  applyConfig(engMix, Toml, "[general]\nschema = \"06\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+  assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi06 qetsize").pageCandidates, 0, emptyCandidate()).text, "解和size", "wubi06 spaceless qetsize -> 解和size");
+  applyConfig(engMix, Toml, "[general]\nschema = \"cangjie5\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+  assertEqStr(vecGetOr(typeNoCommit("hqisize", "cj5 hqisize").pageCandidates, 0, emptyCandidate()).text, "我size", "cangjie5 spaceless hqisize -> 我size");
 
-    // Wubi98 fixed-code mode (spaceless = false): wildcard, Z-lookup, and English with 'z'
-    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = false\nz_omnipotent = true\n");
-    let _ = typeNoCommit("trzu", "wubi98 fixed trzu");
-    assertTrue(hasCandText("我们"), "wubi98 fixed wildcard trzu includes 我们");
-    let _ = typeNoCommit("size", "wubi98 fixed size");
-    assertTrue(hasCandText("size"), "wubi98 fixed size includes English size");
-    let sFixFuzzy = typeNoCommit("fuzzy", "wubi98 fixed fuzzy");
-    assertEqStr(vecGetOr(sFixFuzzy.pageCandidates, 0, emptyCandidate()).text, "fuzzy", "wubi98 fixed fuzzy extends to English");
-    let sFixZero = typeNoCommit("zero", "wubi98 fixed zero");
-    assertEqStr(vecGetOr(sFixZero.pageCandidates, 0, emptyCandidate()).text, "zero", "wubi98 fixed leading zero -> zero");
+  // Wubi98 fixed-code mode (spaceless = false): wildcard, Z-lookup, and English with 'z'
+  applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = false\nz_omnipotent = true\n");
+  let _ = typeNoCommit("trzu", "wubi98 fixed trzu");
+  assertTrue(hasCandText("我们"), "wubi98 fixed wildcard trzu includes 我们");
+  let _ = typeNoCommit("size", "wubi98 fixed size");
+  assertTrue(hasCandText("size"), "wubi98 fixed size includes English size");
+  let sFixFuzzy = typeNoCommit("fuzzy", "wubi98 fixed fuzzy");
+  assertEqStr(vecGetOr(sFixFuzzy.pageCandidates, 0, emptyCandidate()).text, "fuzzy", "wubi98 fixed fuzzy extends to English");
+  let sFixZero = typeNoCommit("zero", "wubi98 fixed zero");
+  assertEqStr(vecGetOr(sFixZero.pageCandidates, 0, emptyCandidate()).text, "zero", "wubi98 fixed leading zero -> zero");
 
-    // 14. Clear & trimMemory
-    clear(eng);
-    trimMemory(eng);
+  // 14. Clear & trimMemory
+  clear(eng);
+  trimMemory(eng);
 
-    // 15. Perceus RC zero-leak regression: RwkvState / NeuralScratch / stack scratch buffers
-    //     must be reclaimed deterministically across repeated Pinyin & Wubi98+z decoding rounds.
-    sys.rc.trim();
-    let largeBefore = sys.rc.liveLargeBytes();
-    let extBefore = sys.rc.externalLiveBytes();
-    runPerceusLeakRegression(dictRoot);
-    sys.rc.trim();
-    let largeAfter = sys.rc.liveLargeBytes();
-    let extAfter = sys.rc.externalLiveBytes();
-    assertTrue(largeAfter <= largeBefore + 65536, "Perceus RC large heap leaked after engine drop: before=" + intToStr(largeBefore) + " after=" + intToStr(largeAfter));
-    assertTrue(extAfter <= extBefore, "Perceus RC external ForeignPtr leaked after engine drop: before=" + intToStr(extBefore) + " after=" + intToStr(extAfter));
-    printLn("sidra_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")
+  // 15. Perceus RC zero-leak regression: RwkvState / NeuralScratch / stack scratch buffers
+  //     must be reclaimed deterministically across repeated Pinyin & Wubi98+z decoding rounds.
+  sys.rc.trim();
+  let largeBefore = sys.rc.liveLargeBytes();
+  let extBefore = sys.rc.externalLiveBytes();
+  runPerceusLeakRegression(dictRoot);
+  sys.rc.trim();
+  let largeAfter = sys.rc.liveLargeBytes();
+  let extAfter = sys.rc.externalLiveBytes();
+  assertTrue(largeAfter <= largeBefore + 65536, "Perceus RC large heap leaked after engine drop: before=" + intToStr(largeBefore) + " after=" + intToStr(largeAfter));
+  assertTrue(extAfter <= extBefore, "Perceus RC external ForeignPtr leaked after engine drop: before=" + intToStr(extBefore) + " after=" + intToStr(extAfter));
+  printLn("sidra_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")
 }
 
 def runPerceusLeakRegression(dictRoot: String): Void = {
-    let eng = engineNew();
-    match loadAllDicts(eng, dictRoot) {
-        Ok(_) -> (),
-        Err(e) -> fail("leak regression loadAllDicts failed: " + formatError(e)),
-    };
-    let driveSeq = (seq: String, rounds: Int, baseMs: Int) -> {
-        let n = strLen(seq);
-        let r = cell 0;
-        while (@r < rounds) {
-            let i = cell 0;
-            while (@i < n) {
-                let b = strByteAt(seq, @i);
-                let ev = if (b == 32) keySpecial(KeySpace, baseMs + @r * 1000 + @i * 10) else keyChar(b, baseMs + @r * 1000 + @i * 10);
-                let _ = step(eng, ev);
-                i <- @i + 1
-            };
-            r <- @r + 1
-        }
-    };
-    applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nz_omnipotent = true\n");
-    driveSeq("wtrfggttzw ", 4, 50000);
-    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\n");
-    driveSeq("nihaoshijie ", 2, 60000);
-    sys.rc.trim();
-    let midTotal = sys.rc.liveBytes() + sys.rc.externalLiveBytes();
-    driveSeq("nihaoshijie ", 4, 70000);
-    sys.rc.trim();
-    let endTotal = sys.rc.liveBytes() + sys.rc.externalLiveBytes();
-    assertTrue(endTotal <= midTotal + 2 * 1024 * 1024, "Perceus RC steady-state memory grew unbounded during Pinyin decoding: mid=" + intToStr(midTotal) + " end=" + intToStr(endTotal));
-    clear(eng);
-    trimMemory(eng)
+  let eng = engineNew();
+  match loadAllDicts(eng, dictRoot) {
+    Ok(_) -> (),
+    Err(e) -> fail("leak regression loadAllDicts failed: " + formatError(e)),
+  };
+  let driveSeq = (seq: String, rounds: Int, baseMs: Int) -> {
+    let n = strLen(seq);
+    let r = cell 0;
+    while (@r < rounds) {
+      let i = cell 0;
+      while (@i < n) {
+        let b = strByteAt(seq, @i);
+        let ev = if (b == 32) keySpecial(KeySpace, baseMs + @r * 1000 + @i * 10) else keyChar(b, baseMs + @r * 1000 + @i * 10);
+        let _ = step(eng, ev);
+        i <- @i + 1
+      };
+      r <- @r + 1
+    }
+  };
+  applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+  driveSeq("wtrfggttzw ", 4, 50000);
+  applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\n");
+  driveSeq("nihaoshijie ", 2, 60000);
+  sys.rc.trim();
+  let midTotal = sys.rc.liveBytes() + sys.rc.externalLiveBytes();
+  driveSeq("nihaoshijie ", 4, 70000);
+  sys.rc.trim();
+  let endTotal = sys.rc.liveBytes() + sys.rc.externalLiveBytes();
+  assertTrue(endTotal <= midTotal + 2 * 1024 * 1024, "Perceus RC steady-state memory grew unbounded during Pinyin decoding: mid=" + intToStr(midTotal) + " end=" + intToStr(endTotal));
+  clear(eng);
+  trimMemory(eng)
 }

@@ -29,9 +29,9 @@ pub def sdr_juxu_engine_is_user_dirty(h: GCHandle JuxuEngine): Int = ffi.isUserD
 pub def sdr_juxu_engine_get_schema(h: GCHandle JuxuEngine): Int = ffi.getSchema(h)
 pub def sdr_juxu_engine_toggle_ascii_json(h: GCHandle JuxuEngine): String = ffi.toggleAsciiJson(h)
 pub def sdr_juxu_engine_set_key_layout(h: GCHandle JuxuEngine, c: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
-    ffi.setKeyLayout(h, c, ox, oy, px, py)
+  ffi.setKeyLayout(h, c, ox, oy, px, py)
 pub def sdr_juxu_engine_set_t9_layout(h: GCHandle JuxuEngine, c: Option Ptr, ox: Float, oy: Float, px: Float, py: Float): Void =
-    ffi.setT9Layout(h, c, ox, oy, px, py)
+  ffi.setT9Layout(h, c, ox, oy, px, py)
 pub def sdr_juxu_engine_reset_touch_profile(h: GCHandle JuxuEngine): Void = ffi.resetTouchProfile(h)
 pub def sdr_juxu_engine_set_touch_profile(h: GCHandle JuxuEngine, o: Option Ptr, c: Option Ptr): Void = ffi.setTouchProfile(h, o, c)
 pub def sdr_juxu_engine_add_user_phrase(h: GCHandle JuxuEngine, p: String): String = ffi.addUserPhrase(h, p)
@@ -44,11 +44,11 @@ pub def sdr_juxu_engine_notify_post_commit_backspace(h: GCHandle JuxuEngine, ts:
 pub def sdr_juxu_engine_commit_pending_json(h: GCHandle JuxuEngine, ts: Int64): String = ffi.commitPendingJson(h, ts)
 pub def sdr_juxu_engine_reset_quote_state(h: GCHandle JuxuEngine): Void = ffi.resetQuoteState(h)
 pub def sdr_juxu_engine_handle_key_json(h: GCHandle JuxuEngine, kc: Int, u: Int, cmd: Int, ts: Int64): String =
-    ffi.handleKeyJson(h, kc, u, cmd, ts)
+  ffi.handleKeyJson(h, kc, u, cmd, ts)
 pub def sdr_juxu_engine_push_touch_json(h: GCHandle JuxuEngine, ch: Int, x: Float, y: Float, n: Int, ts: Int64): String =
-    ffi.pushTouchJson(h, ch, x, y, n, ts)
+  ffi.pushTouchJson(h, ch, x, y, n, ts)
 pub def sdr_juxu_engine_push_t9_touch_json(h: GCHandle JuxuEngine, d: Int, x: Float, y: Float, n: Int, ts: Int64): String =
-    ffi.pushT9TouchJson(h, d, x, y, n, ts)
+  ffi.pushT9TouchJson(h, d, x, y, n, ts)
 pub def sdr_juxu_engine_lock_t9_syllable_json(h: GCHandle JuxuEngine, syl: String): String = ffi.lockT9SyllableJson(h, syl)
 pub def sdr_juxu_engine_select_candidate_json(h: GCHandle JuxuEngine, idx: Int, ts: Int64): String = ffi.selectCandidateJson(h, idx, ts)
 pub def sdr_juxu_engine_select_abs_candidate_json(h: GCHandle JuxuEngine, idx: Int, ts: Int64): String = ffi.selectAbsCandidateJson(h, idx, ts)

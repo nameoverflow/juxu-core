@@ -10,56 +10,56 @@ use util.{strTrim, strToLowerAscii, clampInt, clampFloat, fmtFloat2, bufPushCode
 use json_out.{pushJsonStr}
 
 pub data InputSchema {
-    Wubi86, Wubi98, Wubi06, Xiaohe, Pinyin, XiaoheShuangpin, Cangjie3, Cangjie5, Cangjie6,
+  Wubi86, Wubi98, Wubi06, Xiaohe, Pinyin, XiaoheShuangpin, Cangjie3, Cangjie5, Cangjie6,
 }
 
 instance Eq InputSchema {
-    def (==)(a: InputSchema, b: InputSchema): Bool = schemaId(a) == schemaId(b)
+  def (==)(a: InputSchema, b: InputSchema): Bool = schemaId(a) == schemaId(b)
 }
 
 pub def schemaId(s: InputSchema): Int = match s {
-    Wubi86 -> 86, Wubi98 -> 98, Wubi06 -> 6, Xiaohe -> 10, Pinyin -> 20,
-    XiaoheShuangpin -> 21, Cangjie3 -> 33, Cangjie5 -> 35, Cangjie6 -> 36,
+  Wubi86 -> 86, Wubi98 -> 98, Wubi06 -> 6, Xiaohe -> 10, Pinyin -> 20,
+  XiaoheShuangpin -> 21, Cangjie3 -> 33, Cangjie5 -> 35, Cangjie6 -> 36,
 }
 
 pub def schemaFromId(id: Int): InputSchema =
-    if (id == 98) Wubi98
-    else if (id == 6 || id == 2006) Wubi06
-    else if (id == 10) Xiaohe
-    else if (id == 20) Pinyin
-    else if (id == 21) XiaoheShuangpin
-    else if (id == 33) Cangjie3
-    else if (id == 35) Cangjie5
-    else if (id == 36) Cangjie6
-    else Wubi86
+  if (id == 98) Wubi98
+  else if (id == 6 || id == 2006) Wubi06
+  else if (id == 10) Xiaohe
+  else if (id == 20) Pinyin
+  else if (id == 21) XiaoheShuangpin
+  else if (id == 33) Cangjie3
+  else if (id == 35) Cangjie5
+  else if (id == 36) Cangjie6
+  else Wubi86
 
 pub def schemaFromStrTag(s: String): InputSchema = {
-    let k = strToLowerAscii(strTrim(s));
-    if (k == "98" || k == "wubi98") Wubi98
-    else if (k == "06" || k == "2006" || k == "wubi06" || k == "new_century" || k == "xinshiji") Wubi06
-    else if (k == "10" || k == "xiaohe" || k == "flypy" || k == "xh") Xiaohe
-    else if (k == "20" || k == "pinyin" || k == "quanpin" || k == "qp") Pinyin
-    else if (k == "21" || k == "xiaohe_sp" || k == "shuangpin" || k == "sp" || k == "flypy_sp" || k == "xhsp") XiaoheShuangpin
-    else if (k == "33" || k == "cj3" || k == "cangjie3" || k == "cangjie_3") Cangjie3
-    else if (k == "35" || k == "cj5" || k == "cangjie5" || k == "cangjie_5" || k == "cangjie" || k == "cj") Cangjie5
-    else if (k == "36" || k == "cj6" || k == "cangjie6" || k == "cangjie_6") Cangjie6
-    else Wubi86
+  let k = strToLowerAscii(strTrim(s));
+  if (k == "98" || k == "wubi98") Wubi98
+  else if (k == "06" || k == "2006" || k == "wubi06" || k == "new_century" || k == "xinshiji") Wubi06
+  else if (k == "10" || k == "xiaohe" || k == "flypy" || k == "xh") Xiaohe
+  else if (k == "20" || k == "pinyin" || k == "quanpin" || k == "qp") Pinyin
+  else if (k == "21" || k == "xiaohe_sp" || k == "shuangpin" || k == "sp" || k == "flypy_sp" || k == "xhsp") XiaoheShuangpin
+  else if (k == "33" || k == "cj3" || k == "cangjie3" || k == "cangjie_3") Cangjie3
+  else if (k == "35" || k == "cj5" || k == "cangjie5" || k == "cangjie_5" || k == "cangjie" || k == "cj") Cangjie5
+  else if (k == "36" || k == "cj6" || k == "cangjie6" || k == "cangjie_6") Cangjie6
+  else Wubi86
 }
 
 pub def schemaAsTag(s: InputSchema): String = match s {
-    Wubi86 -> "86", Wubi98 -> "98", Wubi06 -> "06", Xiaohe -> "xiaohe", Pinyin -> "pinyin",
-    XiaoheShuangpin -> "xiaohe_sp", Cangjie3 -> "cangjie3", Cangjie5 -> "cangjie5", Cangjie6 -> "cangjie6",
+  Wubi86 -> "86", Wubi98 -> "98", Wubi06 -> "06", Xiaohe -> "xiaohe", Pinyin -> "pinyin",
+  XiaoheShuangpin -> "xiaohe_sp", Cangjie3 -> "cangjie3", Cangjie5 -> "cangjie5", Cangjie6 -> "cangjie6",
 }
 
 pub def schemaDisplayName(s: InputSchema): String = match s {
-    Wubi86 -> "86版五笔", Wubi98 -> "98版五笔", Wubi06 -> "新世纪五笔", Xiaohe -> "小鹤音形",
-    Pinyin -> "全拼", XiaoheShuangpin -> "小鹤双拼",
-    Cangjie3 -> "仓颉三代", Cangjie5 -> "仓颉五代", Cangjie6 -> "仓颉六代",
+  Wubi86 -> "86版五笔", Wubi98 -> "98版五笔", Wubi06 -> "新世纪五笔", Xiaohe -> "小鹤音形",
+  Pinyin -> "全拼", XiaoheShuangpin -> "小鹤双拼",
+  Cangjie3 -> "仓颉三代", Cangjie5 -> "仓颉五代", Cangjie6 -> "仓颉六代",
 }
 
 pub def schemaSlotIndex(s: InputSchema): Int = match s {
-    Wubi86 -> 0, Wubi98 -> 1, Wubi06 -> 2, Xiaohe -> 3, Cangjie3 -> 4,
-    Cangjie5 -> 5, Cangjie6 -> 6, Pinyin -> 7, XiaoheShuangpin -> 8,
+  Wubi86 -> 0, Wubi98 -> 1, Wubi06 -> 2, Xiaohe -> 3, Cangjie3 -> 4,
+  Cangjie5 -> 5, Cangjie6 -> 6, Pinyin -> 7, XiaoheShuangpin -> 8,
 }
 
 pub def schemaIsWubi(s: InputSchema): Bool = match s { Wubi86 -> true, Wubi98 -> true, Wubi06 -> true, _ -> false }
@@ -74,240 +74,240 @@ pub def schemaSupportsZPinyin(s: InputSchema): Bool = schemaIsWubi(s) || schemaI
 pub data FourthEmptyBehavior { FourthBlock, FourthClear }
 
 instance Eq FourthEmptyBehavior {
-    def (==)(a: FourthEmptyBehavior, b: FourthEmptyBehavior): Bool =
-        fourthEmptyAsTag(a) == fourthEmptyAsTag(b)
+  def (==)(a: FourthEmptyBehavior, b: FourthEmptyBehavior): Bool =
+    fourthEmptyAsTag(a) == fourthEmptyAsTag(b)
 }
 
 pub def fourthEmptyFromTag(s: String): FourthEmptyBehavior =
-    if (strToLowerAscii(strTrim(s)) == "clear") FourthClear else FourthBlock
+  if (strToLowerAscii(strTrim(s)) == "clear") FourthClear else FourthBlock
 
 pub def fourthEmptyAsTag(b: FourthEmptyBehavior): String = match b {
-    FourthBlock -> "block", FourthClear -> "clear",
+  FourthBlock -> "block", FourthClear -> "clear",
 }
 
 pub data ShiftToggleMode { CommitCode, CommitFirst, ShiftClear }
 
 instance Eq ShiftToggleMode {
-    def (==)(a: ShiftToggleMode, b: ShiftToggleMode): Bool =
-        shiftToggleAsTag(a) == shiftToggleAsTag(b)
+  def (==)(a: ShiftToggleMode, b: ShiftToggleMode): Bool =
+    shiftToggleAsTag(a) == shiftToggleAsTag(b)
 }
 
 pub def shiftToggleFromTag(s: String): ShiftToggleMode = {
-    let k = strToLowerAscii(strTrim(s));
-    if (k == "commit_cand" || k == "commit_first" || k == "first") CommitFirst
-    else if (k == "clear") ShiftClear
-    else CommitCode
+  let k = strToLowerAscii(strTrim(s));
+  if (k == "commit_cand" || k == "commit_first" || k == "first") CommitFirst
+  else if (k == "clear") ShiftClear
+  else CommitCode
 }
 
 pub def shiftToggleAsTag(m: ShiftToggleMode): String = match m {
-    CommitCode -> "commit_code", CommitFirst -> "commit_first", ShiftClear -> "clear",
+  CommitCode -> "commit_code", CommitFirst -> "commit_first", ShiftClear -> "clear",
 }
 
 pub def shiftToggleAsJsonTag(m: ShiftToggleMode): String = match m {
-    CommitCode -> "commit_code", CommitFirst -> "commit_cand", ShiftClear -> "clear",
+  CommitCode -> "commit_code", CommitFirst -> "commit_cand", ShiftClear -> "clear",
 }
 
 pub data CandidateOrientation { Horizontal, Vertical }
 
 instance Eq CandidateOrientation {
-    def (==)(a: CandidateOrientation, b: CandidateOrientation): Bool =
-        orientationAsTag(a) == orientationAsTag(b)
+  def (==)(a: CandidateOrientation, b: CandidateOrientation): Bool =
+    orientationAsTag(a) == orientationAsTag(b)
 }
 
 pub def orientationFromTag(s: String): CandidateOrientation = {
-    let k = strToLowerAscii(strTrim(s));
-    if (k == "vertical" || k == "vert") Vertical else Horizontal
+  let k = strToLowerAscii(strTrim(s));
+  if (k == "vertical" || k == "vert") Vertical else Horizontal
 }
 
 pub def orientationAsTag(o: CandidateOrientation): String = match o {
-    Horizontal -> "horizontal", Vertical -> "vertical",
+  Horizontal -> "horizontal", Vertical -> "vertical",
 }
 
 pub data TypoConfig {
-    MkTypoConfig {
-        enabled: Bool,
-        touchHitboxAdapt: Bool,
-        promoteThreshold: Float,
-        suggestThreshold: Float,
-        suppressAutoCommitOnCorrection: Bool,
-        missedSpaceCorrection: Bool,
-    },
+  MkTypoConfig {
+    enabled: Bool,
+    touchHitboxAdapt: Bool,
+    promoteThreshold: Float,
+    suggestThreshold: Float,
+    suppressAutoCommitOnCorrection: Bool,
+    missedSpaceCorrection: Bool,
+  },
 }
 
 pub def defaultTypoConfig(): TypoConfig = MkTypoConfig {
-    enabled: true, touchHitboxAdapt: true,
-    promoteThreshold: 0.82, suggestThreshold: 0.30,
-    suppressAutoCommitOnCorrection: true, missedSpaceCorrection: true,
+  enabled: true, touchHitboxAdapt: true,
+  promoteThreshold: 0.82, suggestThreshold: 0.30,
+  suppressAutoCommitOnCorrection: true, missedSpaceCorrection: true,
 }
 
 pub data JuxuConfig {
-    MkJuxuConfig {
-        schema: InputSchema,
-        fourthCodeAutoCommit: Bool,
-        fifthCodePushCommit: Bool,
-        fourthEmptyBehavior: FourthEmptyBehavior,
-        shortestCodeFirst: Bool,
-        strictShortcode: Bool,
-        spaceless: Bool,
-        showShortcodeHint: Bool,
-        showCompletionHint: Bool,
-        dynamicWordFreq: Bool,
-        dynamicCharFreq: Bool,
-        autoPhrase: Bool,
-        autoPhraseThreshold: Int,
-        zOmnipotent: Bool,
-        semicolonQuoteSelect: Bool,
-        smartPunctuation: Bool,
-        autoSpaceZhEn: Bool,
-        autoSpaceDigits: Bool,
-        clipboardSuggestion: Bool,
-        cangjieKeycapRadicals: Bool,
-        wubiKeycapRadicals: Bool,
-        keySwipeUpInput: Bool,
-        spaceCommaKey: Bool,
-        keyLongPressAlternates: Bool,
-        backspaceSwipeClear: Bool,
-        keyboardHoldCursor: Bool,
-        enableRareCharset: Bool,
-        pinyinInitialAbbr: Bool,
-        pinyinT9Layout: Bool,
-        shiftToggleMode: ShiftToggleMode,
-        pageSize: Int,
-        orientation: CandidateOrientation,
-        evalLogging: Bool,
-        emojiCandidates: Bool,
-        typo: TypoConfig,
-    },
+  MkJuxuConfig {
+    schema: InputSchema,
+    fourthCodeAutoCommit: Bool,
+    fifthCodePushCommit: Bool,
+    fourthEmptyBehavior: FourthEmptyBehavior,
+    shortestCodeFirst: Bool,
+    strictShortcode: Bool,
+    spaceless: Bool,
+    showShortcodeHint: Bool,
+    showCompletionHint: Bool,
+    dynamicWordFreq: Bool,
+    dynamicCharFreq: Bool,
+    autoPhrase: Bool,
+    autoPhraseThreshold: Int,
+    zOmnipotent: Bool,
+    semicolonQuoteSelect: Bool,
+    smartPunctuation: Bool,
+    autoSpaceZhEn: Bool,
+    autoSpaceDigits: Bool,
+    clipboardSuggestion: Bool,
+    cangjieKeycapRadicals: Bool,
+    wubiKeycapRadicals: Bool,
+    keySwipeUpInput: Bool,
+    spaceCommaKey: Bool,
+    keyLongPressAlternates: Bool,
+    backspaceSwipeClear: Bool,
+    keyboardHoldCursor: Bool,
+    enableRareCharset: Bool,
+    pinyinInitialAbbr: Bool,
+    pinyinT9Layout: Bool,
+    shiftToggleMode: ShiftToggleMode,
+    pageSize: Int,
+    orientation: CandidateOrientation,
+    evalLogging: Bool,
+    emojiCandidates: Bool,
+    typo: TypoConfig,
+  },
 }
 
 pub def defaultConfig(): JuxuConfig = MkJuxuConfig {
-    schema: Wubi86,
-    fourthCodeAutoCommit: true, fifthCodePushCommit: true, fourthEmptyBehavior: FourthBlock,
-    shortestCodeFirst: true, strictShortcode: false, spaceless: false,
-    showShortcodeHint: true, showCompletionHint: true,
-    dynamicWordFreq: true, dynamicCharFreq: false,
-    autoPhrase: true, autoPhraseThreshold: 2, zOmnipotent: true,
-    semicolonQuoteSelect: false, smartPunctuation: true,
-    autoSpaceZhEn: true, autoSpaceDigits: true, clipboardSuggestion: true,
-    cangjieKeycapRadicals: true, wubiKeycapRadicals: false,
-    keySwipeUpInput: false, spaceCommaKey: false, keyLongPressAlternates: false,
-    backspaceSwipeClear: false, keyboardHoldCursor: false,
-    enableRareCharset: false, pinyinInitialAbbr: true, pinyinT9Layout: false,
-    shiftToggleMode: CommitCode, pageSize: 5, orientation: Horizontal,
-    evalLogging: true, emojiCandidates: false, typo: defaultTypoConfig(),
+  schema: Wubi86,
+  fourthCodeAutoCommit: true, fifthCodePushCommit: true, fourthEmptyBehavior: FourthBlock,
+  shortestCodeFirst: true, strictShortcode: false, spaceless: false,
+  showShortcodeHint: true, showCompletionHint: true,
+  dynamicWordFreq: true, dynamicCharFreq: false,
+  autoPhrase: true, autoPhraseThreshold: 2, zOmnipotent: true,
+  semicolonQuoteSelect: false, smartPunctuation: true,
+  autoSpaceZhEn: true, autoSpaceDigits: true, clipboardSuggestion: true,
+  cangjieKeycapRadicals: true, wubiKeycapRadicals: false,
+  keySwipeUpInput: false, spaceCommaKey: false, keyLongPressAlternates: false,
+  backspaceSwipeClear: false, keyboardHoldCursor: false,
+  enableRareCharset: false, pinyinInitialAbbr: true, pinyinT9Layout: false,
+  shiftToggleMode: CommitCode, pageSize: 5, orientation: Horizontal,
+  evalLogging: true, emojiCandidates: false, typo: defaultTypoConfig(),
 }
 
 def boolLit(b: Bool): String = if (b) "true" else "false"
 def isFiniteFloat(f: Float): Bool = (f - f) == 0.0
 
 def pushTomlKV(out: StringBuf, key: String, val: String): Void = {
-    bufPushStr(out, key); bufPushStr(out, " = "); bufPushStr(out, val); bufPushByte(out, 10)
+  bufPushStr(out, key); bufPushStr(out, " = "); bufPushStr(out, val); bufPushByte(out, 10)
 }
 def pushTomlBool(out: StringBuf, key: String, v: Bool): Void = pushTomlKV(out, key, boolLit(v))
 def pushTomlStr(out: StringBuf, key: String, v: String): Void = {
-    bufPushStr(out, key); bufPushStr(out, " = \""); bufPushStr(out, v); bufPushStr(out, "\"\n")
+  bufPushStr(out, key); bufPushStr(out, " = \""); bufPushStr(out, v); bufPushStr(out, "\"\n")
 }
 
 pub def configToTomlString(cfg: JuxuConfig): String = {
-    let out = bufWithCap(1280);
-    bufPushStr(out, "# 句序 (Juxu) 配置文件 — macOS 与 iOS 通用内核\n# 修改保存后将实时生效\n\n[general]\n");
-    bufPushStr(out, "# 输入方案: \"86\" | \"98\" | \"06\" (新世纪) | \"xiaohe\" (小鹤音形) | \"pinyin\" (全拼) | \"xiaohe_sp\" (小鹤双拼) | \"cangjie3\" | \"cangjie5\" | \"cangjie6\"\n");
-    pushTomlStr(out, "schema", schemaAsTag(cfg.schema));
-    pushTomlKV(out, "page_size", intToStr(clampInt(cfg.pageSize, 3, 9)));
-    bufPushStr(out, "# 候选栏方向: \"horizontal\" | \"vertical\"\n");
-    pushTomlStr(out, "orientation", orientationAsTag(cfg.orientation));
-    bufPushStr(out, "# Shift 切换中英行为: \"commit_code\" | \"commit_first\" | \"clear\"\n");
-    pushTomlStr(out, "shift_toggle_mode", shiftToggleAsTag(cfg.shiftToggleMode));
-    pushTomlBool(out, "smart_punctuation", cfg.smartPunctuation);
-    pushTomlBool(out, "semicolon_quote_select", cfg.semicolonQuoteSelect);
-    pushTomlBool(out, "auto_space_zh_en", cfg.autoSpaceZhEn);
-    pushTomlBool(out, "auto_space_digits", cfg.autoSpaceDigits);
-    pushTomlBool(out, "clipboard_suggestion", cfg.clipboardSuggestion);
-    pushTomlBool(out, "cangjie_keycap_radicals", cfg.cangjieKeycapRadicals);
-    pushTomlBool(out, "wubi_keycap_radicals", cfg.wubiKeycapRadicals);
-    pushTomlBool(out, "key_swipe_up_input", cfg.keySwipeUpInput);
-    pushTomlBool(out, "space_comma_key", cfg.spaceCommaKey);
-    pushTomlBool(out, "key_long_press_alternates", cfg.keyLongPressAlternates);
-    pushTomlBool(out, "backspace_swipe_clear", cfg.backspaceSwipeClear);
-    pushTomlBool(out, "keyboard_hold_cursor", cfg.keyboardHoldCursor);
-    pushTomlBool(out, "emoji_candidates", cfg.emojiCandidates);
-    pushTomlBool(out, "eval_logging", cfg.evalLogging);
-    bufPushStr(out, "\n[typing]\n");
-    pushTomlBool(out, "fourth_code_auto_commit", cfg.fourthCodeAutoCommit);
-    pushTomlBool(out, "fifth_code_push_commit", cfg.fifthCodePushCommit);
-    bufPushStr(out, "# 四码空码行为: \"block\" | \"clear\"\n");
-    pushTomlStr(out, "fourth_empty_behavior", fourthEmptyAsTag(cfg.fourthEmptyBehavior));
-    pushTomlBool(out, "shortest_code_first", cfg.shortestCodeFirst);
-    pushTomlBool(out, "strict_shortcode", cfg.strictShortcode);
-    pushTomlBool(out, "spaceless", cfg.spaceless);
-    pushTomlBool(out, "show_shortcode_hint", cfg.showShortcodeHint);
-    pushTomlBool(out, "show_completion_hint", cfg.showCompletionHint);
-    pushTomlBool(out, "dynamic_word_freq", cfg.dynamicWordFreq);
-    pushTomlBool(out, "dynamic_char_freq", cfg.dynamicCharFreq);
-    pushTomlBool(out, "auto_phrase", cfg.autoPhrase);
-    pushTomlKV(out, "auto_phrase_threshold", intToStr(clampInt(cfg.autoPhraseThreshold, 1, 5)));
-    pushTomlBool(out, "z_omnipotent", cfg.zOmnipotent);
-    pushTomlBool(out, "enable_rare_charset", cfg.enableRareCharset);
-    pushTomlBool(out, "pinyin_initial_abbr", cfg.pinyinInitialAbbr);
-    pushTomlBool(out, "pinyin_t9_layout", cfg.pinyinT9Layout);
-    bufPushStr(out, "\n[typo_correction]\n");
-    pushTomlBool(out, "enabled", cfg.typo.enabled);
-    pushTomlBool(out, "touch_hitbox_adapt", cfg.typo.touchHitboxAdapt);
-    pushTomlKV(out, "promote_threshold", fmtFloat2(clampFloat(cfg.typo.promoteThreshold, 0.50, 0.99)));
-    pushTomlKV(out, "suggest_threshold", fmtFloat2(clampFloat(cfg.typo.suggestThreshold, 0.10, 0.85)));
-    pushTomlBool(out, "suppress_auto_commit_on_correction", cfg.typo.suppressAutoCommitOnCorrection);
-    pushTomlBool(out, "missed_space_correction", cfg.typo.missedSpaceCorrection);
-    bufToString(out)
+  let out = bufWithCap(1280);
+  bufPushStr(out, "# 句序 (Juxu) 配置文件 — macOS 与 iOS 通用内核\n# 修改保存后将实时生效\n\n[general]\n");
+  bufPushStr(out, "# 输入方案: \"86\" | \"98\" | \"06\" (新世纪) | \"xiaohe\" (小鹤音形) | \"pinyin\" (全拼) | \"xiaohe_sp\" (小鹤双拼) | \"cangjie3\" | \"cangjie5\" | \"cangjie6\"\n");
+  pushTomlStr(out, "schema", schemaAsTag(cfg.schema));
+  pushTomlKV(out, "page_size", intToStr(clampInt(cfg.pageSize, 3, 9)));
+  bufPushStr(out, "# 候选栏方向: \"horizontal\" | \"vertical\"\n");
+  pushTomlStr(out, "orientation", orientationAsTag(cfg.orientation));
+  bufPushStr(out, "# Shift 切换中英行为: \"commit_code\" | \"commit_first\" | \"clear\"\n");
+  pushTomlStr(out, "shift_toggle_mode", shiftToggleAsTag(cfg.shiftToggleMode));
+  pushTomlBool(out, "smart_punctuation", cfg.smartPunctuation);
+  pushTomlBool(out, "semicolon_quote_select", cfg.semicolonQuoteSelect);
+  pushTomlBool(out, "auto_space_zh_en", cfg.autoSpaceZhEn);
+  pushTomlBool(out, "auto_space_digits", cfg.autoSpaceDigits);
+  pushTomlBool(out, "clipboard_suggestion", cfg.clipboardSuggestion);
+  pushTomlBool(out, "cangjie_keycap_radicals", cfg.cangjieKeycapRadicals);
+  pushTomlBool(out, "wubi_keycap_radicals", cfg.wubiKeycapRadicals);
+  pushTomlBool(out, "key_swipe_up_input", cfg.keySwipeUpInput);
+  pushTomlBool(out, "space_comma_key", cfg.spaceCommaKey);
+  pushTomlBool(out, "key_long_press_alternates", cfg.keyLongPressAlternates);
+  pushTomlBool(out, "backspace_swipe_clear", cfg.backspaceSwipeClear);
+  pushTomlBool(out, "keyboard_hold_cursor", cfg.keyboardHoldCursor);
+  pushTomlBool(out, "emoji_candidates", cfg.emojiCandidates);
+  pushTomlBool(out, "eval_logging", cfg.evalLogging);
+  bufPushStr(out, "\n[typing]\n");
+  pushTomlBool(out, "fourth_code_auto_commit", cfg.fourthCodeAutoCommit);
+  pushTomlBool(out, "fifth_code_push_commit", cfg.fifthCodePushCommit);
+  bufPushStr(out, "# 四码空码行为: \"block\" | \"clear\"\n");
+  pushTomlStr(out, "fourth_empty_behavior", fourthEmptyAsTag(cfg.fourthEmptyBehavior));
+  pushTomlBool(out, "shortest_code_first", cfg.shortestCodeFirst);
+  pushTomlBool(out, "strict_shortcode", cfg.strictShortcode);
+  pushTomlBool(out, "spaceless", cfg.spaceless);
+  pushTomlBool(out, "show_shortcode_hint", cfg.showShortcodeHint);
+  pushTomlBool(out, "show_completion_hint", cfg.showCompletionHint);
+  pushTomlBool(out, "dynamic_word_freq", cfg.dynamicWordFreq);
+  pushTomlBool(out, "dynamic_char_freq", cfg.dynamicCharFreq);
+  pushTomlBool(out, "auto_phrase", cfg.autoPhrase);
+  pushTomlKV(out, "auto_phrase_threshold", intToStr(clampInt(cfg.autoPhraseThreshold, 1, 5)));
+  pushTomlBool(out, "z_omnipotent", cfg.zOmnipotent);
+  pushTomlBool(out, "enable_rare_charset", cfg.enableRareCharset);
+  pushTomlBool(out, "pinyin_initial_abbr", cfg.pinyinInitialAbbr);
+  pushTomlBool(out, "pinyin_t9_layout", cfg.pinyinT9Layout);
+  bufPushStr(out, "\n[typo_correction]\n");
+  pushTomlBool(out, "enabled", cfg.typo.enabled);
+  pushTomlBool(out, "touch_hitbox_adapt", cfg.typo.touchHitboxAdapt);
+  pushTomlKV(out, "promote_threshold", fmtFloat2(clampFloat(cfg.typo.promoteThreshold, 0.50, 0.99)));
+  pushTomlKV(out, "suggest_threshold", fmtFloat2(clampFloat(cfg.typo.suggestThreshold, 0.10, 0.85)));
+  pushTomlBool(out, "suppress_auto_commit_on_correction", cfg.typo.suppressAutoCommitOnCorrection);
+  pushTomlBool(out, "missed_space_correction", cfg.typo.missedSpaceCorrection);
+  bufToString(out)
 }
 
 def pushJsonBoolField(out: StringBuf, key: String, v: Bool): Void = {
-    bufPushStr(out, ",\""); bufPushStr(out, key); bufPushStr(out, "\":"); bufPushStr(out, boolLit(v))
+  bufPushStr(out, ",\""); bufPushStr(out, key); bufPushStr(out, "\":"); bufPushStr(out, boolLit(v))
 }
 
 pub def configToJsonString(cfg: JuxuConfig): String = {
-    let out = bufWithCap(1024);
-    bufPushStr(out, "{\"schemaId\":"); bufPushStr(out, intToStr(schemaId(cfg.schema)));
-    bufPushStr(out, ",\"pageSize\":"); bufPushStr(out, intToStr(clampInt(cfg.pageSize, 3, 9)));
-    bufPushStr(out, ",\"vertical\":"); bufPushStr(out, boolLit(cfg.orientation == Vertical));
-    bufPushStr(out, ",\"shiftToggleMode\":"); pushJsonStr(out, shiftToggleAsJsonTag(cfg.shiftToggleMode));
-    pushJsonBoolField(out, "smartPunctuation", cfg.smartPunctuation);
-    pushJsonBoolField(out, "semicolonQuoteSelect", cfg.semicolonQuoteSelect);
-    pushJsonBoolField(out, "autoSpaceZhEn", cfg.autoSpaceZhEn);
-    pushJsonBoolField(out, "autoSpaceDigits", cfg.autoSpaceDigits);
-    pushJsonBoolField(out, "clipboardSuggestion", cfg.clipboardSuggestion);
-    pushJsonBoolField(out, "cangjieKeycapRadicals", cfg.cangjieKeycapRadicals);
-    pushJsonBoolField(out, "wubiKeycapRadicals", cfg.wubiKeycapRadicals);
-    pushJsonBoolField(out, "keySwipeUpInput", cfg.keySwipeUpInput);
-    pushJsonBoolField(out, "spaceCommaKey", cfg.spaceCommaKey);
-    pushJsonBoolField(out, "keyLongPressAlternates", cfg.keyLongPressAlternates);
-    pushJsonBoolField(out, "backspaceSwipeClear", cfg.backspaceSwipeClear);
-    pushJsonBoolField(out, "keyboardHoldCursor", cfg.keyboardHoldCursor);
-    pushJsonBoolField(out, "evalLogging", cfg.evalLogging);
-    pushJsonBoolField(out, "emojiCandidates", cfg.emojiCandidates);
-    pushJsonBoolField(out, "fourthCodeAutoCommit", cfg.fourthCodeAutoCommit);
-    pushJsonBoolField(out, "fifthCodePushCommit", cfg.fifthCodePushCommit);
-    bufPushStr(out, ",\"fourthEmptyBehavior\":"); pushJsonStr(out, fourthEmptyAsTag(cfg.fourthEmptyBehavior));
-    pushJsonBoolField(out, "shortestCodeFirst", cfg.shortestCodeFirst);
-    pushJsonBoolField(out, "strictShortcode", cfg.strictShortcode);
-    pushJsonBoolField(out, "spaceless", cfg.spaceless);
-    pushJsonBoolField(out, "showShortcodeHint", cfg.showShortcodeHint);
-    pushJsonBoolField(out, "showCompletionHint", cfg.showCompletionHint);
-    pushJsonBoolField(out, "dynamicWordFreq", cfg.dynamicWordFreq);
-    pushJsonBoolField(out, "dynamicCharFreq", cfg.dynamicCharFreq);
-    pushJsonBoolField(out, "autoPhrase", cfg.autoPhrase);
-    bufPushStr(out, ",\"autoPhraseThreshold\":"); bufPushStr(out, intToStr(clampInt(cfg.autoPhraseThreshold, 1, 5)));
-    pushJsonBoolField(out, "zOmnipotent", cfg.zOmnipotent);
-    pushJsonBoolField(out, "enableRareCharset", cfg.enableRareCharset);
-    pushJsonBoolField(out, "pinyinInitialAbbr", cfg.pinyinInitialAbbr);
-    pushJsonBoolField(out, "pinyinT9Layout", cfg.pinyinT9Layout);
-    pushJsonBoolField(out, "typoEnabled", cfg.typo.enabled);
-    pushJsonBoolField(out, "touchHitboxAdapt", cfg.typo.touchHitboxAdapt);
-    bufPushStr(out, ",\"promoteThreshold\":"); bufPushStr(out, fmtFloat2(clampFloat(cfg.typo.promoteThreshold, 0.50, 0.99)));
-    bufPushStr(out, ",\"suggestThreshold\":"); bufPushStr(out, fmtFloat2(clampFloat(cfg.typo.suggestThreshold, 0.10, 0.85)));
-    pushJsonBoolField(out, "suppressAutoCommitOnCorrection", cfg.typo.suppressAutoCommitOnCorrection);
-    pushJsonBoolField(out, "missedSpaceCorrection", cfg.typo.missedSpaceCorrection);
-    bufPushByte(out, 125);
-    bufToString(out)
+  let out = bufWithCap(1024);
+  bufPushStr(out, "{\"schemaId\":"); bufPushStr(out, intToStr(schemaId(cfg.schema)));
+  bufPushStr(out, ",\"pageSize\":"); bufPushStr(out, intToStr(clampInt(cfg.pageSize, 3, 9)));
+  bufPushStr(out, ",\"vertical\":"); bufPushStr(out, boolLit(cfg.orientation == Vertical));
+  bufPushStr(out, ",\"shiftToggleMode\":"); pushJsonStr(out, shiftToggleAsJsonTag(cfg.shiftToggleMode));
+  pushJsonBoolField(out, "smartPunctuation", cfg.smartPunctuation);
+  pushJsonBoolField(out, "semicolonQuoteSelect", cfg.semicolonQuoteSelect);
+  pushJsonBoolField(out, "autoSpaceZhEn", cfg.autoSpaceZhEn);
+  pushJsonBoolField(out, "autoSpaceDigits", cfg.autoSpaceDigits);
+  pushJsonBoolField(out, "clipboardSuggestion", cfg.clipboardSuggestion);
+  pushJsonBoolField(out, "cangjieKeycapRadicals", cfg.cangjieKeycapRadicals);
+  pushJsonBoolField(out, "wubiKeycapRadicals", cfg.wubiKeycapRadicals);
+  pushJsonBoolField(out, "keySwipeUpInput", cfg.keySwipeUpInput);
+  pushJsonBoolField(out, "spaceCommaKey", cfg.spaceCommaKey);
+  pushJsonBoolField(out, "keyLongPressAlternates", cfg.keyLongPressAlternates);
+  pushJsonBoolField(out, "backspaceSwipeClear", cfg.backspaceSwipeClear);
+  pushJsonBoolField(out, "keyboardHoldCursor", cfg.keyboardHoldCursor);
+  pushJsonBoolField(out, "evalLogging", cfg.evalLogging);
+  pushJsonBoolField(out, "emojiCandidates", cfg.emojiCandidates);
+  pushJsonBoolField(out, "fourthCodeAutoCommit", cfg.fourthCodeAutoCommit);
+  pushJsonBoolField(out, "fifthCodePushCommit", cfg.fifthCodePushCommit);
+  bufPushStr(out, ",\"fourthEmptyBehavior\":"); pushJsonStr(out, fourthEmptyAsTag(cfg.fourthEmptyBehavior));
+  pushJsonBoolField(out, "shortestCodeFirst", cfg.shortestCodeFirst);
+  pushJsonBoolField(out, "strictShortcode", cfg.strictShortcode);
+  pushJsonBoolField(out, "spaceless", cfg.spaceless);
+  pushJsonBoolField(out, "showShortcodeHint", cfg.showShortcodeHint);
+  pushJsonBoolField(out, "showCompletionHint", cfg.showCompletionHint);
+  pushJsonBoolField(out, "dynamicWordFreq", cfg.dynamicWordFreq);
+  pushJsonBoolField(out, "dynamicCharFreq", cfg.dynamicCharFreq);
+  pushJsonBoolField(out, "autoPhrase", cfg.autoPhrase);
+  bufPushStr(out, ",\"autoPhraseThreshold\":"); bufPushStr(out, intToStr(clampInt(cfg.autoPhraseThreshold, 1, 5)));
+  pushJsonBoolField(out, "zOmnipotent", cfg.zOmnipotent);
+  pushJsonBoolField(out, "enableRareCharset", cfg.enableRareCharset);
+  pushJsonBoolField(out, "pinyinInitialAbbr", cfg.pinyinInitialAbbr);
+  pushJsonBoolField(out, "pinyinT9Layout", cfg.pinyinT9Layout);
+  pushJsonBoolField(out, "typoEnabled", cfg.typo.enabled);
+  pushJsonBoolField(out, "touchHitboxAdapt", cfg.typo.touchHitboxAdapt);
+  bufPushStr(out, ",\"promoteThreshold\":"); bufPushStr(out, fmtFloat2(clampFloat(cfg.typo.promoteThreshold, 0.50, 0.99)));
+  bufPushStr(out, ",\"suggestThreshold\":"); bufPushStr(out, fmtFloat2(clampFloat(cfg.typo.suggestThreshold, 0.10, 0.85)));
+  pushJsonBoolField(out, "suppressAutoCommitOnCorrection", cfg.typo.suppressAutoCommitOnCorrection);
+  pushJsonBoolField(out, "missedSpaceCorrection", cfg.typo.missedSpaceCorrection);
+  bufPushByte(out, 125);
+  bufToString(out)
 }
 
 // ============================================================================
@@ -315,392 +315,392 @@ pub def configToJsonString(cfg: JuxuConfig): String = {
 // ============================================================================
 
 data ConfigBuilder {
-    ConfigBuilder {
-        bools: MutArray Bool,
-        schema: Cell InputSchema,
-        fourthEmpty: Cell FourthEmptyBehavior,
-        autoPhraseThreshold: Cell Int,
-        shiftToggleMode: Cell ShiftToggleMode,
-        pageSize: Cell Int,
-        orientation: Cell CandidateOrientation,
-        promoteThreshold: Cell Float,
-        suggestThreshold: Cell Float,
-    },
+  ConfigBuilder {
+    bools: MutArray Bool,
+    schema: Cell InputSchema,
+    fourthEmpty: Cell FourthEmptyBehavior,
+    autoPhraseThreshold: Cell Int,
+    shiftToggleMode: Cell ShiftToggleMode,
+    pageSize: Cell Int,
+    orientation: Cell CandidateOrientation,
+    promoteThreshold: Cell Float,
+    suggestThreshold: Cell Float,
+  },
 }
 
 def configBuilderNew(): ConfigBuilder = {
-    let d = defaultConfig();
-    let b = arrayNew(32, false);
-    arraySet(b, 0, d.fourthCodeAutoCommit);
-    arraySet(b, 1, d.fifthCodePushCommit);
-    arraySet(b, 2, d.shortestCodeFirst);
-    arraySet(b, 3, d.strictShortcode);
-    arraySet(b, 4, d.spaceless);
-    arraySet(b, 5, d.showShortcodeHint);
-    arraySet(b, 6, d.showCompletionHint);
-    arraySet(b, 7, d.dynamicWordFreq);
-    arraySet(b, 8, d.dynamicCharFreq);
-    arraySet(b, 9, d.autoPhrase);
-    arraySet(b, 10, d.zOmnipotent);
-    arraySet(b, 11, d.semicolonQuoteSelect);
-    arraySet(b, 12, d.smartPunctuation);
-    arraySet(b, 13, d.autoSpaceZhEn);
-    arraySet(b, 14, d.autoSpaceDigits);
-    arraySet(b, 15, d.clipboardSuggestion);
-    arraySet(b, 16, d.cangjieKeycapRadicals);
-    arraySet(b, 17, d.wubiKeycapRadicals);
-    arraySet(b, 18, d.keySwipeUpInput);
-    arraySet(b, 19, d.spaceCommaKey);
-    arraySet(b, 20, d.keyLongPressAlternates);
-    arraySet(b, 21, d.backspaceSwipeClear);
-    arraySet(b, 22, d.keyboardHoldCursor);
-    arraySet(b, 23, d.enableRareCharset);
-    arraySet(b, 24, d.pinyinInitialAbbr);
-    arraySet(b, 25, d.pinyinT9Layout);
-    arraySet(b, 26, d.evalLogging);
-    arraySet(b, 27, d.emojiCandidates);
-    arraySet(b, 28, d.typo.enabled);
-    arraySet(b, 29, d.typo.touchHitboxAdapt);
-    arraySet(b, 30, d.typo.suppressAutoCommitOnCorrection);
-    arraySet(b, 31, d.typo.missedSpaceCorrection);
-    ConfigBuilder {
-        bools: b,
-        schema: cellNew(d.schema),
-        fourthEmpty: cellNew(d.fourthEmptyBehavior),
-        autoPhraseThreshold: cellNew(d.autoPhraseThreshold),
-        shiftToggleMode: cellNew(d.shiftToggleMode),
-        pageSize: cellNew(d.pageSize),
-        orientation: cellNew(d.orientation),
-        promoteThreshold: cellNew(d.typo.promoteThreshold),
-        suggestThreshold: cellNew(d.typo.suggestThreshold),
-    }
+  let d = defaultConfig();
+  let b = arrayNew(32, false);
+  arraySet(b, 0, d.fourthCodeAutoCommit);
+  arraySet(b, 1, d.fifthCodePushCommit);
+  arraySet(b, 2, d.shortestCodeFirst);
+  arraySet(b, 3, d.strictShortcode);
+  arraySet(b, 4, d.spaceless);
+  arraySet(b, 5, d.showShortcodeHint);
+  arraySet(b, 6, d.showCompletionHint);
+  arraySet(b, 7, d.dynamicWordFreq);
+  arraySet(b, 8, d.dynamicCharFreq);
+  arraySet(b, 9, d.autoPhrase);
+  arraySet(b, 10, d.zOmnipotent);
+  arraySet(b, 11, d.semicolonQuoteSelect);
+  arraySet(b, 12, d.smartPunctuation);
+  arraySet(b, 13, d.autoSpaceZhEn);
+  arraySet(b, 14, d.autoSpaceDigits);
+  arraySet(b, 15, d.clipboardSuggestion);
+  arraySet(b, 16, d.cangjieKeycapRadicals);
+  arraySet(b, 17, d.wubiKeycapRadicals);
+  arraySet(b, 18, d.keySwipeUpInput);
+  arraySet(b, 19, d.spaceCommaKey);
+  arraySet(b, 20, d.keyLongPressAlternates);
+  arraySet(b, 21, d.backspaceSwipeClear);
+  arraySet(b, 22, d.keyboardHoldCursor);
+  arraySet(b, 23, d.enableRareCharset);
+  arraySet(b, 24, d.pinyinInitialAbbr);
+  arraySet(b, 25, d.pinyinT9Layout);
+  arraySet(b, 26, d.evalLogging);
+  arraySet(b, 27, d.emojiCandidates);
+  arraySet(b, 28, d.typo.enabled);
+  arraySet(b, 29, d.typo.touchHitboxAdapt);
+  arraySet(b, 30, d.typo.suppressAutoCommitOnCorrection);
+  arraySet(b, 31, d.typo.missedSpaceCorrection);
+  ConfigBuilder {
+    bools: b,
+    schema: cellNew(d.schema),
+    fourthEmpty: cellNew(d.fourthEmptyBehavior),
+    autoPhraseThreshold: cellNew(d.autoPhraseThreshold),
+    shiftToggleMode: cellNew(d.shiftToggleMode),
+    pageSize: cellNew(d.pageSize),
+    orientation: cellNew(d.orientation),
+    promoteThreshold: cellNew(d.typo.promoteThreshold),
+    suggestThreshold: cellNew(d.typo.suggestThreshold),
+  }
 }
 
 def configBuilderFinish(cb: ConfigBuilder): JuxuConfig = {
-    let b = cb.bools;
-    MkJuxuConfig {
-        schema: cellGet(cb.schema),
-        fourthCodeAutoCommit: arrayGet(b, 0),
-        fifthCodePushCommit: arrayGet(b, 1),
-        fourthEmptyBehavior: cellGet(cb.fourthEmpty),
-        shortestCodeFirst: arrayGet(b, 2),
-        strictShortcode: arrayGet(b, 3),
-        spaceless: arrayGet(b, 4),
-        showShortcodeHint: arrayGet(b, 5),
-        showCompletionHint: arrayGet(b, 6),
-        dynamicWordFreq: arrayGet(b, 7),
-        dynamicCharFreq: arrayGet(b, 8),
-        autoPhrase: arrayGet(b, 9),
-        autoPhraseThreshold: cellGet(cb.autoPhraseThreshold),
-        zOmnipotent: arrayGet(b, 10),
-        semicolonQuoteSelect: arrayGet(b, 11),
-        smartPunctuation: arrayGet(b, 12),
-        autoSpaceZhEn: arrayGet(b, 13),
-        autoSpaceDigits: arrayGet(b, 14),
-        clipboardSuggestion: arrayGet(b, 15),
-        cangjieKeycapRadicals: arrayGet(b, 16),
-        wubiKeycapRadicals: arrayGet(b, 17),
-        keySwipeUpInput: arrayGet(b, 18),
-        spaceCommaKey: arrayGet(b, 19),
-        keyLongPressAlternates: arrayGet(b, 20),
-        backspaceSwipeClear: arrayGet(b, 21),
-        keyboardHoldCursor: arrayGet(b, 22),
-        enableRareCharset: arrayGet(b, 23),
-        pinyinInitialAbbr: arrayGet(b, 24),
-        pinyinT9Layout: arrayGet(b, 25),
-        shiftToggleMode: cellGet(cb.shiftToggleMode),
-        pageSize: cellGet(cb.pageSize),
-        orientation: cellGet(cb.orientation),
-        evalLogging: arrayGet(b, 26),
-        emojiCandidates: arrayGet(b, 27),
-        typo: MkTypoConfig {
-            enabled: arrayGet(b, 28),
-            touchHitboxAdapt: arrayGet(b, 29),
-            promoteThreshold: cellGet(cb.promoteThreshold),
-            suggestThreshold: cellGet(cb.suggestThreshold),
-            suppressAutoCommitOnCorrection: arrayGet(b, 30),
-            missedSpaceCorrection: arrayGet(b, 31),
-        },
-    }
+  let b = cb.bools;
+  MkJuxuConfig {
+    schema: cellGet(cb.schema),
+    fourthCodeAutoCommit: arrayGet(b, 0),
+    fifthCodePushCommit: arrayGet(b, 1),
+    fourthEmptyBehavior: cellGet(cb.fourthEmpty),
+    shortestCodeFirst: arrayGet(b, 2),
+    strictShortcode: arrayGet(b, 3),
+    spaceless: arrayGet(b, 4),
+    showShortcodeHint: arrayGet(b, 5),
+    showCompletionHint: arrayGet(b, 6),
+    dynamicWordFreq: arrayGet(b, 7),
+    dynamicCharFreq: arrayGet(b, 8),
+    autoPhrase: arrayGet(b, 9),
+    autoPhraseThreshold: cellGet(cb.autoPhraseThreshold),
+    zOmnipotent: arrayGet(b, 10),
+    semicolonQuoteSelect: arrayGet(b, 11),
+    smartPunctuation: arrayGet(b, 12),
+    autoSpaceZhEn: arrayGet(b, 13),
+    autoSpaceDigits: arrayGet(b, 14),
+    clipboardSuggestion: arrayGet(b, 15),
+    cangjieKeycapRadicals: arrayGet(b, 16),
+    wubiKeycapRadicals: arrayGet(b, 17),
+    keySwipeUpInput: arrayGet(b, 18),
+    spaceCommaKey: arrayGet(b, 19),
+    keyLongPressAlternates: arrayGet(b, 20),
+    backspaceSwipeClear: arrayGet(b, 21),
+    keyboardHoldCursor: arrayGet(b, 22),
+    enableRareCharset: arrayGet(b, 23),
+    pinyinInitialAbbr: arrayGet(b, 24),
+    pinyinT9Layout: arrayGet(b, 25),
+    shiftToggleMode: cellGet(cb.shiftToggleMode),
+    pageSize: cellGet(cb.pageSize),
+    orientation: cellGet(cb.orientation),
+    evalLogging: arrayGet(b, 26),
+    emojiCandidates: arrayGet(b, 27),
+    typo: MkTypoConfig {
+      enabled: arrayGet(b, 28),
+      touchHitboxAdapt: arrayGet(b, 29),
+      promoteThreshold: cellGet(cb.promoteThreshold),
+      suggestThreshold: cellGet(cb.suggestThreshold),
+      suppressAutoCommitOnCorrection: arrayGet(b, 30),
+      missedSpaceCorrection: arrayGet(b, 31),
+    },
+  }
 }
 
 def tomlBoolFieldSlot(key: String, sec: String): Int =
-    if (key == "fourth_code_auto_commit") 0
-    else if (key == "fifth_code_push_commit") 1
-    else if (key == "shortest_code_first") 2
-    else if (key == "strict_shortcode") 3
-    else if (key == "spaceless") 4
-    else if (key == "show_shortcode_hint") 5
-    else if (key == "show_completion_hint") 6
-    else if (key == "dynamic_word_freq") 7
-    else if (key == "dynamic_char_freq") 8
-    else if (key == "auto_phrase") 9
-    else if (key == "z_omnipotent") 10
-    else if (key == "semicolon_quote_select") 11
-    else if (key == "smart_punctuation") 12
-    else if (key == "auto_space_zh_en") 13
-    else if (key == "auto_space_digits") 14
-    else if (key == "clipboard_suggestion") 15
-    else if (key == "cangjie_keycap_radicals") 16
-    else if (key == "wubi_keycap_radicals") 17
-    else if (key == "key_swipe_up_input") 18
-    else if (key == "space_comma_key") 19
-    else if (key == "key_long_press_alternates") 20
-    else if (key == "backspace_swipe_clear") 21
-    else if (key == "keyboard_hold_cursor") 22
-    else if (key == "enable_rare_charset") 23
-    else if (key == "pinyin_initial_abbr") 24
-    else if (key == "pinyin_t9_layout") 25
-    else if (key == "eval_logging") 26
-    else if (key == "emoji_candidates") 27
-    else if ((sec == "typo_correction" && key == "enabled") || key == "typo_enabled") 28
-    else if (key == "touch_hitbox_adapt") 29
-    else if (key == "suppress_auto_commit_on_correction") 30
-    else if (key == "missed_space_correction") 31
-    else -1
+  if (key == "fourth_code_auto_commit") 0
+  else if (key == "fifth_code_push_commit") 1
+  else if (key == "shortest_code_first") 2
+  else if (key == "strict_shortcode") 3
+  else if (key == "spaceless") 4
+  else if (key == "show_shortcode_hint") 5
+  else if (key == "show_completion_hint") 6
+  else if (key == "dynamic_word_freq") 7
+  else if (key == "dynamic_char_freq") 8
+  else if (key == "auto_phrase") 9
+  else if (key == "z_omnipotent") 10
+  else if (key == "semicolon_quote_select") 11
+  else if (key == "smart_punctuation") 12
+  else if (key == "auto_space_zh_en") 13
+  else if (key == "auto_space_digits") 14
+  else if (key == "clipboard_suggestion") 15
+  else if (key == "cangjie_keycap_radicals") 16
+  else if (key == "wubi_keycap_radicals") 17
+  else if (key == "key_swipe_up_input") 18
+  else if (key == "space_comma_key") 19
+  else if (key == "key_long_press_alternates") 20
+  else if (key == "backspace_swipe_clear") 21
+  else if (key == "keyboard_hold_cursor") 22
+  else if (key == "enable_rare_charset") 23
+  else if (key == "pinyin_initial_abbr") 24
+  else if (key == "pinyin_t9_layout") 25
+  else if (key == "eval_logging") 26
+  else if (key == "emoji_candidates") 27
+  else if ((sec == "typo_correction" && key == "enabled") || key == "typo_enabled") 28
+  else if (key == "touch_hitbox_adapt") 29
+  else if (key == "suppress_auto_commit_on_correction") 30
+  else if (key == "missed_space_correction") 31
+  else -1
 
 def jsonBoolFieldSlot(key: String): Int =
-    if (key == "fourthCodeAutoCommit") 0
-    else if (key == "fifthCodePushCommit") 1
-    else if (key == "shortestCodeFirst") 2
-    else if (key == "strictShortcode") 3
-    else if (key == "spaceless") 4
-    else if (key == "showShortcodeHint") 5
-    else if (key == "showCompletionHint") 6
-    else if (key == "dynamicWordFreq") 7
-    else if (key == "dynamicCharFreq") 8
-    else if (key == "autoPhrase") 9
-    else if (key == "zOmnipotent") 10
-    else if (key == "semicolonQuoteSelect") 11
-    else if (key == "smartPunctuation") 12
-    else if (key == "autoSpaceZhEn") 13
-    else if (key == "autoSpaceDigits") 14
-    else if (key == "clipboardSuggestion") 15
-    else if (key == "cangjieKeycapRadicals") 16
-    else if (key == "wubiKeycapRadicals") 17
-    else if (key == "keySwipeUpInput") 18
-    else if (key == "spaceCommaKey") 19
-    else if (key == "keyLongPressAlternates") 20
-    else if (key == "backspaceSwipeClear") 21
-    else if (key == "keyboardHoldCursor") 22
-    else if (key == "enableRareCharset") 23
-    else if (key == "pinyinInitialAbbr") 24
-    else if (key == "pinyinT9Layout") 25
-    else if (key == "evalLogging") 26
-    else if (key == "emojiCandidates") 27
-    else if (key == "typoEnabled") 28
-    else if (key == "touchHitboxAdapt") 29
-    else if (key == "suppressAutoCommitOnCorrection") 30
-    else if (key == "missedSpaceCorrection") 31
-    else -1
+  if (key == "fourthCodeAutoCommit") 0
+  else if (key == "fifthCodePushCommit") 1
+  else if (key == "shortestCodeFirst") 2
+  else if (key == "strictShortcode") 3
+  else if (key == "spaceless") 4
+  else if (key == "showShortcodeHint") 5
+  else if (key == "showCompletionHint") 6
+  else if (key == "dynamicWordFreq") 7
+  else if (key == "dynamicCharFreq") 8
+  else if (key == "autoPhrase") 9
+  else if (key == "zOmnipotent") 10
+  else if (key == "semicolonQuoteSelect") 11
+  else if (key == "smartPunctuation") 12
+  else if (key == "autoSpaceZhEn") 13
+  else if (key == "autoSpaceDigits") 14
+  else if (key == "clipboardSuggestion") 15
+  else if (key == "cangjieKeycapRadicals") 16
+  else if (key == "wubiKeycapRadicals") 17
+  else if (key == "keySwipeUpInput") 18
+  else if (key == "spaceCommaKey") 19
+  else if (key == "keyLongPressAlternates") 20
+  else if (key == "backspaceSwipeClear") 21
+  else if (key == "keyboardHoldCursor") 22
+  else if (key == "enableRareCharset") 23
+  else if (key == "pinyinInitialAbbr") 24
+  else if (key == "pinyinT9Layout") 25
+  else if (key == "evalLogging") 26
+  else if (key == "emojiCandidates") 27
+  else if (key == "typoEnabled") 28
+  else if (key == "touchHitboxAdapt") 29
+  else if (key == "suppressAutoCommitOnCorrection") 30
+  else if (key == "missedSpaceCorrection") 31
+  else -1
 
 def trimMatchingChar(s: String, target: Int): String = {
-    let n = strLen(s);
-    let lo = cellNew(0);
-    while (cellGet(lo) < n && strByteAt(s, cellGet(lo)) == target) { cellSet(lo, cellGet(lo) + 1) };
-    let hi = cellNew(n);
-    while (cellGet(hi) > cellGet(lo) && strByteAt(s, cellGet(hi) - 1) == target) { cellSet(hi, cellGet(hi) - 1) };
-    strSlice(s, cellGet(lo), cellGet(hi))
+  let n = strLen(s);
+  let lo = cellNew(0);
+  while (cellGet(lo) < n && strByteAt(s, cellGet(lo)) == target) { cellSet(lo, cellGet(lo) + 1) };
+  let hi = cellNew(n);
+  while (cellGet(hi) > cellGet(lo) && strByteAt(s, cellGet(hi) - 1) == target) { cellSet(hi, cellGet(hi) - 1) };
+  strSlice(s, cellGet(lo), cellGet(hi))
 }
 
 def parseTomlBool(v: String): Bool = {
-    let lo = strToLowerAscii(v);
-    lo == "true" || lo == "1" || lo == "yes"
+  let lo = strToLowerAscii(v);
+  lo == "true" || lo == "1" || lo == "yes"
 }
 
 def applyIntRange(dst: Cell Int, s: String, lo: Int, hi: Int, maxRaw: Int): Void =
-    match parseInt(s) {
-        Ok(n) if (n >= 0 && (maxRaw < 0 || n <= maxRaw)) -> cellSet(dst, clampInt(n, lo, hi)),
-        _ -> (),
-    }
+  match parseInt(s) {
+    Ok(n) if (n >= 0 && (maxRaw < 0 || n <= maxRaw)) -> cellSet(dst, clampInt(n, lo, hi)),
+    _ -> (),
+  }
 
 def applyFloatRange(dst: Cell Float, s: String, lo: Float, hi: Float): Void =
-    match parseFloat(s) {
-        Ok(f) if (isFiniteFloat(f)) -> cellSet(dst, clampFloat(f, lo, hi)),
-        _ -> (),
-    }
+  match parseFloat(s) {
+    Ok(f) if (isFiniteFloat(f)) -> cellSet(dst, clampFloat(f, lo, hi)),
+    _ -> (),
+  }
 
 pub def configFromTomlStr(src: String): JuxuConfig = {
-    let cb = configBuilderNew();
-    let section = cellNew("");
-    let totalLen = strLen(src);
-    let pos = cellNew(0);
-    while (cellGet(pos) < totalLen) {
-        let lineStart = cellGet(pos);
-        let lineEnd = match strIndexOfByte(src, 10, lineStart) {
-            Some(nl) -> { cellSet(pos, nl + 1); nl },
-            None -> { cellSet(pos, totalLen); totalLen },
-        };
-        let rawLine = strSlice(src, lineStart, lineEnd);
-        let noComment = match strIndexOfByte(rawLine, 35, 0) { Some(h) -> strSlice(rawLine, 0, h), None -> rawLine };
-        let line = strTrim(noComment);
-        let lineLen = strLen(line);
-        if (lineLen > 0) {
-            if (strStartsWith(line, "[") && strEndsWith(line, "]")) {
-                cellSet(section, strToLowerAscii(strTrim(strSlice(line, 1, lineLen - 1))))
-            } else match strIndexOfByte(line, 61, 0) {
-                None -> (),
-                Some(eq) -> {
-                    let key = strTrim(strSlice(line, 0, eq));
-                    let val = trimMatchingChar(trimMatchingChar(strTrim(strSlice(line, eq + 1, lineLen)), 34), 39);
-                    let slot = tomlBoolFieldSlot(key, cellGet(section));
-                    if (slot >= 0) arraySet(cb.bools, slot, parseTomlBool(val))
-                    else if (key == "schema") cellSet(cb.schema, schemaFromStrTag(val))
-                    else if (key == "page_size") applyIntRange(cb.pageSize, val, 3, 9, 255)
-                    else if (key == "orientation") cellSet(cb.orientation, orientationFromTag(val))
-                    else if (key == "shift_toggle_mode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
-                    else if (key == "fourth_empty_behavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val))
-                    else if (key == "auto_phrase_threshold") applyIntRange(cb.autoPhraseThreshold, val, 1, 5, 255)
-                    else if (key == "promote_threshold") applyFloatRange(cb.promoteThreshold, val, 0.50, 0.99)
-                    else if (key == "suggest_threshold") applyFloatRange(cb.suggestThreshold, val, 0.10, 0.85)
-                },
-            }
-        }
+  let cb = configBuilderNew();
+  let section = cellNew("");
+  let totalLen = strLen(src);
+  let pos = cellNew(0);
+  while (cellGet(pos) < totalLen) {
+    let lineStart = cellGet(pos);
+    let lineEnd = match strIndexOfByte(src, 10, lineStart) {
+      Some(nl) -> { cellSet(pos, nl + 1); nl },
+      None -> { cellSet(pos, totalLen); totalLen },
     };
-    configBuilderFinish(cb)
+    let rawLine = strSlice(src, lineStart, lineEnd);
+    let noComment = match strIndexOfByte(rawLine, 35, 0) { Some(h) -> strSlice(rawLine, 0, h), None -> rawLine };
+    let line = strTrim(noComment);
+    let lineLen = strLen(line);
+    if (lineLen > 0) {
+      if (strStartsWith(line, "[") && strEndsWith(line, "]")) {
+        cellSet(section, strToLowerAscii(strTrim(strSlice(line, 1, lineLen - 1))))
+      } else match strIndexOfByte(line, 61, 0) {
+        None -> (),
+        Some(eq) -> {
+          let key = strTrim(strSlice(line, 0, eq));
+          let val = trimMatchingChar(trimMatchingChar(strTrim(strSlice(line, eq + 1, lineLen)), 34), 39);
+          let slot = tomlBoolFieldSlot(key, cellGet(section));
+          if (slot >= 0) arraySet(cb.bools, slot, parseTomlBool(val))
+          else if (key == "schema") cellSet(cb.schema, schemaFromStrTag(val))
+          else if (key == "page_size") applyIntRange(cb.pageSize, val, 3, 9, 255)
+          else if (key == "orientation") cellSet(cb.orientation, orientationFromTag(val))
+          else if (key == "shift_toggle_mode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
+          else if (key == "fourth_empty_behavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val))
+          else if (key == "auto_phrase_threshold") applyIntRange(cb.autoPhraseThreshold, val, 1, 5, 255)
+          else if (key == "promote_threshold") applyFloatRange(cb.promoteThreshold, val, 0.50, 0.99)
+          else if (key == "suggest_threshold") applyFloatRange(cb.suggestThreshold, val, 0.10, 0.85)
+        },
+      }
+    }
+  };
+  configBuilderFinish(cb)
 }
 
 def isJsonWs(b: Int): Bool = b == 32 || b == 9 || b == 10 || b == 13
 def skipJsonWs(s: String, n: Int, idx: Cell Int): Void =
-    while (cellGet(idx) < n && isJsonWs(strByteAt(s, cellGet(idx)))) { cellSet(idx, cellGet(idx) + 1) }
+  while (cellGet(idx) < n && isJsonWs(strByteAt(s, cellGet(idx)))) { cellSet(idx, cellGet(idx) + 1) }
 
 def parseHexDigit(b: Int): Int =
-    if (b >= 48 && b <= 57) b - 48
-    else if (b >= 65 && b <= 70) b - 55
-    else if (b >= 97 && b <= 102) b - 87
-    else -1
+  if (b >= 48 && b <= 57) b - 48
+  else if (b >= 65 && b <= 70) b - 55
+  else if (b >= 97 && b <= 102) b - 87
+  else -1
 
 def parseJsonStringAt(s: String, n: Int, idx: Cell Int): Option String = {
-    skipJsonWs(s, n, idx);
-    let i0 = cellGet(idx);
-    if (i0 >= n || strByteAt(s, i0) != 34) None
-    else {
-        cellSet(idx, i0 + 1);
-        let out = bufNew();
-        let done = cellNew(false);
-        let found = cellNew(false);
-        while (cellGet(idx) < n && !cellGet(done)) {
-            let cur = cellGet(idx);
-            let b = strByteAt(s, cur);
-            cellSet(idx, cur + 1);
-            if (b == 34) { cellSet(done, true); cellSet(found, true) }
-            else if (b == 92) {
-                if (cellGet(idx) >= n) cellSet(done, true)
-                else {
-                    let esc = strByteAt(s, cellGet(idx));
-                    cellSet(idx, cellGet(idx) + 1);
-                    if (esc == 34 || esc == 92 || esc == 47) bufPushByte(out, esc)
-                    else if (esc == 110) bufPushByte(out, 10)
-                    else if (esc == 114) bufPushByte(out, 13)
-                    else if (esc == 116) bufPushByte(out, 9)
-                    else if (esc == 117 && cellGet(idx) + 4 <= n) {
-                        let p = cellGet(idx);
-                        let h0 = parseHexDigit(strByteAt(s, p));
-                        let h1 = parseHexDigit(strByteAt(s, p + 1));
-                        let h2 = parseHexDigit(strByteAt(s, p + 2));
-                        let h3 = parseHexDigit(strByteAt(s, p + 3));
-                        if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
-                            bufPushCodepoint(out, (h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
-                        };
-                        cellSet(idx, p + 4)
-                    } else bufPushByte(out, esc)
-                }
-            } else bufPushByte(out, b)
-        };
-        if (cellGet(found)) Some(bufToString(out)) else None
-    }
+  skipJsonWs(s, n, idx);
+  let i0 = cellGet(idx);
+  if (i0 >= n || strByteAt(s, i0) != 34) None
+  else {
+    cellSet(idx, i0 + 1);
+    let out = bufNew();
+    let done = cellNew(false);
+    let found = cellNew(false);
+    while (cellGet(idx) < n && !cellGet(done)) {
+      let cur = cellGet(idx);
+      let b = strByteAt(s, cur);
+      cellSet(idx, cur + 1);
+      if (b == 34) { cellSet(done, true); cellSet(found, true) }
+      else if (b == 92) {
+        if (cellGet(idx) >= n) cellSet(done, true)
+        else {
+          let esc = strByteAt(s, cellGet(idx));
+          cellSet(idx, cellGet(idx) + 1);
+          if (esc == 34 || esc == 92 || esc == 47) bufPushByte(out, esc)
+          else if (esc == 110) bufPushByte(out, 10)
+          else if (esc == 114) bufPushByte(out, 13)
+          else if (esc == 116) bufPushByte(out, 9)
+          else if (esc == 117 && cellGet(idx) + 4 <= n) {
+            let p = cellGet(idx);
+            let h0 = parseHexDigit(strByteAt(s, p));
+            let h1 = parseHexDigit(strByteAt(s, p + 1));
+            let h2 = parseHexDigit(strByteAt(s, p + 2));
+            let h3 = parseHexDigit(strByteAt(s, p + 3));
+            if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+              bufPushCodepoint(out, (h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
+            };
+            cellSet(idx, p + 4)
+          } else bufPushByte(out, esc)
+        }
+      } else bufPushByte(out, b)
+    };
+    if (cellGet(found)) Some(bufToString(out)) else None
+  }
 }
 
 def parseJsonRawTokenAt(s: String, n: Int, idx: Cell Int): Option String = {
-    skipJsonWs(s, n, idx);
-    let start = cellGet(idx);
-    let stop = cellNew(false);
-    while (cellGet(idx) < n && !cellGet(stop)) {
-        let b = strByteAt(s, cellGet(idx));
-        if (b == 44 || b == 125 || isJsonWs(b)) cellSet(stop, true)
-        else cellSet(idx, cellGet(idx) + 1)
-    };
-    if (start < cellGet(idx)) Some(strSlice(s, start, cellGet(idx))) else None
+  skipJsonWs(s, n, idx);
+  let start = cellGet(idx);
+  let stop = cellNew(false);
+  while (cellGet(idx) < n && !cellGet(stop)) {
+    let b = strByteAt(s, cellGet(idx));
+    if (b == 44 || b == 125 || isJsonWs(b)) cellSet(stop, true)
+    else cellSet(idx, cellGet(idx) + 1)
+  };
+  if (start < cellGet(idx)) Some(strSlice(s, start, cellGet(idx))) else None
 }
 
 pub def configFromJsonStr(json: String): JuxuConfig = {
-    let cb = configBuilderNew();
-    let n = strLen(json);
-    let idx = cellNew(0);
-    skipJsonWs(json, n, idx);
-    if (cellGet(idx) < n && strByteAt(json, cellGet(idx)) == 123) {
-        cellSet(idx, cellGet(idx) + 1);
-        let running = cellNew(true);
-        while (cellGet(idx) < n && cellGet(running)) {
+  let cb = configBuilderNew();
+  let n = strLen(json);
+  let idx = cellNew(0);
+  skipJsonWs(json, n, idx);
+  if (cellGet(idx) < n && strByteAt(json, cellGet(idx)) == 123) {
+    cellSet(idx, cellGet(idx) + 1);
+    let running = cellNew(true);
+    while (cellGet(idx) < n && cellGet(running)) {
+      skipJsonWs(json, n, idx);
+      if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) == 125) cellSet(running, false)
+      else if (strByteAt(json, cellGet(idx)) == 44) cellSet(idx, cellGet(idx) + 1)
+      else match parseJsonStringAt(json, n, idx) {
+        None -> cellSet(running, false),
+        Some(key) -> {
+          skipJsonWs(json, n, idx);
+          if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) != 58) cellSet(running, false)
+          else {
+            cellSet(idx, cellGet(idx) + 1);
             skipJsonWs(json, n, idx);
-            if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) == 125) cellSet(running, false)
-            else if (strByteAt(json, cellGet(idx)) == 44) cellSet(idx, cellGet(idx) + 1)
-            else match parseJsonStringAt(json, n, idx) {
+            if (cellGet(idx) >= n) cellSet(running, false)
+            else {
+              let b = strByteAt(json, cellGet(idx));
+              if (b == 34) {
+                match parseJsonStringAt(json, n, idx) {
+                  None -> cellSet(running, false),
+                  Some(val) ->
+                    if (key == "shiftToggleMode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
+                    else if (key == "fourthEmptyBehavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val)),
+                }
+              } else if (b == 123 || b == 91) {
+                let closeCh = if (b == 123) 125 else 93;
+                let depth = cellNew(1);
+                cellSet(idx, cellGet(idx) + 1);
+                while (cellGet(idx) < n && cellGet(depth) > 0) {
+                  let ch = strByteAt(json, cellGet(idx));
+                  if (ch == 34) { let _ = parseJsonStringAt(json, n, idx); () }
+                  else {
+                    if (ch == b) cellSet(depth, cellGet(depth) + 1)
+                    else if (ch == closeCh) cellSet(depth, cellGet(depth) - 1);
+                    cellSet(idx, cellGet(idx) + 1)
+                  }
+                }
+              } else match parseJsonRawTokenAt(json, n, idx) {
                 None -> cellSet(running, false),
-                Some(key) -> {
-                    skipJsonWs(json, n, idx);
-                    if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) != 58) cellSet(running, false)
-                    else {
-                        cellSet(idx, cellGet(idx) + 1);
-                        skipJsonWs(json, n, idx);
-                        if (cellGet(idx) >= n) cellSet(running, false)
-                        else {
-                            let b = strByteAt(json, cellGet(idx));
-                            if (b == 34) {
-                                match parseJsonStringAt(json, n, idx) {
-                                    None -> cellSet(running, false),
-                                    Some(val) ->
-                                        if (key == "shiftToggleMode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
-                                        else if (key == "fourthEmptyBehavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val)),
-                                }
-                            } else if (b == 123 || b == 91) {
-                                let closeCh = if (b == 123) 125 else 93;
-                                let depth = cellNew(1);
-                                cellSet(idx, cellGet(idx) + 1);
-                                while (cellGet(idx) < n && cellGet(depth) > 0) {
-                                    let ch = strByteAt(json, cellGet(idx));
-                                    if (ch == 34) { let _ = parseJsonStringAt(json, n, idx); () }
-                                    else {
-                                        if (ch == b) cellSet(depth, cellGet(depth) + 1)
-                                        else if (ch == closeCh) cellSet(depth, cellGet(depth) - 1);
-                                        cellSet(idx, cellGet(idx) + 1)
-                                    }
-                                }
-                            } else match parseJsonRawTokenAt(json, n, idx) {
-                                None -> cellSet(running, false),
-                                Some(tok) -> {
-                                    let slot = jsonBoolFieldSlot(key);
-                                    if (slot >= 0) {
-                                        if (tok == "true") arraySet(cb.bools, slot, true)
-                                        else if (tok == "false") arraySet(cb.bools, slot, false)
-                                    } else if (key == "schemaId") {
-                                        match parseInt(tok) { Ok(id) if (id >= 0) -> cellSet(cb.schema, schemaFromId(id)), _ -> () }
-                                    } else if (key == "pageSize") applyIntRange(cb.pageSize, tok, 3, 9, -1)
-                                    else if (key == "vertical") {
-                                        if (tok == "true") cellSet(cb.orientation, Vertical)
-                                        else if (tok == "false") cellSet(cb.orientation, Horizontal)
-                                    } else if (key == "autoPhraseThreshold") applyIntRange(cb.autoPhraseThreshold, tok, 1, 5, -1)
-                                    else if (key == "promoteThreshold") applyFloatRange(cb.promoteThreshold, tok, 0.50, 0.99)
-                                    else if (key == "suggestThreshold") applyFloatRange(cb.suggestThreshold, tok, 0.10, 0.85)
-                                },
-                            }
-                        }
-                    }
+                Some(tok) -> {
+                  let slot = jsonBoolFieldSlot(key);
+                  if (slot >= 0) {
+                    if (tok == "true") arraySet(cb.bools, slot, true)
+                    else if (tok == "false") arraySet(cb.bools, slot, false)
+                  } else if (key == "schemaId") {
+                    match parseInt(tok) { Ok(id) if (id >= 0) -> cellSet(cb.schema, schemaFromId(id)), _ -> () }
+                  } else if (key == "pageSize") applyIntRange(cb.pageSize, tok, 3, 9, -1)
+                  else if (key == "vertical") {
+                    if (tok == "true") cellSet(cb.orientation, Vertical)
+                    else if (tok == "false") cellSet(cb.orientation, Horizontal)
+                  } else if (key == "autoPhraseThreshold") applyIntRange(cb.autoPhraseThreshold, tok, 1, 5, -1)
+                  else if (key == "promoteThreshold") applyFloatRange(cb.promoteThreshold, tok, 0.50, 0.99)
+                  else if (key == "suggestThreshold") applyFloatRange(cb.suggestThreshold, tok, 0.10, 0.85)
                 },
+              }
             }
-        }
-    };
-    configBuilderFinish(cb)
+          }
+        },
+      }
+    }
+  };
+  configBuilderFinish(cb)
 }
 
 pub def configTomlToJson(tomlSrc: String): String = configToJsonString(configFromTomlStr(tomlSrc))
 pub def configJsonToToml(jsonSrc: String): String = configToTomlString(configFromJsonStr(jsonSrc))
 
 pub def configLoadFile(path: String): Result JuxuConfig String =
-    match readFile(path) { Ok(src) -> Ok(configFromTomlStr(src)), Err(e) -> Err(e) }
+  match readFile(path) { Ok(src) -> Ok(configFromTomlStr(src)), Err(e) -> Err(e) }
 
 pub def configSaveFile(cfg: JuxuConfig, path: String): Result Void String = {
-    let dir = pathDirname(path);
-    if (strLen(dir) > 0 && dir != ".") { let _ = mkdirAll(dir); () };
-    writeFile(path, configToTomlString(cfg))
+  let dir = pathDirname(path);
+  if (strLen(dir) > 0 && dir != ".") { let _ = mkdirAll(dir); () };
+  writeFile(path, configToTomlString(cfg))
 }
