@@ -130,8 +130,9 @@ use beam_stream.{
 use spaceless.{
     SpacelessDecoder, MkSpacelessDecoder, Boundary, MkBoundary, Segment, MkSegment,
     SpacelessPath, StablePrefix, SpacelessStream,
-    pathTailStart, pathSegments, pathCorrectionHint, pathCodeSegments,
-    pathHasLatin, pathTotalShortPen,
+    spacelessStartsLeadingZLookup, zLookupShouldExtendPastMax,
+    pathTailStart, pathSegments, pathCorrectionHint, pathWildcardHint, pathCodeSegments,
+    pathHasLatin, pathHasWildcard, pathTotalShortPen,
     streamNew, streamClear, streamTrimMemory, streamLiveStateCount,
     streamPaths, streamBestState, streamPreview, streamSegmentedCode,
     streamTakeStablePrefix, streamUpdate,
@@ -234,7 +235,7 @@ def charMetaFirstKeyMask(meta: CharMeta): Int = {
 }
 
 def joinSegmentTexts(segs: Vec Segment): String = {
-    let b = bufNew(); let dummy = MkSegment { text: "", code: packedEmpty(), correction: Exact }; let i = cellNew(0);
+    let b = bufNew(); let dummy = MkSegment { text: "", code: packedEmpty(), correction: Exact, keyLen: 0, isWildcard: false }; let i = cellNew(0);
     while (cellGet(i) < vecLen(segs)) { bufPushStr(b, vecGetOr(segs, cellGet(i), dummy).text); cellSet(i, cellGet(i) + 1) };
     bufToString(b)
 }
@@ -1634,14 +1635,15 @@ def finalizeStreamSegments(
     let passiveClause = forcePassive || n >= 3;
     let out = bufNew();
     let start = cellNew(0);
-    let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact };
+    let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact, keyLen: 0, isWildcard: false };
     let i = cellNew(0);
     while (cellGet(i) < n) {
         let seg = vecGetOr(segments, cellGet(i), dummySeg);
-        let end = cellGet(start) + packedLen(seg.code);
+        let segLen = if (seg.keyLen > 0) seg.keyLen else packedLen(seg.code);
+        let end = cellGet(start) + segLen;
         let learnSeg = !confirmedByUser && isCorrectionExact(seg.correction) && cellGet(eng.config).dynamicWordFreq;
         let _ = stepAndLearnCommitSinglePass(eng, seg.text, learnSeg, false, None, false);
-        if (isCorrectionExact(seg.correction) || (confirmedByUser && !isCorrectionTransposition(seg.correction))) {
+        if (!seg.isWildcard && !packedIsEmpty(seg.code) && (isCorrectionExact(seg.correction) || (confirmedByUser && !isCorrectionTransposition(seg.correction)))) {
             learnTouchOffsets(eng, seg.code, cellGet(start), end)
         };
         finalizeCommitWithPrestepped(eng, seg.text, None, timestampMs, passiveClause, true, noticeOut);
@@ -1849,7 +1851,7 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                 } else {
                     let start = match tailStart { Some(s) -> s, None -> maxInt(0, strLen(evalKeys) - packedLen(cand.matchedCode)) };
                     let segsOptInner = if (start == 0) Some(vecNew()) else if (vecLen(paths) > 0) Some(pathSegments(vecGetOr(paths, 0, dummyPath), start)) else None;
-                    match segsOptInner { None -> None, Some(segs) -> { vecPush(segs, MkSegment { text: cand.text, code: cand.matchedCode, correction: Exact }); Some(segs) } }
+                    match segsOptInner { None -> None, Some(segs) -> { vecPush(segs, MkSegment { text: cand.text, code: cand.matchedCode, correction: Exact, keyLen: maxInt(0, strLen(evalKeys) - start), isWildcard: false }); Some(segs) } }
                 };
                 match segsOpt {
                     None -> {
@@ -1865,7 +1867,7 @@ def commitCandidate(eng: JuxuEngine, absIdx: Int, timestampMs: Int64, explicit: 
                         Some(consumedOut(commitText, "", false, cellGet(notice)))
                     },
                     Some(segments) -> {
-                        let selBuf = bufNew(); let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact }; let si = cellNew(0);
+                        let selBuf = bufNew(); let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact, keyLen: 0, isWildcard: false }; let si = cellNew(0);
                         while (cellGet(si) < vecLen(segments)) { bufPushStr(selBuf, vecGetOr(segments, cellGet(si), dummySeg).text); cellSet(si, cellGet(si) + 1) };
                         let selected = bufToString(selBuf);
                         if (cfg.evalLogging) logCommitEvent(eng, timestampMs, "commit", evalKeys, evalTouches, absIdx, explicit, selected, evalTop1, evalTypo, computeRwkvMeanNll(eng, selected), evalCands);
@@ -2111,13 +2113,12 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
     } else {
         let cfg = cellGet(eng.config); let commitPrefix = cellNew(""); let notice = cellNew("");
         let wentSpaceless = cellNew(false); let spacelessOut: Cell EngineOutput = cellNew(emptyOutput());
-        if (engineUsesSpaceless(eng) && isAsciiLowerByte(obs.ch)) {
-            if (obs.isUpper || obs.ch != 122 || !cfg.zOmnipotent || !schemaSupportsZPinyin(cfg.schema)) {
-                cellSet(spacelessOut, pushSpaceless(eng, obs)); cellSet(wentSpaceless, true)
-            } else if (engineIsComposing(eng)) {
-                let out = finishSpaceless(eng, obs.timestampMs);
-                cellSet(commitPrefix, out.commitText); cellSet(notice, out.notice)
-            }
+        let startLeadingZ = spacelessStartsLeadingZLookup(
+            engineIsComposing(eng), obs.isUpper, obs.ch,
+            cfg.zOmnipotent, schemaSupportsZPinyin(cfg.schema)
+        );
+        if (engineUsesSpaceless(eng) && isAsciiLowerByte(obs.ch) && !startLeadingZ) {
+            cellSet(spacelessOut, pushSpaceless(eng, obs)); cellSet(wentSpaceless, true)
         };
         if (cellGet(wentSpaceless)) cellGet(spacelessOut)
         else {
@@ -2126,6 +2127,7 @@ def pushCodeObservation(eng: JuxuEngine, obs: KeyObs): EngineOutput = {
             let maxLen = if (isZPinyinMode) 7 else schemaMaxLen;
             let raw = cellGet(eng.rawCode); let rawLen = strLen(raw);
             let extendAsEnglish = hasUpperAscii(raw) || rawLen > maxLen || obs.isUpper
+                || zLookupShouldExtendPastMax(isZPinyinMode, rawLen, maxLen)
                 || (!isZPinyinMode && rawLen >= maxLen && rawLen < 32
                     && shouldExtendFixedAsEnglish(cellGet(eng.user), cellGet(eng.englishDict), eng.candidates, raw + pushStr));
             let resolvedViaFifthSplit = cellNew(false); let blockedAtMax = cellNew(false);
@@ -2265,7 +2267,7 @@ def spacelessOrderedPaths(eng: JuxuEngine): Vec SpacelessPath = {
             let bestSingleIdx = cellNew(-1); let bestSingleScore = cellNew(-1.0e30); let si = cellNew(1);
             while (cellGet(si) < vecLen(paths)) {
                 let p = vecGetOr(paths, cellGet(si), dummyPath);
-                if (vecLen(p.boundaries) == 1 && !pathHasLatin(p) && strLen(pathCorrectionHint(p, rawLen)) == 0 && p.score > cellGet(bestSingleScore)) {
+                if (vecLen(p.boundaries) == 1 && !pathHasLatin(p) && !pathHasWildcard(p) && strLen(pathCorrectionHint(p, rawLen)) == 0 && p.score > cellGet(bestSingleScore)) {
                     cellSet(bestSingleScore, p.score); cellSet(bestSingleIdx, cellGet(si))
                 };
                 cellSet(si, cellGet(si) + 1)
@@ -2305,8 +2307,13 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
     let entries: Vec (DecodeCandidate, Option Int) = vecWithCap(vecLen(paths) + 8);
     let dummyEntry = (emptyDecodeCandidate(), None); let ei = cellNew(0);
     while (cellGet(ei) < vecLen(paths)) {
-        let p = vecGetOr(paths, cellGet(ei), dummyPath); let comment = pathCorrectionHint(p, rawLen); let isEx = strLen(comment) == 0;
-        vecPush(entries, (mkDecCand(p.text, packedEmpty(), comment, if (isEx) badgeNone() else badgeTypoCorrected(), vecGetOr(confs, cellGet(ei), 0.0), isEx), None));
+        let p = vecGetOr(paths, cellGet(ei), dummyPath);
+        let typoHint = pathCorrectionHint(p, rawLen);
+        let isEx = strLen(typoHint) == 0;
+        let wcHint = if (isEx) pathWildcardHint(p, rawLen) else "";
+        let comment = if (!isEx) typoHint else wcHint;
+        let badge = if (!isEx) badgeTypoCorrected() else if (strLen(wcHint) > 0) badgeWildcard() else badgeNone();
+        vecPush(entries, (mkDecCand(p.text, packedEmpty(), comment, badge, vecGetOr(confs, cellGet(ei), 0.0), isEx), None));
         cellSet(ei, cellGet(ei) + 1)
     };
     let user = cellGet(eng.user);
@@ -2400,7 +2407,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
                                 let disp = resolveEnglishDisplay(spanRaw, match userHit { Some((d, _)) -> Some(d), None -> None }, match dictHit { Some(h) -> Some(h.display), None -> None });
                                 let fullCheck = if (spanStart == 0 || vecIsEmpty(paths)) disp else {
                                     let segs = pathSegments(vecGetOr(paths, 0, dummyPath), spanStart);
-                                    let pb = bufNew(); let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact }; let si = cellNew(0);
+                                    let pb = bufNew(); let dummySeg = MkSegment { text: "", code: packedEmpty(), correction: Exact, keyLen: 0, isWildcard: false }; let si = cellNew(0);
                                     while (cellGet(si) < vecLen(segs)) { bufPushStr(pb, vecGetOr(segs, cellGet(si), dummySeg).text); cellSet(si, cellGet(si) + 1) };
                                     bufToString(pb) + disp
                                 };
@@ -2478,7 +2485,7 @@ def showSpacelessCandidates(eng: JuxuEngine): Void = {
         let nb = vecLen(p0.boundaries);
         if (nb >= 2) {
             let spans: Vec SentenceBoundarySpan = vecWithCap(nb);
-            let dummyB = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact, shortPen: 0.0 };
+            let dummyB = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact, shortPen: 0.0, isWildcard: false };
             let bi = cellNew(0);
             while (cellGet(bi) < nb) {
                 let b = vecGetOr(p0.boundaries, cellGet(bi), dummyB);
@@ -2616,9 +2623,9 @@ def rebuildCandidatesInner(eng: JuxuEngine): Void = {
             else if (hasUpperAscii(raw) || (!engineIsZLookupMode(eng) && strLen(raw) > schemaMaxCodeLen(cfg.schema))) {
                 buildEnglishBufferCandidates(raw, cellGet(eng.user), cellGet(eng.englishDict), eng.candidates)
             } else if (engineIsZLookupMode(eng)) {
-                buildZModeCandidates(dict, cellGet(eng.aux), cellGet(eng.neuralView), cellGet(eng.neuralTracker), cfg, raw, eng.candidates)
+                buildZModeCandidates(dict, cellGet(eng.user), cellGet(eng.englishDict), cellGet(eng.aux), cellGet(eng.neuralView), cellGet(eng.neuralTracker), cfg, raw, eng.candidates)
             } else if (schemaIsWubi(cfg.schema) && cfg.zOmnipotent && strContainsByte(raw, 122)) {
-                buildWildcardCandidates(dict, cellGet(eng.user), cfg, raw, eng.candidates)
+                buildWildcardCandidates(dict, cellGet(eng.user), cellGet(eng.englishDict), cfg, raw, eng.candidates)
             } else {
                 let env = MkFixedDecodeEnv {
                     dict: Some(dict), englishDict: cellGet(eng.englishDict), aux: cellGet(eng.aux),

@@ -19,9 +19,9 @@ use juxu_core.{
     DictKind, SchemaDict, PinyinDict, EnglishDict, AuxModel,
     ConfigFormat, Toml, Json,
     PagePrev, PageNext,
-    SpecialKey, KeyBackspace, KeyReturn,
-    InputEvent, SelectPage, SelectAbs, TurnPage, ToggleAscii, keySpecial,
-    CandidateBadge, NoBadge, candidateBadge, emptyCandidate,
+    SpecialKey, KeyBackspace, KeyReturn, KeySpace,
+    InputEvent, SelectPage, SelectAbs, TurnPage, ToggleAscii, keyChar, keySpecial,
+    CandidateBadge, NoBadge, Wildcard, candidateBadge, emptyCandidate,
     EngineSnapshot, formatSnapshot, snapConsumed, snapCommitText,
     engineNew, loadDict, hasActiveDict,
     applyConfig, exportConfig, convertConfig, getSchema,
@@ -518,6 +518,136 @@ def main(): Void = {
     checkTop1NotAscii("you", "pinyin you stays Chinese");
     checkTop1NotAscii("run", "pinyin run stays Chinese");
     checkTop1NotAscii("long", "pinyin long stays Chinese");
+
+    // 13e. Wubi / Cangjie 'z' non-interruption, mixed-English, wildcard & Z-lookup regression suite
+    let typeTrackZ = (text: String, label: String) -> {
+        clear(engMix); setContext(engMix, "");
+        let n = strLen(text);
+        let committed = cell "";
+        let last = cell (step(engMix, keyChar(strByteAt(text, 0), 40000)));
+        assertEqStr(snapCommitText(@last), "", label + " key[0] no forced commit");
+        let i = cell 1;
+        while (@i < n) {
+            let b = strByteAt(text, @i);
+            let s = step(engMix, keyChar(b, 40000 + @i * 50));
+            let c = snapCommitText(s);
+            if (b == 122 || @i < 7) {
+                assertEqStr(c, "", label + " key[" + intToStr(@i) + "] no forced commit")
+            };
+            if (strLen(c) > 0) { committed <- @committed + c };
+            last <- s;
+            i <- @i + 1
+        };
+        (@committed, @last)
+    };
+    let typeNoCommit = (text: String, label: String) -> {
+        let (c, s) = typeTrackZ(text, label);
+        assertEqStr(c, "", label + " total committed must be empty");
+        s
+    };
+    let typeFullTop1 = (text: String, label: String) -> {
+        let (c, s) = typeTrackZ(text, label);
+        c + vecGetOr(s.pageCandidates, 0, emptyCandidate()).text
+    };
+    let hasCandText = (target: String) -> {
+        let cs = allCandidates(engMix, 30);
+        let found = cell false; let i = cell 0;
+        while (@i < vecLen(cs) && !@found) {
+            if (vecGetOr(cs, @i, emptyCandidate()).text == target) { found <- true };
+            i <- @i + 1
+        };
+        @found
+    };
+
+    // Wubi98 spaceless + z_omnipotent = true
+    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nstrict_shortcode = true\nz_omnipotent = true\n");
+    // Mid-sentence English words containing 'z' (never interrupt, top1 exact mixed sentence)
+    assertEqStr(vecGetOr(typeNoCommit("size", "wubi98 size").pageCandidates, 0, emptyCandidate()).text, "size", "wubi98 spaceless size -> size");
+    assertEqStr(vecGetOr(typeNoCommit("fuzzy", "wubi98 fuzzy").pageCandidates, 0, emptyCandidate()).text, "fuzzy", "wubi98 spaceless fuzzy -> fuzzy");
+    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi98 qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi98 spaceless qetsize -> 我用size");
+    assertEqStr(vecGetOr(typeNoCommit("qetfuzzy", "wubi98 qetfuzzy").pageCandidates, 0, emptyCandidate()).text, "我用fuzzy", "wubi98 spaceless qetfuzzy -> 我用fuzzy");
+    assertEqStr(vecGetOr(typeNoCommit("qetzero", "wubi98 qetzero").pageCandidates, 0, emptyCandidate()).text, "我用zero", "wubi98 spaceless qetzero -> 我用zero");
+    assertEqStr(vecGetOr(typeNoCommit("qetlazy", "wubi98 qetlazy").pageCandidates, 0, emptyCandidate()).text, "我用lazy", "wubi98 spaceless qetlazy -> 我用lazy");
+    assertEqStr(typeFullTop1("qetoptimize", "wubi98 qetoptimize"), "我用optimize", "wubi98 spaceless qetoptimize -> 我用optimize");
+    assertEqStr(typeFullTop1("qetsizeqet", "wubi98 qetsizeqet"), "我用size我用", "wubi98 spaceless qetsizeqet -> 我用size我用");
+    assertEqStr(typeFullTop1("qetzeroqet", "wubi98 qetzeroqet"), "我用zero我用", "wubi98 spaceless qetzeroqet -> 我用zero我用");
+    assertEqStr(vecGetOr(typeNoCommit("qetZero", "wubi98 qetZero").pageCandidates, 0, emptyCandidate()).text, "我用Zero", "wubi98 spaceless qetZero -> 我用Zero");
+
+    // Mid-sentence Wubi 'z' wildcard in spaceless mode
+    let sTrzu = typeNoCommit("trzu", "wubi98 trzu");
+    let cTrzu0 = vecGetOr(sTrzu.pageCandidates, 0, emptyCandidate());
+    assertEqStr(cTrzu0.text, "我们", "wubi98 spaceless wildcard trzu -> 我们");
+    assertTrue(candidateBadge(cTrzu0) == Wildcard, "wubi98 spaceless wildcard trzu has Wildcard badge");
+    let sQetTrzu = typeNoCommit("qettrzu", "wubi98 qettrzu");
+    assertEqStr(vecGetOr(sQetTrzu.pageCandidates, 0, emptyCandidate()).text, "我用我们", "wubi98 spaceless mid-sentence wildcard qettrzu -> 我用我们");
+    assertEqStr(typeFullTop1("qettrzuqet", "wubi98 qettrzuqet"), "我用我们我用", "wubi98 spaceless wildcard + continuation qettrzuqet -> 我用我们我用");
+
+    // Trailing 'z' mid-sentence: never commits, preserves literal "我用z" candidate, Backspace restores "我用", Space commits cleanly
+    let sQetz = typeNoCommit("qetz", "wubi98 qetz");
+    assertTrue(strLen(sQetz.displayPreedit) > 0, "wubi98 spaceless qetz stays composing");
+    assertTrue(hasCandText("我用z"), "wubi98 spaceless qetz preserves literal 我用z candidate");
+    let sBsZ = step(engMix, keySpecial(KeyBackspace, 41000));
+    assertEqStr(sBsZ.displayPreedit, "我用", "backspace after mid-sentence z restores 我用");
+    assertEqStr(vecGetOr(sBsZ.pageCandidates, 0, emptyCandidate()).text, "我用", "backspace after mid-sentence z restores top1 我用");
+    let _ = typeNoCommit("qetz", "wubi98 qetz space");
+    let sSpZ = step(engMix, keySpecial(KeySpace, 41100));
+    assertTrue(strLen(snapCommitText(sSpZ)) > 0, "space after qetz commits cleanly");
+    let sQetzQet = typeNoCommit("qetzqet", "wubi98 qetzqet");
+    assertTrue(strLen(sQetzQet.displayPreedit) > 0 && vecLen(sQetzQet.pageCandidates) > 0, "continuing normal Wubi after mid-sentence z stays alive");
+
+    // Backspace from mid-sentence English with 'z' back to Chinese prefix
+    let _ = typeNoCommit("qetzero", "wubi98 qetzero bs");
+    let _ = step(engMix, keySpecial(KeyBackspace, 42000));
+    let _ = step(engMix, keySpecial(KeyBackspace, 42050));
+    let _ = step(engMix, keySpecial(KeyBackspace, 42100));
+    let sBsZero = step(engMix, keySpecial(KeyBackspace, 42150));
+    assertEqStr(sBsZero.displayPreedit, "我用", "4x backspace from qetzero restores 我用");
+
+    // Leading 'z' at empty buffer: preserves Z-Pinyin reverse lookup & extends smoothly to English words ('zero', 'zoom', 'zookeeper')
+    let sLeadZ = typeNoCommit("z", "wubi98 lead z");
+    assertEqStr(sLeadZ.displayPreedit, "z", "leading z keeps preedit z");
+    assertEqStr(vecGetOr(sLeadZ.pageCandidates, 0, emptyCandidate()).text, "，", "leading z keeps Z-mode prompt");
+    let sZguo = typeNoCommit("zguo", "wubi98 zguo");
+    assertTrue(hasCandText("国"), "leading zguo reverse-looks up 国");
+    let sZero = typeNoCommit("zero", "wubi98 lead zero");
+    assertEqStr(vecGetOr(sZero.pageCandidates, 0, emptyCandidate()).text, "zero", "leading zero falls back to English zero");
+    let sZeroSpace = step(engMix, keySpecial(KeySpace, 43000));
+    assertEqStr(snapCommitText(sZeroSpace), "zero", "space on leading zero commits zero");
+    let sZoom = typeNoCommit("zoom", "wubi98 lead zoom");
+    assertEqStr(vecGetOr(sZoom.pageCandidates, 0, emptyCandidate()).text, "zoom", "leading zoom -> zoom");
+    let sZookeep = typeNoCommit("zookeeper", "wubi98 lead zookeeper");
+    assertEqStr(vecGetOr(sZookeep.pageCandidates, 0, emptyCandidate()).text, "ZooKeeper", "leading zookeeper (>7 chars) extends without blocking");
+    let _ = typeNoCommit("zero", "wubi98 lead zero bs");
+    let sZerBs = step(engMix, keySpecial(KeyBackspace, 43100));
+    assertEqStr(sZerBs.displayPreedit, "zer", "backspace from leading zero returns to zer");
+    assertTrue(hasCandText("而") || hasCandText("儿") || hasCandText("二"), "backspace from leading zero restores Z-pinyin er");
+
+    // Wubi98 spaceless with z_omnipotent = false: literal 'z' & continuation stay exact
+    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = false\n");
+    assertEqStr(vecGetOr(typeNoCommit("qetz", "wubi98 no-zopt qetz").pageCandidates, 0, emptyCandidate()).text, "我用z", "wubi98 zOmnipotent=false qetz -> 我用z");
+    assertEqStr(vecGetOr(typeNoCommit("qetzqet", "wubi98 no-zopt qetzqet").pageCandidates, 0, emptyCandidate()).text, "我用z我用", "wubi98 zOmnipotent=false qetzqet -> 我用z我用");
+    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi98 no-zopt qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi98 zOmnipotent=false qetsize -> 我用size");
+
+    // Wubi86 & Wubi06 & Cangjie5 spaceless mid-sentence 'z' never interrupts
+    applyConfig(engMix, Toml, "[general]\nschema = \"86\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi86 qetsize").pageCandidates, 0, emptyCandidate()).text, "我用size", "wubi86 spaceless qetsize -> 我用size");
+    assertEqStr(vecGetOr(typeNoCommit("qetfuzzy", "wubi86 qetfuzzy").pageCandidates, 0, emptyCandidate()).text, "我用fuzzy", "wubi86 spaceless qetfuzzy -> 我用fuzzy");
+    assertEqStr(vecGetOr(typeNoCommit("qettrzu", "wubi86 qettrzu").pageCandidates, 0, emptyCandidate()).text, "我用我们", "wubi86 spaceless wildcard qettrzu -> 我用我们");
+    applyConfig(engMix, Toml, "[general]\nschema = \"06\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+    assertEqStr(vecGetOr(typeNoCommit("qetsize", "wubi06 qetsize").pageCandidates, 0, emptyCandidate()).text, "解和size", "wubi06 spaceless qetsize -> 解和size");
+    applyConfig(engMix, Toml, "[general]\nschema = \"cangjie5\"\npage_size = 5\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+    assertEqStr(vecGetOr(typeNoCommit("hqisize", "cj5 hqisize").pageCandidates, 0, emptyCandidate()).text, "我size", "cangjie5 spaceless hqisize -> 我size");
+
+    // Wubi98 fixed-code mode (spaceless = false): wildcard, Z-lookup, and English with 'z'
+    applyConfig(engMix, Toml, "[general]\nschema = \"98\"\npage_size = 5\n[typing]\nspaceless = false\nz_omnipotent = true\n");
+    let _ = typeNoCommit("trzu", "wubi98 fixed trzu");
+    assertTrue(hasCandText("我们"), "wubi98 fixed wildcard trzu includes 我们");
+    let _ = typeNoCommit("size", "wubi98 fixed size");
+    assertTrue(hasCandText("size"), "wubi98 fixed size includes English size");
+    let sFixFuzzy = typeNoCommit("fuzzy", "wubi98 fixed fuzzy");
+    assertEqStr(vecGetOr(sFixFuzzy.pageCandidates, 0, emptyCandidate()).text, "fuzzy", "wubi98 fixed fuzzy extends to English");
+    let sFixZero = typeNoCommit("zero", "wubi98 fixed zero");
+    assertEqStr(vecGetOr(sFixZero.pageCandidates, 0, emptyCandidate()).text, "zero", "wubi98 fixed leading zero -> zero");
 
     // 14. Clear & trimMemory
     clear(eng);

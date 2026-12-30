@@ -372,7 +372,7 @@ pub def packWordToT9Key(word: String): Option String = {
     }
 }
 
-extern "sdr_sys_mmap_open_len" def c_juxu_mmap_open_len(path: String, outLen: ScopedPtr): Option Ptr
+extern "sdr_sys_mmap_open_len" def c_juxu_mmap_open_len(path: String, outLen: local Ptr): Option Ptr
 extern "sdr_sys_mmap_close" def c_juxu_mmap_close(ptr: Ptr, len: Int): Int32
 
 pub data Mmap {

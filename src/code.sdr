@@ -213,19 +213,41 @@ pub def composePhraseCode(stems: Vec Stem2): Option PackedCode = {
     }
 }
 
+/// Count valid Wubi wildcard `'z'` positions in `s` (`pos >= 1`, `2 <= len <= 4`, first byte in `'a'..'y'`,
+/// remaining bytes in `'a'..'z'`). Returns `0` if `s` is not a valid Wubi wildcard pattern, else `1` or `2`.
+pub verified def wubiWildcardZCount(s: String): Int
+    ensures res -> res >= 0 && res <= 2
+= {
+    let n = strLen(s);
+    if (n < 2 || n > 4) 0
+    else {
+        let b0 = strByteAt(s, 0);
+        if (b0 < 97 || b0 > 121) 0
+        else {
+            let zc = cell 0;
+            let ok = cell true;
+            let i = cell 1;
+            while (@i < n && @ok)
+                invariant @i >= 1 && @i <= n && @zc >= 0 && @zc <= @i - 1
+                decreases n - @i
+            {
+                let b = strByteAt(s, @i);
+                if (b == 122) { zc <- @zc + 1 }
+                else if (b < 97 || b > 121) { ok <- false };
+                i <- @i + 1
+            };
+            if (@ok && @zc >= 1 && @zc <= 2) @zc else 0
+        }
+    }
+}
+
 pub def expandWildcards(code: String): Vec PackedCode = {
     let out: Vec PackedCode = vecNew();
     let n = strLen(code);
     if (n <= 0 || n > 4) out
     else {
-        let zCount = cellNew(0);
-        let i = cellNew(1);
-        while (cellGet(i) < n) {
-            if (strByteAt(code, cellGet(i)) == 122) cellSet(zCount, cellGet(zCount) + 1);
-            cellSet(i, cellGet(i) + 1)
-        };
-        let zc = cellGet(zCount);
-        if (zc == 0 || zc > 2) {
+        let zc = wubiWildcardZCount(code);
+        if (zc == 0) {
             match packedFromAscii(code) {
                 Some(p) -> vecPush(out, p),
                 None -> (),

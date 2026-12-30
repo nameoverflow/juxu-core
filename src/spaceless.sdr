@@ -8,10 +8,10 @@ use std.str.{intToStr, strStartsWith}
 use std.math.{log, pow}
 use util.{
     utf8Next, utf8CharCount, utf8ToCodepoints, codepointToString, strToLowerAscii,
-    maxFloat, minFloat, minInt, maxInt, vecSortBy, u32I64ToFloat,
+    maxFloat, minFloat, minInt, maxInt, vecSortBy, u32I64ToFloat, strContainsByte,
 }
-use code.{PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString}
-use config.{JuxuConfig, schemaMaxCodeLen, schemaAllowsZCode}
+use code.{PackedCode, packedEmpty, packedIsEmpty, packedFromAscii, packedLen, packedAsString, expandWildcards, wubiWildcardZCount}
+use config.{JuxuConfig, schemaIsWubi, schemaMaxCodeLen, schemaAllowsZCode}
 use format.{
     DictView, DictEntryRef, MkDictEntryRef, AuxView,
     lookupExact, charMeta, containsExactWord, validNextLettersMask,
@@ -58,9 +58,36 @@ pub data SpacelessDecoder {
     },
 }
 
-pub data Boundary { MkBoundary { keys: Int, textBytes: Int, code: PackedCode, correction: CorrectionKind, shortPen: Float } }
-pub data Segment { MkSegment { text: String, code: PackedCode, correction: CorrectionKind } }
+pub data Boundary { MkBoundary { keys: Int, textBytes: Int, code: PackedCode, correction: CorrectionKind, shortPen: Float, isWildcard: Bool } }
+pub data Segment { MkSegment { text: String, code: PackedCode, correction: CorrectionKind, keyLen: Int, isWildcard: Bool } }
 pub type SpacelessPath = BeamPath Boundary
+
+/// Verified single-source-of-truth routing kernel for lowercase `'z'` in spaceless mode:
+/// entering standalone leading-`z` Pinyin/symbol lookup is ONLY allowed on an empty buffer
+/// (`!isComposing`); mid-sentence `'z'` ALWAYS stays in the spaceless stream.
+pub verified def spacelessStartsLeadingZLookup(
+    isComposing: Bool,
+    isUpper: Bool,
+    ch: Int,
+    zOmnipotent: Bool,
+    supportsZPinyin: Bool,
+): Bool
+    ensures res -> (!isComposing || !res)
+    ensures res -> (res == (!isComposing && !isUpper && ch == 122 && zOmnipotent && supportsZPinyin))
+= !isComposing && !isUpper && ch == 122 && zOmnipotent && supportsZPinyin
+
+/// Verified single-source-of-truth rule for extending past `maxLen` (7) in leading-`z` lookup mode:
+/// no Mandarin Pinyin syllable exceeds 6 letters (`z` + 6 = 7), so longer input extends as English.
+pub verified def zLookupShouldExtendPastMax(isZPinyinMode: Bool, rawLen: Int, maxLen: Int): Bool
+    requires rawLen >= 0 && maxLen >= 1
+    ensures res -> (!res || (isZPinyinMode && rawLen >= maxLen && rawLen < 32))
+= isZPinyinMode && rawLen >= maxLen && rawLen < 32
+
+/// Verified non-negative key span of a spaceless boundary segment.
+pub verified def segmentKeySpan(prevKeys: Int, curKeys: Int): Int
+    requires prevKeys >= 0 && curKeys >= 0
+    ensures res -> res >= 0 && (curKeys < prevKeys || res == curKeys - prevKeys)
+= if (curKeys >= prevKeys) curKeys - prevKeys else 0
 
 instance BeamBoundary Boundary {
     def boundaryKeys(b: Boundary): Int = b.keys
@@ -72,7 +99,16 @@ instance BeamBoundary Boundary {
 pub data StablePrefix { MkStablePrefix { keys: Int, segments: Vec Segment, codes: Vec String } }
 pub data SpacelessStream { MkSpacelessStream { layers: Cell (Vec (Vec SpacelessPath)), first: Cell Int } }
 
-def dummyBoundary(): Boundary = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact, shortPen: 0.0 }
+def dummyBoundary(): Boundary = MkBoundary { keys: 0, textBytes: 0, code: packedEmpty(), correction: Exact, shortPen: 0.0, isWildcard: false }
+
+pub def pathHasWildcard(p: BeamPath Boundary): Bool = {
+    let d = dummyBoundary(); let n = vecLen(p.boundaries); let i = cell 0; let found = cell false;
+    while (@i < n && !@found) {
+        if (vecGetOr(p.boundaries, @i, d).isWildcard) { found <- true };
+        i <- @i + 1
+    };
+    @found
+}
 
 pub def pathHasLatin(p: BeamPath Boundary): Bool = {
     let d = dummyBoundary(); let n = vecLen(p.boundaries); let i = cellNew(0); let found = cellNew(false);
@@ -107,11 +143,14 @@ pub def pathTailStart(p: SpacelessPath): Int = beamPathTailStart(p)
 
 pub def pathSegments(p: BeamPath Boundary, keys: Int): Vec Segment = {
     let out: Vec Segment = vecNew(); let d = dummyBoundary(); let start = cellNew(0);
+    let prevKeys = cell 0;
     let i = cellNew(0); let n = vecLen(p.boundaries); let done = cellNew(false);
     while (cellGet(i) < n && !cellGet(done)) {
         let b = vecGetOr(p.boundaries, cellGet(i), d);
         if (b.keys <= keys) {
-            vecPush(out, MkSegment { text: strSlice(p.text, cellGet(start), b.textBytes), code: b.code, correction: b.correction });
+            let kSpan = segmentKeySpan(maxInt(0, @prevKeys), maxInt(0, b.keys));
+            vecPush(out, MkSegment { text: strSlice(p.text, cellGet(start), b.textBytes), code: b.code, correction: b.correction, keyLen: kSpan, isWildcard: b.isWildcard });
+            prevKeys <- b.keys;
             cellSet(start, b.textBytes); cellSet(i, cellGet(i) + 1)
         } else cellSet(done, true)
     };
@@ -125,6 +164,19 @@ pub def pathCorrectionHint(p: BeamPath Boundary, keys: Int): String = {
         let b = vecGetOr(p.boundaries, cellGet(i), d);
         if (b.keys <= keys) { if (!isExactKind(b.correction)) vecPush(parts, packedAsString(b.code)); cellSet(i, cellGet(i) + 1) }
         else cellSet(done, true)
+    };
+    beamJoinStrings(parts, "·")
+}
+
+pub def pathWildcardHint(p: BeamPath Boundary, keys: Int): String = {
+    let parts: Vec String = vecNew(); let d = dummyBoundary(); let i = cell 0;
+    let n = vecLen(p.boundaries); let done = cell false;
+    while (@i < n && !@done) {
+        let b = vecGetOr(p.boundaries, @i, d);
+        if (b.keys <= keys) {
+            if (b.isWildcard && !packedIsEmpty(b.code)) vecPush(parts, packedAsString(b.code));
+            i <- @i + 1
+        } else { done <- true }
     };
     beamJoinStrings(parts, "·")
 }
@@ -257,7 +309,7 @@ pub def streamTakeStablePrefix(
                                 let newBounds: Vec Boundary = vecNew(); let j = cellNew(bIdx + 1);
                                 while (cellGet(j) < vecLen(p.boundaries)) {
                                     let oldB = vecGetOr(p.boundaries, cellGet(j), dBound);
-                                    vecPush(newBounds, MkBoundary { keys: oldB.keys - boundary.keys, textBytes: oldB.textBytes - boundary.textBytes, code: oldB.code, correction: oldB.correction, shortPen: oldB.shortPen });
+                                    vecPush(newBounds, MkBoundary { keys: oldB.keys - boundary.keys, textBytes: oldB.textBytes - boundary.textBytes, code: oldB.code, correction: oldB.correction, shortPen: oldB.shortPen, isWildcard: oldB.isWildcard });
                                     cellSet(j, cellGet(j) + 1)
                                 };
                                 vecPush(keptPaths, BeamPath { text: strSlice(p.text, boundary.textBytes, strLen(p.text)), score: p.score - scoreBase, boundaries: newBounds, state: p.state, anyCorrected: p.anyCorrected })
@@ -282,12 +334,12 @@ data BeamStep {
     MkBeamStep {
         parent: BeamPath Boundary, parentPos: Int, parentIdx: Int, text: String,
         firstCp: Int, firstByteLen: Int, nChars: Int, isLatin: Bool,
-        estimate: Cell Float, bias: Float, minLogpFloor: Float, shortPen: Float, code: PackedCode, correction: CorrectionKind,
+        estimate: Cell Float, bias: Float, minLogpFloor: Float, shortPen: Float, code: PackedCode, correction: CorrectionKind, isWildcard: Bool,
     },
 }
 
 def dummyStep(): BeamStep =
-    MkBeamStep { parent: dummyPath(), parentPos: 0, parentIdx: 0, text: "", firstCp: 0, firstByteLen: 0, nChars: 0, isLatin: false, estimate: cellNew(0.0), bias: 0.0, minLogpFloor: -1.0e9, shortPen: 0.0, code: packedEmpty(), correction: Exact }
+    MkBeamStep { parent: dummyPath(), parentPos: 0, parentIdx: 0, text: "", firstCp: 0, firstByteLen: 0, nChars: 0, isLatin: false, estimate: cellNew(0.0), bias: 0.0, minLogpFloor: -1.0e9, shortPen: 0.0, code: packedEmpty(), correction: Exact, isWildcard: false }
 
 def sortStepsDesc(v: Vec BeamStep): Void =
     vecSortBy(v, dummyStep(), (a: BeamStep, b: BeamStep) -> { let ea = cellGet(a.estimate); let eb = cellGet(b.estimate); if (eb > ea) 1 else if (eb < ea) -1 else 0 })
@@ -329,6 +381,94 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                 cellSet(wi, cellGet(wi) + 1)
             };
             if (!cellGet(winHasUpper)) {
+                let emitShapeEntry = (
+                    key: PackedCode, correction: CorrectionKind, isWildcard: Bool, penalty: Float,
+                    rank: Int, text: String, weight: Int64, topW: Int64, custom: Bool, userCnt: Int, userAuto: Bool
+                ) -> {
+                    let nBytes = strLen(text);
+                    if (nBytes > 0) {
+                        let (firstCp, pos1) = utf8Next(text, 0);
+                        let secondOpt = if (pos1 < nBytes) { let (c2, _) = utf8Next(text, pos1); Some(c2) } else None;
+                        let nChars = utf8CharCount(text);
+                        let bias = cellNew(intToFloat(minInt(nChars, 2)) * 0.32 - 0.40 - penalty);
+                        let hasShorterPrimary = cellNew(false);
+                        let stepShortPen = cellNew(0.0);
+                        if (nChars == 1) match charMeta(decoder.dict, firstCp) {
+                            Some(meta) -> {
+                                let shortLen = packedLen(meta.primaryShortCode);
+                                if (shortLen > 0 && shortLen < len) {
+                                    cellSet(hasShorterPrimary, true);
+                                    let diff = intToFloat(len - shortLen - 1);
+                                    let sp = if (decoder.config.strictShortcode) 2.5 + 0.5 * diff else 0.75 + 0.35 * diff;
+                                    cellSet(stepShortPen, sp);
+                                    cellSet(bias, cellGet(bias) - sp)
+                                }
+                            },
+                            None -> (),
+                        };
+                        let logGap = if (!custom && topW >= 10000) maxFloat(log((u32I64ToFloat(topW) + 1000.0) / (u32I64ToFloat(weight) + 1000.0)), 0.0) else 0.0;
+                        let rankPen = if (len <= 2) 1.6 * intToFloat(rank)
+                            else if (topW >= 10000 && (logGap <= 2.2 || weight >= 1000000)) 0.45 * log(1.0 + intToFloat(rank))
+                            else 0.68 * log(1.0 + intToFloat(rank));
+                        let weightPen = if (custom) 0.0
+                            else if (topW < 10000) (if (weight < 50) 2.5 else if (weight < 500) 0.8 else 0.0)
+                            else 0.50 * minFloat(maxFloat(logGap - 1.3, 0.0), 6.5) + (if (weight < 50000) 1.2 else 0.0);
+                        let oovCnt = cellNew(0); let oPos = cellNew(0);
+                        while (cellGet(oPos) < nBytes) {
+                            let (cp, next) = utf8Next(text, cellGet(oPos));
+                            if (neuralCharToToken(decoder.model, cp) <= 1) cellSet(oovCnt, cellGet(oovCnt) + 1);
+                            cellSet(oPos, next)
+                        };
+                        cellSet(bias, cellGet(bias) - rankPen - weightPen - 6.0 * intToFloat(cellGet(oovCnt)));
+                        match secondOpt {
+                            Some(secondCp) -> {
+                                cellSet(bias, cellGet(bias) + 0.02 * bigramBoost(decoder.aux, firstCp, secondCp));
+                                if (len == maxCodeLen && (rank == 0 || weight >= 500000 || logGap <= 2.2)) cellSet(bias, cellGet(bias) + if (rank == 0) 0.72 else 0.45)
+                            },
+                            None -> (),
+                        };
+                        if (custom) cellSet(bias, cellGet(bias) + if (!userAuto || userCnt >= 3) 2.5 else if (userCnt == 2) 1.6 else 0.85);
+                        let pi = cellNew(0);
+                        while (cellGet(pi) < vecLen(parents)) {
+                            let parentIdx = cellGet(pi); let parent = vecGetOr(parents, parentIdx, dPath);
+                            match beamPathReadyState(parent) {
+                                Some(parentState) -> {
+                                    let cb = cellNew(cellGet(bias));
+                                    let (prev1Opt, prev2Opt) = lastTwoContextChars(parent.text, decoder.context);
+                                    match prev1Opt {
+                                        Some(prev1) -> {
+                                            cellSet(cb, cellGet(cb) + 0.05 * bigramBoost(decoder.aux, prev1, firstCp));
+                                            match prev2Opt { Some(prev2) -> cellSet(cb, cellGet(cb) + 0.05 * trigramBoost(decoder.aux, prev2, prev1, firstCp)), None -> () }
+                                        },
+                                        None -> (),
+                                    };
+                                    if (nChars == 1 && cellGet(hasShorterPrimary) && vecLen(parent.boundaries) > 0) {
+                                        let bn = vecLen(parent.boundaries); let bLast = vecGetOr(parent.boundaries, bn - 1, dBound);
+                                        let prevK0 = if (bn >= 2) vecGetOr(parent.boundaries, bn - 2, dBound).keys else 0;
+                                        let prevB0 = if (bn >= 2) vecGetOr(parent.boundaries, bn - 2, dBound).textBytes else 0;
+                                        if (maxInt(0, bLast.keys - prevK0) + len > maxCodeLen) {
+                                            let prevSeg = strSlice(parent.text, prevB0, bLast.textBytes);
+                                            if (utf8CharCount(prevSeg) == 1) match containsExactWord(decoder.dict, prevSeg + codepointToString(firstCp)) {
+                                                Some(w) if (w >= 500000) -> cellSet(cb, cellGet(cb) - 5.0), _ -> (),
+                                            }
+                                        }
+                                    };
+                                    let est = if (nChars == 1) neuralScoreNextChar(decoder.model, parentState, firstCp)
+                                        else neuralScorePhraseFast(decoder.model, parentState, text) * pow(intToFloat(minInt(nChars, maxCodeLenCap())), 0.65);
+                                    let cbv = cellGet(cb);
+                                    vecPush(steps, MkBeamStep {
+                                        parent: parent, parentPos: parentPos, parentIdx: parentIdx, text: text,
+                                        firstCp: firstCp, firstByteLen: pos1, nChars: nChars, isLatin: false,
+                                        estimate: cellNew(parent.score + cbv + est), bias: cbv, minLogpFloor: -1.0e9,
+                                        shortPen: cellGet(stepShortPen), code: key, correction: correction, isWildcard: isWildcard,
+                                    })
+                                },
+                                None -> (),
+                            };
+                            cellSet(pi, parentIdx + 1)
+                        }
+                    }
+                };
                 let hypotheses = generateHypothesesWithOptions(window, decoder.layout, decoder.user.touchProfile, decoder.config.typo.enabled, decoder.config.typo.touchHitboxAdapt, schemaAllowsZCode(decoder.config.schema));
                 let exactLogp = cellNew(0.0); let foundExact = cellNew(false); let hi0 = cellNew(0);
                 while (cellGet(hi0) < vecLen(hypotheses) && !cellGet(foundExact)) {
@@ -348,96 +488,75 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                         let topWeight = if (vecLen(hits) > 0) { let w0 = vecGetOr(hits, 0, dummyEntry).weight; if (w0 > 1) w0 else 1 } else 1;
                         let users = userStoreLookupExactDetailed(decoder.user, key);
                         let limit = if (exact) exactLimitForLen(len) else 2;
-                        let emitEntry = (rank: Int, text: String, weight: Int64, topW: Int64, custom: Bool, userCnt: Int, userAuto: Bool) -> {
-                            let nBytes = strLen(text);
-                            if (nBytes > 0) {
-                                let (firstCp, pos1) = utf8Next(text, 0);
-                                let secondOpt = if (pos1 < nBytes) { let (c2, _) = utf8Next(text, pos1); Some(c2) } else None;
-                                let nChars = utf8CharCount(text);
-                                let bias = cellNew(intToFloat(minInt(nChars, 2)) * 0.32 - 0.40 - penalty);
-                                let hasShorterPrimary = cellNew(false);
-                                let stepShortPen = cellNew(0.0);
-                                if (nChars == 1) match charMeta(decoder.dict, firstCp) {
-                                    Some(meta) -> {
-                                        let shortLen = packedLen(meta.primaryShortCode);
-                                        if (shortLen > 0 && shortLen < len) {
-                                            cellSet(hasShorterPrimary, true);
-                                            let diff = intToFloat(len - shortLen - 1);
-                                            let sp = if (decoder.config.strictShortcode) 2.5 + 0.5 * diff else 0.75 + 0.35 * diff;
-                                            cellSet(stepShortPen, sp);
-                                            cellSet(bias, cellGet(bias) - sp)
-                                        }
-                                    },
-                                    None -> (),
-                                };
-                                let logGap = if (!custom && topW >= 10000) maxFloat(log((u32I64ToFloat(topW) + 1000.0) / (u32I64ToFloat(weight) + 1000.0)), 0.0) else 0.0;
-                                let rankPen = if (len <= 2) 1.6 * intToFloat(rank)
-                                    else if (topW >= 10000 && (logGap <= 2.2 || weight >= 1000000)) 0.45 * log(1.0 + intToFloat(rank))
-                                    else 0.68 * log(1.0 + intToFloat(rank));
-                                let weightPen = if (custom) 0.0
-                                    else if (topW < 10000) (if (weight < 50) 2.5 else if (weight < 500) 0.8 else 0.0)
-                                    else 0.50 * minFloat(maxFloat(logGap - 1.3, 0.0), 6.5) + (if (weight < 50000) 1.2 else 0.0);
-                                let oovCnt = cellNew(0); let oPos = cellNew(0);
-                                while (cellGet(oPos) < nBytes) {
-                                    let (cp, next) = utf8Next(text, cellGet(oPos));
-                                    if (neuralCharToToken(decoder.model, cp) <= 1) cellSet(oovCnt, cellGet(oovCnt) + 1);
-                                    cellSet(oPos, next)
-                                };
-                                cellSet(bias, cellGet(bias) - rankPen - weightPen - 6.0 * intToFloat(cellGet(oovCnt)));
-                                match secondOpt {
-                                    Some(secondCp) -> {
-                                        cellSet(bias, cellGet(bias) + 0.02 * bigramBoost(decoder.aux, firstCp, secondCp));
-                                        if (len == maxCodeLen && (rank == 0 || weight >= 500000 || logGap <= 2.2)) cellSet(bias, cellGet(bias) + if (rank == 0) 0.72 else 0.45)
-                                    },
-                                    None -> (),
-                                };
-                                if (custom) cellSet(bias, cellGet(bias) + if (!userAuto || userCnt >= 3) 2.5 else if (userCnt == 2) 1.6 else 0.85);
-                                let pi = cellNew(0);
-                                while (cellGet(pi) < vecLen(parents)) {
-                                    let parentIdx = cellGet(pi); let parent = vecGetOr(parents, parentIdx, dPath);
-                                    match beamPathReadyState(parent) {
-                                        Some(parentState) -> {
-                                            let cb = cellNew(cellGet(bias));
-                                            let (prev1Opt, prev2Opt) = lastTwoContextChars(parent.text, decoder.context);
-                                            match prev1Opt {
-                                                Some(prev1) -> {
-                                                    cellSet(cb, cellGet(cb) + 0.05 * bigramBoost(decoder.aux, prev1, firstCp));
-                                                    match prev2Opt { Some(prev2) -> cellSet(cb, cellGet(cb) + 0.05 * trigramBoost(decoder.aux, prev2, prev1, firstCp)), None -> () }
-                                                },
-                                                None -> (),
-                                            };
-                                            if (nChars == 1 && cellGet(hasShorterPrimary) && vecLen(parent.boundaries) > 0) {
-                                                let bn = vecLen(parent.boundaries); let bLast = vecGetOr(parent.boundaries, bn - 1, dBound);
-                                                let prevK0 = if (bn >= 2) vecGetOr(parent.boundaries, bn - 2, dBound).keys else 0;
-                                                let prevB0 = if (bn >= 2) vecGetOr(parent.boundaries, bn - 2, dBound).textBytes else 0;
-                                                if (maxInt(0, bLast.keys - prevK0) + len > maxCodeLen) {
-                                                    let prevSeg = strSlice(parent.text, prevB0, bLast.textBytes);
-                                                    if (utf8CharCount(prevSeg) == 1) match containsExactWord(decoder.dict, prevSeg + codepointToString(firstCp)) {
-                                                        Some(w) if (w >= 500000) -> cellSet(cb, cellGet(cb) - 5.0), _ -> (),
-                                                    }
-                                                }
-                                            };
-                                            let est = if (nChars == 1) neuralScoreNextChar(decoder.model, parentState, firstCp)
-                                                else neuralScorePhraseFast(decoder.model, parentState, text) * pow(intToFloat(minInt(nChars, maxCodeLenCap())), 0.65);
-                                            let cbv = cellGet(cb);
-                                            vecPush(steps, MkBeamStep {
-                                                parent: parent, parentPos: parentPos, parentIdx: parentIdx, text: text,
-                                                firstCp: firstCp, firstByteLen: pos1, nChars: nChars, isLatin: false,
-                                                estimate: cellNew(parent.score + cbv + est), bias: cbv, minLogpFloor: -1.0e9, shortPen: cellGet(stepShortPen), code: key, correction: correction,
-                                            })
-                                        },
-                                        None -> (),
-                                    };
-                                    cellSet(pi, parentIdx + 1)
-                                }
-                            }
-                        };
                         let dLim = minInt(vecLen(hits), limit); let di = cellNew(0);
-                        while (cellGet(di) < dLim) { let r = cellGet(di); let e = vecGetOr(hits, r, dummyEntry); emitEntry(r, e.text, e.weight, topWeight, false, 0, false); cellSet(di, r + 1) };
+                        while (cellGet(di) < dLim) { let r = cellGet(di); let e = vecGetOr(hits, r, dummyEntry); emitShapeEntry(key, correction, false, penalty, r, e.text, e.weight, topWeight, false, 0, false); cellSet(di, r + 1) };
                         let uLim = minInt(vecLen(users), if (exact) 4 else 2); let ui = cellNew(0);
-                        while (cellGet(ui) < uLim) { let r = cellGet(ui); let (ut, uc, _, ua) = vecGetOr(users, r, ("", 0, 0, false)); emitEntry(r, ut, 500, 500, true, uc, ua); cellSet(ui, r + 1) }
+                        while (cellGet(ui) < uLim) { let r = cellGet(ui); let (ut, uc, _, ua) = vecGetOr(users, r, ("", 0, 0, false)); emitShapeEntry(key, correction, false, penalty, r, ut, 500, 500, true, uc, ua); cellSet(ui, r + 1) }
                     };
                     cellSet(hi, cellGet(hi) + 1)
+                };
+                // 1b. Wubi 'z' wildcard expansion (positions 2..4, 1..2 wildcards) inside spaceless lattice
+                if (schemaIsWubi(decoder.config.schema) && decoder.config.zOmnipotent && len >= 2 && strLen(decoder.rawCode) >= end) {
+                    let winSlice = strSlice(decoder.rawCode, parentPos, end);
+                    let zc = wubiWildcardZCount(winSlice);
+                    if (zc > 0) {
+                        let expCodes = expandWildcards(winSlice);
+                        let wcPool: Vec (String, PackedCode, Int64, Bool, Int, Bool) = vecNew();
+                        let wcBestIdx: Map String Int = mapNew();
+                        let dummyWc = ("", packedEmpty(), 0, false, 0, false);
+                        let pushWc = (text: String, code: PackedCode, weight: Int64, custom: Bool, uCnt: Int, uAuto: Bool) -> {
+                            if (strLen(text) > 0) match mapGet(wcBestIdx, text) {
+                                Some(idx) -> {
+                                    let (_, _, prevW, prevCustom, prevUc, _) = vecGetOr(wcPool, idx, dummyWc);
+                                    let effNew = if (custom) 900000000 + uCnt * 10000 else weight;
+                                    let effOld = if (prevCustom) 900000000 + prevUc * 10000 else prevW;
+                                    if (effNew > effOld) vecSet(wcPool, idx, (text, code, weight, custom, uCnt, uAuto))
+                                },
+                                None -> {
+                                    mapInsert(wcBestIdx, text, vecLen(wcPool));
+                                    vecPush(wcPool, (text, code, weight, custom, uCnt, uAuto))
+                                },
+                            }
+                        };
+                        let eci = cell 0;
+                        while (@eci < vecLen(expCodes)) {
+                            let ec = vecGetOr(expCodes, @eci, packedEmpty());
+                            let uHits = userStoreLookupExactDetailed(decoder.user, ec);
+                            let uLim = minInt(vecLen(uHits), 2); let ui = cell 0;
+                            while (@ui < uLim) {
+                                let (ut, uc, _, ua) = vecGetOr(uHits, @ui, ("", 0, 0, false));
+                                pushWc(ut, ec, 500, true, uc, ua);
+                                ui <- @ui + 1
+                            };
+                            let dHits = lookupExact(decoder.dict, ec, decoder.config.enableRareCharset);
+                            let dLim = minInt(vecLen(dHits), 2); let di = cell 0;
+                            while (@di < dLim) {
+                                let de = vecGetOr(dHits, @di, dummyEntry);
+                                pushWc(de.text, ec, de.weight, false, 0, false);
+                                di <- @di + 1
+                            };
+                            eci <- @eci + 1
+                        };
+                        if (!vecIsEmpty(wcPool)) {
+                            vecSortBy(wcPool, dummyWc, (a, b) -> {
+                                let (_, _, wa, ca, uca, _) = a; let (_, _, wb, cb, ucb, _) = b;
+                                let ea = if (ca) 900000000 + uca * 10000 else wa;
+                                let eb = if (cb) 900000000 + ucb * 10000 else wb;
+                                if (eb > ea) 1 else if (eb < ea) -1 else 0
+                            });
+                            let (_, _, w0, _, _, _) = vecGetOr(wcPool, 0, dummyWc);
+                            let wcTopW = if (w0 > 1) w0 else 1;
+                            let wcPen = 5.8 * intToFloat(zc);
+                            let wcLim = minInt(vecLen(wcPool), if (len == 2) 6 else 8);
+                            let wi2 = cell 0;
+                            while (@wi2 < wcLim) {
+                                let r = @wi2;
+                                let (text, code, weight, custom, uCnt, uAuto) = vecGetOr(wcPool, r, dummyWc);
+                                emitShapeEntry(code, Exact, true, wcPen, r, text, weight, wcTopW, custom, uCnt, uAuto);
+                                wi2 <- r + 1
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -466,9 +585,10 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                             let (isKnown, _) = latinLookupUpperAnchored(decoder.english, decoder.user, lower);
                             if (isKnown || len >= 2 || end == strLen(decoder.rawCode)) Some((rawSlice, 0.0, latinExplicitAnchorFloor())) else None
                         } else {
+                            let conflictsNative = !(schemaIsWubi(decoder.config.schema) && len >= 3 && strContainsByte(lower, 122));
                             match latinScoreKnownOrOov(
                                 decoder.english, decoder.user, rawSlice, lower, cellGet(hasUpper),
-                                hasLeadApos, hasTrailApos, true,
+                                hasLeadApos, hasTrailApos, conflictsNative,
                                 0.0, false, 4,
                             ) {
                                 Some(se) -> Some((se.display, se.score, se.minLogpFloor)),
@@ -487,7 +607,7 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                                                 parent: parent, parentPos: parentPos, parentIdx: parentIdx, text: display,
                                                 firstCp: firstCp, firstByteLen: pos1, nChars: nChars, isLatin: true,
                                                 estimate: cellNew(parent.score + bias + estLp),
-                                                bias: bias, minLogpFloor: minFloor, shortPen: 0.0, code: packedEmpty(), correction: Exact,
+                                                bias: bias, minLogpFloor: minFloor, shortPen: 0.0, code: packedEmpty(), correction: Exact, isWildcard: false,
                                             })
                                         },
                                         None -> (),
@@ -501,6 +621,31 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                 }
             };
             cellSet(lCell, len + 1)
+        };
+        // 2b. Verbatim lowercase 'z' lattice bridge: guarantees mid-sentence 'z' never breaks the beam
+        //     and lets subsequent Chinese/English segments attach smoothly.
+        if (end > 0 && strByteAt(decoder.rawCode, end - 1) == 122) {
+            let zParents = streamLayer(s, end - 1);
+            let zpi = cell 0;
+            while (@zpi < vecLen(zParents)) {
+                let parentIdx = @zpi; let parent = vecGetOr(zParents, parentIdx, dPath);
+                match beamPathReadyState(parent) {
+                    Some(parentState) -> {
+                        let zBias = -4.2;
+                        let zFloor = -10.0;
+                        let estLp = maxFloat(neuralEstimateLatinLogp(decoder.model, parentState, "z"), zFloor);
+                        vecPush(steps, MkBeamStep {
+                            parent: parent, parentPos: end - 1, parentIdx: parentIdx, text: "z",
+                            firstCp: 122, firstByteLen: 1, nChars: 1, isLatin: true,
+                            estimate: cellNew(parent.score + zBias + estLp),
+                            bias: zBias, minLogpFloor: zFloor, shortPen: 0.0, code: packedEmpty(),
+                            correction: Exact, isWildcard: false,
+                        })
+                    },
+                    None -> (),
+                };
+                zpi <- parentIdx + 1
+            }
         }
     };
 
@@ -560,7 +705,7 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
                 };
                 let newText = step.parent.text + step.text;
                 let newBounds = cloneBoundaries(step.parent.boundaries);
-                vecPush(newBounds, MkBoundary { keys: end, textBytes: strLen(newText), code: step.code, correction: step.correction, shortPen: step.shortPen });
+                vecPush(newBounds, MkBoundary { keys: end, textBytes: strLen(newText), code: step.code, correction: step.correction, shortPen: step.shortPen, isWildcard: step.isWildcard });
                 beamPushDedup(paths, BeamPath { text: newText, score: cellGet(score), boundaries: newBounds, state: cellNew(BeamReady(newState)), anyCorrected: step.parent.anyCorrected || !isExactKind(step.correction) })
             },
             None -> (),
@@ -568,6 +713,31 @@ def streamExtend(s: SpacelessStream, decoder: SpacelessDecoder, observations: Ve
         cellSet(ti, cellGet(ti) + 1)
     };
     beamSortAndPrune(paths, beamWidth());
+    // Guarantee literal 'z' continuation from top-1 parent survives pruning even if wildcards fill the beam.
+    if (end > 0 && strLen(decoder.rawCode) >= end && strByteAt(decoder.rawCode, end - 1) == 122) {
+        let zParents = streamLayer(s, end - 1);
+        if (!vecIsEmpty(zParents)) {
+            let topParent = vecGetOr(zParents, 0, dPath);
+            let zText = topParent.text + "z";
+            let hasLitZ = cell false; let zi = cell 0;
+            while (@zi < vecLen(paths) && !@hasLitZ) {
+                if (vecGetOr(paths, @zi, dPath).text == zText) { hasLitZ <- true };
+                zi <- @zi + 1
+            };
+            if (!@hasLitZ) match beamPathReadyState(topParent) {
+                Some(parentState) -> {
+                    let (rawLp, st) = neuralScoreAndStepLatin(decoder.model, parentState, "z", true);
+                    let zScore = topParent.score - 4.2 + maxFloat(rawLp, -10.0);
+                    let newBounds = cloneBoundaries(topParent.boundaries);
+                    vecPush(newBounds, MkBoundary { keys: end, textBytes: strLen(zText), code: packedEmpty(), correction: Exact, shortPen: 0.0, isWildcard: false });
+                    let zPath = BeamPath { text: zText, score: zScore, boundaries: newBounds, state: cellNew(BeamReady(st)), anyCorrected: topParent.anyCorrected };
+                    if (vecLen(paths) >= beamWidth()) { let _ = vecPop(paths); () };
+                    vecPush(paths, zPath)
+                },
+                None -> (),
+            }
+        }
+    };
     // Pass-through when user just typed an opening `'` separator so subsequent segments stay connected.
     if (vecIsEmpty(paths) && end > 0 && strLen(decoder.rawCode) >= end && strByteAt(decoder.rawCode, end - 1) == 39) {
         let prevLayer = streamLayer(s, end - 1);

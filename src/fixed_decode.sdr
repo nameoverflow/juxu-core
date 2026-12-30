@@ -221,7 +221,8 @@ pub def shouldAutoCommitFourth(
 // ============================================================================
 
 pub def buildZModeCandidates(
-    dict: DictView, aux: Option AuxView, neuralView: Option NeuralView, neuralTracker: NeuralContextTracker,
+    dict: DictView, user: UserStore, englishDict: EnDictView, aux: Option AuxView,
+    neuralView: Option NeuralView, neuralTracker: NeuralContextTracker,
     config: JuxuConfig, rawCode: String, candidates: Vec DecodeCandidate,
 ): Void =
     if (rawCode == "z") {
@@ -281,10 +282,24 @@ pub def buildZModeCandidates(
                 while (cellGet(si) < vecLen(scored)) { let (cand, _) = vecGetOr(scored, cellGet(si), (emptyDecodeCandidate(), 0.0)); vecPush(candidates, cand); cellSet(si, cellGet(si) + 1) }
             },
             _ -> (),
+        };
+        if (vecIsEmpty(candidates)) {
+            buildEnglishBufferCandidates(rawCode, user, englishDict, candidates)
+        } else if (strLen(rawCode) >= 3 && strAllAsciiAlpha(rawCode)) {
+            let lower = strToLowerAscii(rawCode);
+            let enDisp = match userStoreLookupEnglishExact(user, lower) {
+                Some((d, _)) -> Some(d),
+                None -> match enLookupExact(englishDict, lower) { Some(e) if (e.weight >= 24000) -> Some(e.display), _ -> None },
+            };
+            match enDisp {
+                Some(disp) if (!candidatesContainsText(candidates, disp)) ->
+                    vecInsertCandidate(candidates, minInt(vecLen(candidates), 2), mkCand(disp, packedEmpty(), "", badgeNone(), 0.35, true)),
+                _ -> (),
+            }
         }
     }
 
-pub def buildWildcardCandidates(dict: DictView, user: UserStore, config: JuxuConfig, rawCode: String, candidates: Vec DecodeCandidate): Void = {
+pub def buildWildcardCandidates(dict: DictView, user: UserStore, englishDict: EnDictView, config: JuxuConfig, rawCode: String, candidates: Vec DecodeCandidate): Void = {
     let codes = expandWildcards(rawCode); let rawHits: Vec (String, PackedCode, Int64) = vecNew();
     let dummyEntry = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() }; let ci = cellNew(0);
     while (cellGet(ci) < vecLen(codes)) {
@@ -301,6 +316,20 @@ pub def buildWildcardCandidates(dict: DictView, user: UserStore, config: JuxuCon
         let (text, code, _) = vecGetOr(rawHits, cellGet(hi), ("", packedEmpty(), 0));
         if (markSeenStr(seen, text)) vecPush(candidates, mkCand(text, code, packedAsString(code), badgeWildcard(), 1.0, true));
         cellSet(hi, cellGet(hi) + 1)
+    };
+    if (strLen(rawCode) >= 3 && strAllAsciiAlpha(rawCode)) {
+        let lower = strToLowerAscii(rawCode);
+        let enDisp = match userStoreLookupEnglishExact(user, lower) {
+            Some((d, _)) -> Some(d),
+            None -> match enLookupExact(englishDict, lower) { Some(e) if (e.weight >= 24000) -> Some(e.display), _ -> None },
+        };
+        match enDisp {
+            Some(disp) if (!candidatesContainsText(candidates, disp)) -> {
+                if (vecIsEmpty(candidates)) buildEnglishBufferCandidates(rawCode, user, englishDict, candidates)
+                else vecInsertCandidate(candidates, minInt(vecLen(candidates), 2), mkCand(disp, packedEmpty(), "", badgeNone(), 0.35, true))
+            },
+            _ -> (),
+        }
     }
 }
 
