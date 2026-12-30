@@ -5,6 +5,7 @@ use std.result.{Result, Ok, Err}
 use std.vec.{vecLen, vecGet, vecGetOr}
 use std.str.{intToStr}
 use sys.proc.{exit}
+use sys.rc
 use util.{u32I64ToFloat, codepointToString}
 use config.{configFromTomlStr, configFromJsonStr}
 use format.{auxOpenMmap, lookupPinyin, MkPinyinReverseHit}
@@ -652,5 +653,51 @@ def main(): Void = {
     // 14. Clear & trimMemory
     clear(eng);
     trimMemory(eng);
+
+    // 15. Perceus RC zero-leak regression: RwkvState / NeuralScratch / stack scratch buffers
+    //     must be reclaimed deterministically across repeated Pinyin & Wubi98+z decoding rounds.
+    sys.rc.trim();
+    let largeBefore = sys.rc.liveLargeBytes();
+    let extBefore = sys.rc.externalLiveBytes();
+    runPerceusLeakRegression(dictRoot);
+    sys.rc.trim();
+    let largeAfter = sys.rc.liveLargeBytes();
+    let extAfter = sys.rc.externalLiveBytes();
+    assertTrue(largeAfter <= largeBefore + 65536, "Perceus RC large heap leaked after engine drop: before=" + intToStr(largeBefore) + " after=" + intToStr(largeAfter));
+    assertTrue(extAfter <= extBefore, "Perceus RC external ForeignPtr leaked after engine drop: before=" + intToStr(extBefore) + " after=" + intToStr(extAfter));
     printLn("sidra_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")
+}
+
+def runPerceusLeakRegression(dictRoot: String): Void = {
+    let eng = engineNew();
+    match loadAllDicts(eng, dictRoot) {
+        Ok(_) -> (),
+        Err(e) -> fail("leak regression loadAllDicts failed: " + formatError(e)),
+    };
+    let driveSeq = (seq: String, rounds: Int, baseMs: Int) -> {
+        let n = strLen(seq);
+        let r = cell 0;
+        while (@r < rounds) {
+            let i = cell 0;
+            while (@i < n) {
+                let b = strByteAt(seq, @i);
+                let ev = if (b == 32) keySpecial(KeySpace, baseMs + @r * 1000 + @i * 10) else keyChar(b, baseMs + @r * 1000 + @i * 10);
+                let _ = step(eng, ev);
+                i <- @i + 1
+            };
+            r <- @r + 1
+        }
+    };
+    applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nz_omnipotent = true\n");
+    driveSeq("wtrfggttzw ", 4, 50000);
+    applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\n");
+    driveSeq("nihaoshijie ", 2, 60000);
+    sys.rc.trim();
+    let midTotal = sys.rc.liveBytes() + sys.rc.externalLiveBytes();
+    driveSeq("nihaoshijie ", 4, 70000);
+    sys.rc.trim();
+    let endTotal = sys.rc.liveBytes() + sys.rc.externalLiveBytes();
+    assertTrue(endTotal <= midTotal + 2 * 1024 * 1024, "Perceus RC steady-state memory grew unbounded during Pinyin decoding: mid=" + intToStr(midTotal) + " end=" + intToStr(endTotal));
+    clear(eng);
+    trimMemory(eng)
 }

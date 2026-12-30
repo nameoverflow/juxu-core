@@ -5,6 +5,7 @@
 use std.option.{Option, Some, None}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecGetOr}
 use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
+use sys.ffi
 use util.{utf8Next, bufPushCodepoint}
 
 pub def b0(): Int = 531441   // 27^4
@@ -254,33 +255,34 @@ pub def expandWildcards(code: String): Vec PackedCode = {
             };
             out
         } else {
-            let buf = ptrAllocBytes(4);
-            let k = cellNew(0);
-            while (cellGet(k) < n) {
-                ptrSetByte(buf, cellGet(k), strByteAt(code, cellGet(k)));
-                cellSet(k, cellGet(k) + 1)
-            };
-            expandDfs(0, n, buf, out);
+            sys.ffi.withStack(4, (buf) -> {
+                let k = cellNew(0);
+                while (cellGet(k) < n) {
+                    sys.ffi.setByte(buf, cellGet(k), strByteAt(code, cellGet(k)));
+                    cellSet(k, cellGet(k) + 1)
+                };
+                expandDfs(0, n, buf, out)
+            });
             out
         }
     }
 }
 
-def expandDfs(pos: Int, len: Int, buf: Ptr, out: Vec PackedCode): Void =
+def expandDfs(pos: Int, len: Int, buf: local Ptr, out: Vec PackedCode): Void =
     if (pos == len) {
-        let s = ptrSliceToString(buf, len);
+        let s = sys.ffi.sliceToString(buf, len);
         match packedFromAscii(s) {
             Some(p) -> vecPush(out, p),
             None -> (),
         }
-    } else if (pos > 0 && ptrByteAt(buf, pos) == 122) {
+    } else if (pos > 0 && sys.ffi.byteAt(buf, pos) == 122) {
         let c = cellNew(97);
         while (cellGet(c) <= 121) {
-            ptrSetByte(buf, pos, cellGet(c));
+            sys.ffi.setByte(buf, pos, cellGet(c));
             expandDfs(pos + 1, len, buf, out);
             cellSet(c, cellGet(c) + 1)
         };
-        ptrSetByte(buf, pos, 122)
+        sys.ffi.setByte(buf, pos, 122)
     } else {
         expandDfs(pos + 1, len, buf, out)
     }

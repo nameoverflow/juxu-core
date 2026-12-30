@@ -9,21 +9,24 @@ use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecPop, vecGet, vecGetOr, vecSet, vecClear}
 use std.math.{exp, log, sqrt, pow, floor}
 use std.bits.{popCount}
+use sys.ffi
 use util.{clampFloat, minInt, maxInt, utf8Next}
 
 // ============================================================================
 // C/NEON kernel bindings (`csrc/juxu_neon.c`)
 // ============================================================================
 
-extern noalloc "juxu_quantize_act_i8" def c_quantize_act_i8(x: Ptr, len: Int, outQ: Ptr): Float
-extern noalloc "juxu_rms_norm" def c_rms_norm(x: Ptr, wBytes: Ptr, out: Ptr, d: Int): Void
-extern noalloc "juxu_int8_dot_row" def c_int8_dot_row(rowU8: Ptr, rowScale: Float, xQ: Ptr, xScale: Float, cols: Int): Float
-extern noalloc "juxu_int8_matvec" def c_int8_matvec(wU8: Ptr, scales: Ptr, bias: Option Ptr, xQ: Ptr, xScale: Float, rows: Int, cols: Int, out: Ptr): Void
-extern noalloc "juxu_int8_matmul_batch" def c_int8_matmul_batch(wU8: Ptr, scales: Ptr, bias: Option Ptr, xQBatch: Ptr, xScales: Ptr, batch: Int, rows: Int, cols: Int, outBatch: Ptr): Void
-extern noalloc "juxu_wkv7_head_step" def c_wkv7_head_step(state: Ptr, rH: Ptr, wH: Ptr, kH: Ptr, vH: Ptr, aH: Ptr, bH: Ptr, outH: Ptr, headDim: Int): Void
-extern noalloc "juxu_f32_to_row_i8" def c_f32_to_row_i8(src: Ptr, dstQ: Ptr, dstSc: Ptr, n: Int): Void
-extern noalloc "juxu_row_i8_to_f32" def c_row_i8_to_f32(srcQ: Ptr, srcSc: Ptr, dst: Ptr, n: Int): Void
+extern noalloc "juxu_quantize_act_i8" def c_quantize_act_i8(x: local Ptr, len: Int, outQ: local Ptr): Float
+extern noalloc "juxu_rms_norm" def c_rms_norm(x: local Ptr, wBytes: local Ptr, out: local Ptr, d: Int): Void
+extern noalloc "juxu_int8_dot_row" def c_int8_dot_row(rowU8: local Ptr, rowScale: Float, xQ: local Ptr, xScale: Float, cols: Int): Float
+extern noalloc "juxu_int8_matvec" def c_int8_matvec(wU8: local Ptr, scales: local Ptr, bias: Option Ptr, xQ: local Ptr, xScale: Float, rows: Int, cols: Int, out: local Ptr): Void
+extern noalloc "juxu_int8_matmul_batch" def c_int8_matmul_batch(wU8: local Ptr, scales: local Ptr, bias: Option Ptr, xQBatch: local Ptr, xScales: local Ptr, batch: Int, rows: Int, cols: Int, outBatch: local Ptr): Void
+extern noalloc "juxu_wkv7_head_step" def c_wkv7_head_step(state: local Ptr, rH: local Ptr, wH: local Ptr, kH: local Ptr, vH: local Ptr, aH: local Ptr, bH: local Ptr, outH: local Ptr, headDim: Int): Void
+extern noalloc "juxu_f32_to_row_i8" def c_f32_to_row_i8(src: local Ptr, dstQ: local Ptr, dstSc: local Ptr, n: Int): Void
+extern noalloc "juxu_row_i8_to_f32" def c_row_i8_to_f32(srcQ: local Ptr, srcSc: local Ptr, dst: local Ptr, n: Int): Void
 extern noalloc "juxu_empty_buf" def c_empty_buf(): Ptr
+
+pub def emptyBufPtr(): Ptr = c_empty_buf()
 
 // ============================================================================
 // Constants
@@ -105,7 +108,7 @@ pub def asciiTrieBuild(extBaseId: Int, entries: Vec (Ptr, Int)): AsciiTrie = {
     let extCount = vecLen(entries);
     let dummyNode = trieNodeEmpty();
 
-    let dummyPtr = ptrAllocBytes(1);
+    let dummyPtr = c_empty_buf();
     let idx = cellNew(0);
     while (cellGet(idx) < extCount) {
         let i = cellGet(idx);
@@ -269,50 +272,74 @@ pub data NeuralLmSummary {
 
 pub data NeuralScratch {
     MkNeuralScratch {
-        x: Ptr,           // 8 * dModel * 4
-        u: Ptr,           // 8 * dModel * 4
-        sShift: Ptr,      // 8 * dModel * 4
-        qBuf: Ptr,        // 8 * max(dModel, rank, ffnDim)
-        qScales: Ptr,     // 8 * 4
-        proj6d: Ptr,      // 8 * 6 * dModel * 4
-        yTm: Ptr,         // 8 * dModel * 4
-        tmpD: Ptr,        // 8 * dModel * 4
-        ffnBuf: Ptr,      // 8 * ffnDim * 4
-        p1Fp: Ptr,        // 8 * rank * 4
-        kHat: Ptr,        // headDim * 4
-        wDec: Ptr,        // headDim * 4
-        rVec: Ptr,        // headDim * 4
-        vocabScores: Ptr, // vocabSize * 4
-        mtpE1Q: Ptr,      // rank
-        mtpC1Contrib: Ptr,// rank * 4
-        mtpP2Q: Ptr,      // rank
-        layerMatF32: Ptr, // dModel * headDim * 4 (single-layer f32 work buffer for FP16 matState)
+        slab: ForeignPtr, // Single 64-byte-aligned RC-managed slab freed deterministically when NeuralView drops
+        xOff: Int,           // 8 * dModel * 4
+        uOff: Int,           // 8 * dModel * 4
+        sShiftOff: Int,      // 8 * dModel * 4
+        qBufOff: Int,        // 8 * max(dModel, rank, ffnDim)
+        qScalesOff: Int,     // 8 * 4
+        proj6dOff: Int,      // 8 * 6 * dModel * 4
+        yTmOff: Int,         // 8 * dModel * 4
+        tmpDOff: Int,        // 8 * dModel * 4
+        ffnBufOff: Int,      // 8 * ffnDim * 4
+        p1FpOff: Int,        // 8 * rank * 4
+        kHatOff: Int,        // headDim * 4
+        wDecOff: Int,        // headDim * 4
+        rVecOff: Int,        // headDim * 4
+        vocabScoresOff: Int, // vocabSize * 4
+        mtpE1QOff: Int,      // rank
+        mtpC1ContribOff: Int,// rank * 4
+        mtpP2QOff: Int,      // rank
+        layerMatF32Off: Int, // dModel * headDim * 4
     },
 }
+
+def align64(n: Int): Int =
+    if (n <= 0) 64 else ((n + 63) / 64) * 64
 
 def neuralScratchNew(vocabSize: Int, rank: Int, dModel: Int, ffnDim: Int): NeuralScratch = {
     let maxB = 8;
     let qMax = maxInt(maxInt(dModel, rank), ffnDim);
     let hd = headDim();
+    let xOff = 0;
+    let uOff = xOff + align64(maxB * dModel * 4);
+    let sShiftOff = uOff + align64(maxB * dModel * 4);
+    let qBufOff = sShiftOff + align64(maxB * dModel * 4);
+    let qScalesOff = qBufOff + align64(maxB * qMax);
+    let proj6dOff = qScalesOff + align64(maxB * 4);
+    let yTmOff = proj6dOff + align64(maxB * 6 * dModel * 4);
+    let tmpDOff = yTmOff + align64(maxB * dModel * 4);
+    let ffnBufOff = tmpDOff + align64(maxB * dModel * 4);
+    let p1FpOff = ffnBufOff + align64(maxB * ffnDim * 4);
+    let kHatOff = p1FpOff + align64(maxB * rank * 4);
+    let wDecOff = kHatOff + align64(hd * 4);
+    let rVecOff = wDecOff + align64(hd * 4);
+    let vocabScoresOff = rVecOff + align64(hd * 4);
+    let mtpE1QOff = vocabScoresOff + align64(vocabSize * 4);
+    let mtpC1ContribOff = mtpE1QOff + align64(rank);
+    let mtpP2QOff = mtpC1ContribOff + align64(rank * 4);
+    let layerMatF32Off = mtpP2QOff + align64(rank);
+    let totalBytes = layerMatF32Off + align64(dModel * hd * 4);
     MkNeuralScratch {
-        x: ptrAllocBytes(maxB * dModel * 4),
-        u: ptrAllocBytes(maxB * dModel * 4),
-        sShift: ptrAllocBytes(maxB * dModel * 4),
-        qBuf: ptrAllocBytes(maxB * qMax),
-        qScales: ptrAllocBytes(maxB * 4),
-        proj6d: ptrAllocBytes(maxB * 6 * dModel * 4),
-        yTm: ptrAllocBytes(maxB * dModel * 4),
-        tmpD: ptrAllocBytes(maxB * dModel * 4),
-        ffnBuf: ptrAllocBytes(maxB * ffnDim * 4),
-        p1Fp: ptrAllocBytes(maxB * rank * 4),
-        kHat: ptrAllocBytes(hd * 4),
-        wDec: ptrAllocBytes(hd * 4),
-        rVec: ptrAllocBytes(hd * 4),
-        vocabScores: ptrAllocBytes(vocabSize * 4),
-        mtpE1Q: ptrAllocBytes(rank),
-        mtpC1Contrib: ptrAllocBytes(rank * 4),
-        mtpP2Q: ptrAllocBytes(rank),
-        layerMatF32: ptrAllocBytes(dModel * hd * 4),
+        slab: sys.ffi.foreignAlloc(totalBytes),
+        xOff: xOff,
+        uOff: uOff,
+        sShiftOff: sShiftOff,
+        qBufOff: qBufOff,
+        qScalesOff: qScalesOff,
+        proj6dOff: proj6dOff,
+        yTmOff: yTmOff,
+        tmpDOff: tmpDOff,
+        ffnBufOff: ffnBufOff,
+        p1FpOff: p1FpOff,
+        kHatOff: kHatOff,
+        wDecOff: wDecOff,
+        rVecOff: rVecOff,
+        vocabScoresOff: vocabScoresOff,
+        mtpE1QOff: mtpE1QOff,
+        mtpC1ContribOff: mtpC1ContribOff,
+        mtpP2QOff: mtpP2QOff,
+        layerMatF32Off: layerMatF32Off,
     }
 }
 
@@ -555,57 +582,40 @@ def parseOneLayer(cur: Cell Int, total: Int, dModel: Int, ffnDim: Int): Result L
 
 pub data RwkvState {
     MkRwkvState {
-        matState: Ptr,    // L * H * 32 * 32 f32s
+        slab: ForeignPtr, // RC-managed 64-byte-aligned external slab; freed deterministically on drop
         matStateLen: Int,
-        prevTm: Ptr,      // L * D f32s
+        prevTmOff: Int,
         prevTmLen: Int,
-        prevCm: Ptr,      // L * D f32s
+        prevCmOff: Int,
         prevCmLen: Int,
-        p1Q: Ptr,         // rank i8s
+        p1QOff: Int,
         p1QLen: Int,
         p1Scale: Cell Float,
-        mtpH: Ptr,        // rank f32s
+        mtpHOff: Int,
         mtpHLen: Int,
     },
 }
 
-def allocZeroF32(count: Int): Ptr = {
-    let bytes = count * 4;
-    let p = ptrAllocBytes(if (bytes > 0) bytes else 4);
-    let i = cellNew(0);
-    while (cellGet(i) < count) {
-        ptrWriteF32Le(p, cellGet(i) * 4, 0.0);
-        cellSet(i, cellGet(i) + 1)
-    };
-    p
-}
+pub def rwkvStateWithP1Q(st: RwkvState, f: (local Ptr) ->[local] r): r =
+    sys.ffi.withForeign(st.slab, (base) -> f(sys.ffi.offset(base, st.p1QOff)))
 
-def allocZeroBytes(count: Int): Ptr = {
-    let p = ptrAllocBytes(if (count > 0) count else 1);
-    let i = cellNew(0);
-    while (cellGet(i) < count) {
-        ptrSetByte(p, cellGet(i), 0);
-        cellSet(i, cellGet(i) + 1)
-    };
-    p
-}
+pub def rwkvStateP1QByteAt(st: RwkvState, idx: Int): Int =
+    sys.ffi.withForeign(st.slab, (base) -> sys.ffi.byteAt(base, st.p1QOff + idx))
 
-pub def rwkvStateEmpty(): RwkvState = {
-    let empty = c_empty_buf();
+pub def rwkvStateEmpty(): RwkvState =
     MkRwkvState {
-        matState: empty,
+        slab: sys.ffi.foreignBorrowed(c_empty_buf()),
         matStateLen: 0,
-        prevTm: empty,
+        prevTmOff: 0,
         prevTmLen: 0,
-        prevCm: empty,
+        prevCmOff: 0,
         prevCmLen: 0,
-        p1Q: empty,
+        p1QOff: 0,
         p1QLen: 0,
         p1Scale: cellNew(0.0),
-        mtpH: empty,
+        mtpHOff: 0,
         mtpHLen: 0,
     }
-}
 
 def rwkvMatPackedBytes(matLen: Int): Int =
     matLen + (matLen / headDim()) * 2
@@ -619,45 +629,49 @@ pub def rwkvStateNewZero(s: NeuralLmSummary): RwkvState = {
     let matLen = s.nLayers * s.nHeads * headDim() * headDim();
     let prevLen = s.nLayers * s.dModel;
     let total = rwkvStateTotalBytes(matLen, prevLen, s.rank, s.rank);
-    let slab = allocZeroBytes(total);
+    let slab = sys.ffi.foreignAlloc(total);
     let tmOff = rwkvMatPackedBytes(matLen);
     let cmOff = tmOff + prevLen * 4;
     let mtpOff = cmOff + prevLen * 4;
     let p1Off = mtpOff + s.rank * 4;
     MkRwkvState {
-        matState: slab,
+        slab: slab,
         matStateLen: matLen,
-        prevTm: ptrOffset(slab, tmOff),
+        prevTmOff: tmOff,
         prevTmLen: prevLen,
-        prevCm: ptrOffset(slab, cmOff),
+        prevCmOff: cmOff,
         prevCmLen: prevLen,
-        p1Q: ptrOffset(slab, p1Off),
+        p1QOff: p1Off,
         p1QLen: s.rank,
         p1Scale: cellNew(0.0),
-        mtpH: ptrOffset(slab, mtpOff),
+        mtpHOff: mtpOff,
         mtpHLen: s.rank,
     }
 }
 
 pub def rwkvStateClone(src: RwkvState): RwkvState = {
     let total = rwkvStateTotalBytes(src.matStateLen, src.prevTmLen, src.mtpHLen, src.p1QLen);
-    let slab = ptrAllocBytes(total);
-    ptrCopyBytes(slab, 0, src.matState, 0, total);
+    let slab = sys.ffi.foreignAlloc(total);
+    sys.ffi.withForeign(slab, (dstBase) ->
+        sys.ffi.withForeign(src.slab, (srcBase) ->
+            sys.ffi.copyBytes(dstBase, 0, srcBase, 0, total)
+        )
+    );
     let tmOff = rwkvMatPackedBytes(src.matStateLen);
     let cmOff = tmOff + src.prevTmLen * 4;
     let mtpOff = cmOff + src.prevCmLen * 4;
     let p1Off = mtpOff + src.mtpHLen * 4;
     MkRwkvState {
-        matState: slab,
+        slab: slab,
         matStateLen: src.matStateLen,
-        prevTm: ptrOffset(slab, tmOff),
+        prevTmOff: tmOff,
         prevTmLen: src.prevTmLen,
-        prevCm: ptrOffset(slab, cmOff),
+        prevCmOff: cmOff,
         prevCmLen: src.prevCmLen,
-        p1Q: ptrOffset(slab, p1Off),
+        p1QOff: p1Off,
         p1QLen: src.p1QLen,
         p1Scale: cellNew(cellGet(src.p1Scale)),
-        mtpH: ptrOffset(slab, mtpOff),
+        mtpHOff: mtpOff,
         mtpHLen: src.mtpHLen,
     }
 }
@@ -669,7 +683,11 @@ pub def rwkvStateCopyFrom(dst: RwkvState, src: RwkvState): Void = {
         && dst.mtpHLen == src.mtpHLen
         && dst.p1QLen == src.p1QLen) {
         let total = rwkvStateTotalBytes(src.matStateLen, src.prevTmLen, src.mtpHLen, src.p1QLen);
-        ptrCopyBytes(dst.matState, 0, src.matState, 0, total)
+        sys.ffi.withForeign(dst.slab, (dstBase) ->
+            sys.ffi.withForeign(src.slab, (srcBase) ->
+                sys.ffi.copyBytes(dstBase, 0, srcBase, 0, total)
+            )
+        )
     };
     cellSet(dst.p1Scale, cellGet(src.p1Scale))
 }
@@ -691,14 +709,14 @@ def siluF32(x: Float32): Float32 = x * sigmoidF32(x)
 def roundFloat(x: Float): Float =
     if (x >= 0.0) floor(x + 0.5) else 0.0 - floor(0.5 - x)
 
-def evalQmat(nv: NeuralView, qm: QuantMatOff, xQ: Ptr, xScale: Float, rows: Int, cols: Int, out: Ptr): Void = {
+def evalQmat(nv: NeuralView, qm: QuantMatOff, xQ: local Ptr, xScale: Float, rows: Int, cols: Int, out: local Ptr): Void = {
     let wPtr = ptrOffset(nv.blob, qm.wOff);
     let scPtr = ptrOffset(nv.blob, qm.scOff);
     let biasPtr = if (qm.hasBias) Some(ptrOffset(nv.blob, qm.biasOff)) else None;
     c_int8_matvec(wPtr, scPtr, biasPtr, xQ, xScale, rows, cols, out)
 }
 
-def evalQmatBatch(nv: NeuralView, qm: QuantMatOff, xQBatch: Ptr, xScales: Ptr, batch: Int, rows: Int, cols: Int, outBatch: Ptr): Void = {
+def evalQmatBatch(nv: NeuralView, qm: QuantMatOff, xQBatch: local Ptr, xScales: local Ptr, batch: Int, rows: Int, cols: Int, outBatch: local Ptr): Void = {
     let wPtr = ptrOffset(nv.blob, qm.wOff);
     let scPtr = ptrOffset(nv.blob, qm.scOff);
     let biasPtr = if (qm.hasBias) Some(ptrOffset(nv.blob, qm.biasOff)) else None;
@@ -713,14 +731,20 @@ def embRow(nv: NeuralView, tok: Int): (Ptr, Float, Float) = {
     (wPtr, sc, ub)
 }
 
-def evalVocabScores(nv: NeuralView, state: RwkvState, count: Int): Ptr = {
-    let r = nv.offs.summary.rank;
-    let scores = nv.offs.scratch.vocabScores;
+def withVocabScores(nv: NeuralView, state: RwkvState, count: Int, f: (local Ptr) ->[local] r): r = {
+    let rank = nv.offs.summary.rank;
+    let sc = nv.offs.scratch;
     let embW = ptrOffset(nv.blob, nv.offs.embWOff);
     let embSc = ptrOffset(nv.blob, nv.offs.embScOff);
     let uniB = ptrOffset(nv.blob, nv.offs.uniBiasOff);
-    c_int8_matvec(embW, embSc, Some(uniB), state.p1Q, cellGet(state.p1Scale), count, r, scores);
-    scores
+    sys.ffi.withForeign(sc.slab, (sb) -> {
+        let scores = sys.ffi.offset(sb, sc.vocabScoresOff);
+        sys.ffi.withForeign(state.slab, (stBase) -> {
+            let p1Q = sys.ffi.offset(stBase, state.p1QOff);
+            c_int8_matvec(embW, embSc, Some(uniB), p1Q, cellGet(state.p1Scale), count, rank, scores)
+        });
+        f(scores)
+    })
 }
 
 def stepLayerHeads(
@@ -728,15 +752,16 @@ def stepLayerHeads(
     loff: LayerOffsets,
     d: Int,
     h: Int,
-    proj6d: Ptr,
-    stLayer: Ptr,
-    yTm: Ptr,
+    proj6d: local Ptr,
+    stLayer: local Ptr,
+    yTm: local Ptr,
+    sb: local Ptr,
 ): Void = {
     let hd = headDim();
     let sc = nv.offs.scratch;
-    let kHat = sc.kHat;
-    let wDec = sc.wDec;
-    let rVec = sc.rVec;
+    let kHat = sys.ffi.offset(sb, sc.kHatOff);
+    let wDec = sys.ffi.offset(sb, sc.wDecOff);
+    let rVec = sys.ffi.offset(sb, sc.rVecOff);
     let zero32 = floatToF32(0.0);
     let one32 = floatToF32(1.0);
     let eps32 = floatToF32(0.00000001);
@@ -1008,14 +1033,22 @@ pub def neuralStepTokenHeads(nv: NeuralView, tok: Int, state: RwkvState, compute
     let ffn = s.ffnDim;
 
     let sc = nv.offs.scratch;
-    let x = sc.x;
-    let u = sc.u;
-    let sShift = sc.sShift;
-    let qBuf = sc.qBuf;
-    let proj6d = sc.proj6d;
-    let yTm = sc.yTm;
-    let tmpD = sc.tmpD;
-    let ffnBuf = sc.ffnBuf;
+    sys.ffi.withForeign(sc.slab, (sb) ->
+    sys.ffi.withForeign(state.slab, (stBase) -> {
+    let x = sys.ffi.offset(sb, sc.xOff);
+    let u = sys.ffi.offset(sb, sc.uOff);
+    let sShift = sys.ffi.offset(sb, sc.sShiftOff);
+    let qBuf = sys.ffi.offset(sb, sc.qBufOff);
+    let proj6d = sys.ffi.offset(sb, sc.proj6dOff);
+    let yTm = sys.ffi.offset(sb, sc.yTmOff);
+    let tmpD = sys.ffi.offset(sb, sc.tmpDOff);
+    let ffnBuf = sys.ffi.offset(sb, sc.ffnBufOff);
+    let p1Fp = sys.ffi.offset(sb, sc.p1FpOff);
+    let workMat = sys.ffi.offset(sb, sc.layerMatF32Off);
+    let prevTm = sys.ffi.offset(stBase, state.prevTmOff);
+    let prevCm = sys.ffi.offset(stBase, state.prevCmOff);
+    let p1Q = sys.ffi.offset(stBase, state.p1QOff);
+    let mtpH = sys.ffi.offset(stBase, state.mtpHOff);
 
     // 1. Factorized input embedding -> x[..d]
     let safeTok = if (tok >= 0 && tok < s.vocabSize) tok else tokUnk();
@@ -1043,21 +1076,20 @@ pub def neuralStepTokenHeads(nv: NeuralView, tok: Int, state: RwkvState, compute
             let iv = cellGet(i1);
             let off4 = iv * 4;
             let uv = ptrReadF32Le(u, off4);
-            let pv = ptrReadF32Le(state.prevTm, prevTmBase + off4);
+            let pv = ptrReadF32Le(prevTm, prevTmBase + off4);
             let mu = ptrReadF32Le(nv.blob, loff.muTmOff + off4);
             ptrWriteF32Le(sShift, off4, uv + mu * (pv - uv));
-            ptrWriteF32Le(state.prevTm, prevTmBase + off4, uv);
+            ptrWriteF32Le(prevTm, prevTmBase + off4, uv);
             cellSet(i1, iv + 1)
         };
 
         let tmSc = c_quantize_act_i8(sShift, d, qBuf);
         evalQmat(nv, loff.tmProj, qBuf, tmSc, 6 * d, d, proj6d);
 
-        let stLQ = ptrOffset(state.matState, li * layerStateStride);
-        let stLSc = ptrOffset(state.matState, state.matStateLen + (li * layerStateStride / headDim()) * 2);
-        let workMat = sc.layerMatF32;
+        let stLQ = sys.ffi.offset(stBase, li * layerStateStride);
+        let stLSc = sys.ffi.offset(stBase, state.matStateLen + (li * layerStateStride / headDim()) * 2);
         c_row_i8_to_f32(stLQ, stLSc, workMat, layerStateStride);
-        stepLayerHeads(nv, loff, d, h, proj6d, workMat, yTm);
+        stepLayerHeads(nv, loff, d, h, proj6d, workMat, yTm, sb);
         c_f32_to_row_i8(workMat, stLQ, stLSc, layerStateStride);
 
         let ySc = c_quantize_act_i8(yTm, d, qBuf);
@@ -1077,10 +1109,10 @@ pub def neuralStepTokenHeads(nv: NeuralView, tok: Int, state: RwkvState, compute
             let iv = cellGet(i3);
             let off4 = iv * 4;
             let uv = ptrReadF32Le(u, off4);
-            let pv = ptrReadF32Le(state.prevCm, prevCmBase + off4);
+            let pv = ptrReadF32Le(prevCm, prevCmBase + off4);
             let mu = ptrReadF32Le(nv.blob, loff.muCmOff + off4);
             ptrWriteF32Le(sShift, off4, uv + mu * (pv - uv));
-            ptrWriteF32Le(state.prevCm, prevCmBase + off4, uv);
+            ptrWriteF32Le(prevCm, prevCmBase + off4, uv);
             cellSet(i3, iv + 1)
         };
 
@@ -1110,14 +1142,14 @@ pub def neuralStepTokenHeads(nv: NeuralView, tok: Int, state: RwkvState, compute
     c_rms_norm(x, ptrOffset(nv.blob, nv.offs.lnOutOff), u, d);
     let hSc = c_quantize_act_i8(u, d, qBuf);
 
-    let p1Fp = sc.p1Fp;
     evalQmat(nv, nv.offs.wDn, qBuf, hSc, r, d, p1Fp);
-    let p1Scale = c_quantize_act_i8(p1Fp, r, state.p1Q);
+    let p1Scale = c_quantize_act_i8(p1Fp, r, p1Q);
     cellSet(state.p1Scale, p1Scale);
 
     if (computeMtp) {
-        evalQmat(nv, nv.offs.wMtpH, qBuf, hSc, r, d, state.mtpH)
+        evalQmat(nv, nv.offs.wMtpH, qBuf, hSc, r, d, mtpH)
     }
+    }))
 }
 
 def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bStart: Int, bCount: Int): Void = {
@@ -1128,16 +1160,18 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
     let ffn = s.ffnDim;
 
     let sc = nv.offs.scratch;
-    let x = sc.x;
-    let u = sc.u;
-    let sShift = sc.sShift;
-    let qBuf = sc.qBuf;
-    let qScales = sc.qScales;
-    let proj6d = sc.proj6d;
-    let yTm = sc.yTm;
-    let tmpD = sc.tmpD;
-    let ffnBuf = sc.ffnBuf;
-    let p1Fp = sc.p1Fp;
+    sys.ffi.withForeign(sc.slab, (sb) -> {
+    let x = sys.ffi.offset(sb, sc.xOff);
+    let u = sys.ffi.offset(sb, sc.uOff);
+    let sShift = sys.ffi.offset(sb, sc.sShiftOff);
+    let qBuf = sys.ffi.offset(sb, sc.qBufOff);
+    let qScales = sys.ffi.offset(sb, sc.qScalesOff);
+    let proj6d = sys.ffi.offset(sb, sc.proj6dOff);
+    let yTm = sys.ffi.offset(sb, sc.yTmOff);
+    let tmpD = sys.ffi.offset(sb, sc.tmpDOff);
+    let ffnBuf = sys.ffi.offset(sb, sc.ffnBufOff);
+    let p1Fp = sys.ffi.offset(sb, sc.p1FpOff);
+    let workMat = sys.ffi.offset(sb, sc.layerMatF32Off);
 
     let dummy = (0, rwkvStateEmpty(), false);
 
@@ -1174,22 +1208,25 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
         while (cellGet(b1) < bCount) {
             let bi = cellGet(b1);
             let (_, st, _) = vecGetOr(items, bStart + bi, dummy);
-            let xB = ptrOffset(x, bi * d * 4);
-            let uB = ptrOffset(u, bi * d * 4);
-            let sShiftB = ptrOffset(sShift, bi * d * 4);
+            let xB = sys.ffi.offset(x, bi * d * 4);
+            let uB = sys.ffi.offset(u, bi * d * 4);
+            let sShiftB = sys.ffi.offset(sShift, bi * d * 4);
             c_rms_norm(xB, ln1Ptr, uB, d);
-            let i1 = cellNew(0);
-            while (cellGet(i1) < d) {
-                let iv = cellGet(i1);
-                let off4 = iv * 4;
-                let uv = ptrReadF32Le(uB, off4);
-                let pv = ptrReadF32Le(st.prevTm, prevBase + off4);
-                let mu = ptrReadF32Le(nv.blob, loff.muTmOff + off4);
-                ptrWriteF32Le(sShiftB, off4, uv + mu * (pv - uv));
-                ptrWriteF32Le(st.prevTm, prevBase + off4, uv);
-                cellSet(i1, iv + 1)
-            };
-            let tmSc = c_quantize_act_i8(sShiftB, d, ptrOffset(qBuf, bi * d));
+            sys.ffi.withForeign(st.slab, (stBase) -> {
+                let stPrevTm = sys.ffi.offset(stBase, st.prevTmOff);
+                let i1 = cellNew(0);
+                while (cellGet(i1) < d) {
+                    let iv = cellGet(i1);
+                    let off4 = iv * 4;
+                    let uv = ptrReadF32Le(uB, off4);
+                    let pv = ptrReadF32Le(stPrevTm, prevBase + off4);
+                    let mu = ptrReadF32Le(nv.blob, loff.muTmOff + off4);
+                    ptrWriteF32Le(sShiftB, off4, uv + mu * (pv - uv));
+                    ptrWriteF32Le(stPrevTm, prevBase + off4, uv);
+                    cellSet(i1, iv + 1)
+                }
+            });
+            let tmSc = c_quantize_act_i8(sShiftB, d, sys.ffi.offset(qBuf, bi * d));
             ptrWriteF32Le(qScales, bi * 4, tmSc);
             cellSet(b1, bi + 1)
         };
@@ -1199,15 +1236,16 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
         while (cellGet(b2) < bCount) {
             let bi = cellGet(b2);
             let (_, st, _) = vecGetOr(items, bStart + bi, dummy);
-            let projB = ptrOffset(proj6d, bi * 6 * d * 4);
-            let yTmB = ptrOffset(yTm, bi * d * 4);
-            let stLQ = ptrOffset(st.matState, li * layerStateStride);
-            let stLSc = ptrOffset(st.matState, st.matStateLen + (li * layerStateStride / headDim()) * 2);
-            let workMat = sc.layerMatF32;
-            c_row_i8_to_f32(stLQ, stLSc, workMat, layerStateStride);
-            stepLayerHeads(nv, loff, d, h, projB, workMat, yTmB);
-            c_f32_to_row_i8(workMat, stLQ, stLSc, layerStateStride);
-            let ySc = c_quantize_act_i8(yTmB, d, ptrOffset(qBuf, bi * d));
+            let projB = sys.ffi.offset(proj6d, bi * 6 * d * 4);
+            let yTmB = sys.ffi.offset(yTm, bi * d * 4);
+            sys.ffi.withForeign(st.slab, (stBase) -> {
+                let stLQ = sys.ffi.offset(stBase, li * layerStateStride);
+                let stLSc = sys.ffi.offset(stBase, st.matStateLen + (li * layerStateStride / headDim()) * 2);
+                c_row_i8_to_f32(stLQ, stLSc, workMat, layerStateStride);
+                stepLayerHeads(nv, loff, d, h, projB, workMat, yTmB, sb);
+                c_f32_to_row_i8(workMat, stLQ, stLSc, layerStateStride)
+            });
+            let ySc = c_quantize_act_i8(yTmB, d, sys.ffi.offset(qBuf, bi * d));
             ptrWriteF32Le(qScales, bi * 4, ySc);
             cellSet(b2, bi + 1)
         };
@@ -1226,22 +1264,25 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
         while (cellGet(b3) < bCount) {
             let bi = cellGet(b3);
             let (_, st, _) = vecGetOr(items, bStart + bi, dummy);
-            let xB = ptrOffset(x, bi * d * 4);
-            let uB = ptrOffset(u, bi * d * 4);
-            let sShiftB = ptrOffset(sShift, bi * d * 4);
+            let xB = sys.ffi.offset(x, bi * d * 4);
+            let uB = sys.ffi.offset(u, bi * d * 4);
+            let sShiftB = sys.ffi.offset(sShift, bi * d * 4);
             c_rms_norm(xB, ln2Ptr, uB, d);
-            let i3 = cellNew(0);
-            while (cellGet(i3) < d) {
-                let iv = cellGet(i3);
-                let off4 = iv * 4;
-                let uv = ptrReadF32Le(uB, off4);
-                let pv = ptrReadF32Le(st.prevCm, prevBase + off4);
-                let mu = ptrReadF32Le(nv.blob, loff.muCmOff + off4);
-                ptrWriteF32Le(sShiftB, off4, uv + mu * (pv - uv));
-                ptrWriteF32Le(st.prevCm, prevBase + off4, uv);
-                cellSet(i3, iv + 1)
-            };
-            let cmSc = c_quantize_act_i8(sShiftB, d, ptrOffset(qBuf, bi * d));
+            sys.ffi.withForeign(st.slab, (stBase) -> {
+                let stPrevCm = sys.ffi.offset(stBase, st.prevCmOff);
+                let i3 = cellNew(0);
+                while (cellGet(i3) < d) {
+                    let iv = cellGet(i3);
+                    let off4 = iv * 4;
+                    let uv = ptrReadF32Le(uB, off4);
+                    let pv = ptrReadF32Le(stPrevCm, prevBase + off4);
+                    let mu = ptrReadF32Le(nv.blob, loff.muCmOff + off4);
+                    ptrWriteF32Le(sShiftB, off4, uv + mu * (pv - uv));
+                    ptrWriteF32Le(stPrevCm, prevBase + off4, uv);
+                    cellSet(i3, iv + 1)
+                }
+            });
+            let cmSc = c_quantize_act_i8(sShiftB, d, sys.ffi.offset(qBuf, bi * d));
             ptrWriteF32Le(qScales, bi * 4, cmSc);
             cellSet(b3, bi + 1)
         };
@@ -1250,7 +1291,7 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
         let b4 = cellNew(0);
         while (cellGet(b4) < bCount) {
             let bi = cellGet(b4);
-            let ffnB = ptrOffset(ffnBuf, bi * ffn * 4);
+            let ffnB = sys.ffi.offset(ffnBuf, bi * ffn * 4);
             let i4 = cellNew(0);
             while (cellGet(i4) < ffn) {
                 let off4 = cellGet(i4) * 4;
@@ -1259,7 +1300,7 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
                 ptrWriteF32Le(ffnB, off4, rv * rv);
                 cellSet(i4, cellGet(i4) + 1)
             };
-            let ffnSc = c_quantize_act_i8(ffnB, ffn, ptrOffset(qBuf, bi * ffn));
+            let ffnSc = c_quantize_act_i8(ffnB, ffn, sys.ffi.offset(qBuf, bi * ffn));
             ptrWriteF32Le(qScales, bi * 4, ffnSc);
             cellSet(b4, bi + 1)
         };
@@ -1283,10 +1324,10 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
         let bi = cellGet(b5);
         let (_, _, computeMtp) = vecGetOr(items, bStart + bi, dummy);
         if (computeMtp) cellSet(mtpCount, cellGet(mtpCount) + 1);
-        let xB = ptrOffset(x, bi * d * 4);
-        let uB = ptrOffset(u, bi * d * 4);
+        let xB = sys.ffi.offset(x, bi * d * 4);
+        let uB = sys.ffi.offset(u, bi * d * 4);
         c_rms_norm(xB, lnOutPtr, uB, d);
-        let hSc = c_quantize_act_i8(uB, d, ptrOffset(qBuf, bi * d));
+        let hSc = c_quantize_act_i8(uB, d, sys.ffi.offset(qBuf, bi * d));
         ptrWriteF32Le(qScales, bi * 4, hSc);
         cellSet(b5, bi + 1)
     };
@@ -1296,7 +1337,9 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
     while (cellGet(b6) < bCount) {
         let bi = cellGet(b6);
         let (_, st, _) = vecGetOr(items, bStart + bi, dummy);
-        let p1Scale = c_quantize_act_i8(ptrOffset(p1Fp, bi * r * 4), r, st.p1Q);
+        let p1Scale = sys.ffi.withForeign(st.slab, (stBase) ->
+            c_quantize_act_i8(sys.ffi.offset(p1Fp, bi * r * 4), r, sys.ffi.offset(stBase, st.p1QOff))
+        );
         cellSet(st.p1Scale, p1Scale);
         cellSet(b6, bi + 1)
     };
@@ -1309,7 +1352,9 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
             let bi = cellGet(b7);
             let (_, st, computeMtp) = vecGetOr(items, bStart + bi, dummy);
             if (computeMtp) {
-                ptrCopyBytes(st.mtpH, 0, p1Fp, bi * r * 4, r * 4)
+                sys.ffi.withForeign(st.slab, (stBase) ->
+                    ptrCopyBytes(sys.ffi.offset(stBase, st.mtpHOff), 0, p1Fp, bi * r * 4, r * 4)
+                )
             };
             cellSet(b7, bi + 1)
         }
@@ -1319,11 +1364,14 @@ def stepTokensBatchChunk(nv: NeuralView, items: Vec (Int, RwkvState, Bool), bSta
             let bi = cellGet(b7);
             let (_, st, computeMtp) = vecGetOr(items, bStart + bi, dummy);
             if (computeMtp) {
-                evalQmat(nv, nv.offs.wMtpH, ptrOffset(qBuf, bi * d), ptrReadF32Le(qScales, bi * 4), r, d, st.mtpH)
+                sys.ffi.withForeign(st.slab, (stBase) ->
+                    evalQmat(nv, nv.offs.wMtpH, sys.ffi.offset(qBuf, bi * d), ptrReadF32Le(qScales, bi * 4), r, d, sys.ffi.offset(stBase, st.mtpHOff))
+                )
             };
             cellSet(b7, bi + 1)
         }
     }
+    })
 }
 
 pub def neuralStepTokensBatch(nv: NeuralView, items: Vec (Int, RwkvState, Bool)): Void = {
@@ -1353,7 +1401,9 @@ pub def neuralStepTokensBatch(nv: NeuralView, items: Vec (Int, RwkvState, Bool))
 pub def neuralScoreNextToken(nv: NeuralView, state: RwkvState, tok: Int): Float = {
     let safeTok = if (tok >= 0 && tok < nv.offs.summary.vocabSize) tok else tokUnk();
     let (eRow, eSc, ub) = embRow(nv, safeTok);
-    c_int8_dot_row(eRow, eSc, state.p1Q, cellGet(state.p1Scale), nv.offs.summary.rank) + ub
+    sys.ffi.withForeign(state.slab, (stBase) ->
+        c_int8_dot_row(eRow, eSc, sys.ffi.offset(stBase, state.p1QOff), cellGet(state.p1Scale), nv.offs.summary.rank) + ub
+    )
 }
 
 pub def neuralScoreNextChar(nv: NeuralView, state: RwkvState, cp: Int): Float =
@@ -1458,19 +1508,20 @@ pub def neuralScoreAndStepLatin(
 
 pub def neuralEvalNextCharCalibration(nv: NeuralView, state: RwkvState, cp: Int): (Float, Float) = {
     let v = nv.offs.summary.vocabSize;
-    let scores = evalVocabScores(nv, state, v);
-    let maxS = cellNew(negInf()); let i = cellNew(0);
-    while (cellGet(i) < v) {
-        let sc = ptrReadF32Le(scores, cellGet(i) * 4);
-        if (sc > cellGet(maxS)) cellSet(maxS, sc);
-        cellSet(i, cellGet(i) + 1)
-    };
-    let top = cellGet(maxS); let sumExp = cellNew(0.0); let j = cellNew(0);
-    while (cellGet(j) < v) {
-        cellSet(sumExp, cellGet(sumExp) + exp(ptrReadF32Le(scores, cellGet(j) * 4) - top));
-        cellSet(j, cellGet(j) + 1)
-    };
-    (ptrReadF32Le(scores, neuralCharToToken(nv, cp) * 4), top + log(cellGet(sumExp)))
+    withVocabScores(nv, state, v, (scores) -> {
+        let maxS = cellNew(negInf()); let i = cellNew(0);
+        while (cellGet(i) < v) {
+            let sc = ptrReadF32Le(scores, cellGet(i) * 4);
+            if (sc > cellGet(maxS)) cellSet(maxS, sc);
+            cellSet(i, cellGet(i) + 1)
+        };
+        let top = cellGet(maxS); let sumExp = cellNew(0.0); let j = cellNew(0);
+        while (cellGet(j) < v) {
+            cellSet(sumExp, cellGet(sumExp) + exp(ptrReadF32Le(scores, cellGet(j) * 4) - top));
+            cellSet(j, cellGet(j) + 1)
+        };
+        (ptrReadF32Le(scores, neuralCharToToken(nv, cp) * 4), top + log(cellGet(sumExp)))
+    })
 }
 
 pub def neuralTopNextChars(nv: NeuralView, state: RwkvState, topK: Int): Vec (Int, Float) = {
@@ -1478,40 +1529,41 @@ pub def neuralTopNextChars(nv: NeuralView, state: RwkvState, topK: Int): Vec (In
     let out: Vec (Int, Float) = vecNew();
     if (topK <= 0 || vCjk <= 2) out
     else {
-        let scores = evalVocabScores(nv, state, vCjk);
-        let k = minInt(topK, vCjk - 2);
-        let floorVal = cellNew(negInf());
-        let tok = cellNew(2);
-        while (cellGet(tok) < vCjk) {
-            let t = cellGet(tok);
-            let lp = ptrReadF32Le(scores, t * 4);
-            let ch = arrayGet(nv.offs.tokToChar, t);
-            if (ch != 0 && !(vecLen(out) == k && lp <= cellGet(floorVal))) {
-                // Insert sorted descending
-                vecPush(out, (ch, lp));
-                let pos = cellNew(vecLen(out) - 1);
-                while (cellGet(pos) > 0) {
-                    let p = cellGet(pos);
-                    let (prevCh, prevLp) = vecGetOr(out, p - 1, (0, negInf()));
-                    if (prevLp < lp) {
-                        vecSet(out, p, (prevCh, prevLp));
-                        vecSet(out, p - 1, (ch, lp));
-                        cellSet(pos, p - 1)
-                    } else {
-                        cellSet(pos, 0)
+        withVocabScores(nv, state, vCjk, (scores) -> {
+            let k = minInt(topK, vCjk - 2);
+            let floorVal = cellNew(negInf());
+            let tok = cellNew(2);
+            while (cellGet(tok) < vCjk) {
+                let t = cellGet(tok);
+                let lp = ptrReadF32Le(scores, t * 4);
+                let ch = arrayGet(nv.offs.tokToChar, t);
+                if (ch != 0 && !(vecLen(out) == k && lp <= cellGet(floorVal))) {
+                    // Insert sorted descending
+                    vecPush(out, (ch, lp));
+                    let pos = cellNew(vecLen(out) - 1);
+                    while (cellGet(pos) > 0) {
+                        let p = cellGet(pos);
+                        let (prevCh, prevLp) = vecGetOr(out, p - 1, (0, negInf()));
+                        if (prevLp < lp) {
+                            vecSet(out, p, (prevCh, prevLp));
+                            vecSet(out, p - 1, (ch, lp));
+                            cellSet(pos, p - 1)
+                        } else {
+                            cellSet(pos, 0)
+                        }
+                    };
+                    if (vecLen(out) > k) {
+                        let _ = vecPop(out);
+                        ()
+                    };
+                    if (vecLen(out) == k) {
+                        let (_, lastLp) = vecGetOr(out, k - 1, (0, negInf()));
+                        cellSet(floorVal, lastLp)
                     }
                 };
-                if (vecLen(out) > k) {
-                    let _ = vecPop(out);
-                    ()
-                };
-                if (vecLen(out) == k) {
-                    let (_, lastLp) = vecGetOr(out, k - 1, (0, negInf()));
-                    cellSet(floorVal, lastLp)
-                }
-            };
-            cellSet(tok, t + 1)
-        };
+                cellSet(tok, t + 1)
+            }
+        });
         out
     }
 }
@@ -1524,40 +1576,41 @@ pub def neuralProjectFirstKeyPriors(
     let vCjk = minInt(minInt(nv.offs.asciiTrie.extBaseId, nv.offs.summary.vocabSize), vecLen(tokKeyMasks));
     if (vCjk <= 4) None
     else {
-        let scores = evalVocabScores(nv, state, vCjk);
-        let k = minInt(48, vCjk - 2);
         let best: Vec (Int, Float) = vecNew();
-        let floorVal = cellNew(negInf());
-        let tok = cellNew(2);
-        while (cellGet(tok) < vCjk) {
-            let t = cellGet(tok);
-            let mask = vecGetOr(tokKeyMasks, t, 0);
-            let lp = ptrReadF32Le(scores, t * 4);
-            if (mask != 0 && !(vecLen(best) == k && lp <= cellGet(floorVal))) {
-                vecPush(best, (t, lp));
-                let pos = cellNew(vecLen(best) - 1);
-                while (cellGet(pos) > 0) {
-                    let p = cellGet(pos);
-                    let (prevT, prevLp) = vecGetOr(best, p - 1, (0, negInf()));
-                    if (prevLp < lp) {
-                        vecSet(best, p, (prevT, prevLp));
-                        vecSet(best, p - 1, (t, lp));
-                        cellSet(pos, p - 1)
-                    } else {
-                        cellSet(pos, 0)
+        withVocabScores(nv, state, vCjk, (scores) -> {
+            let k = minInt(48, vCjk - 2);
+            let floorVal = cellNew(negInf());
+            let tok = cellNew(2);
+            while (cellGet(tok) < vCjk) {
+                let t = cellGet(tok);
+                let mask = vecGetOr(tokKeyMasks, t, 0);
+                let lp = ptrReadF32Le(scores, t * 4);
+                if (mask != 0 && !(vecLen(best) == k && lp <= cellGet(floorVal))) {
+                    vecPush(best, (t, lp));
+                    let pos = cellNew(vecLen(best) - 1);
+                    while (cellGet(pos) > 0) {
+                        let p = cellGet(pos);
+                        let (prevT, prevLp) = vecGetOr(best, p - 1, (0, negInf()));
+                        if (prevLp < lp) {
+                            vecSet(best, p, (prevT, prevLp));
+                            vecSet(best, p - 1, (t, lp));
+                            cellSet(pos, p - 1)
+                        } else {
+                            cellSet(pos, 0)
+                        }
+                    };
+                    if (vecLen(best) > k) {
+                        let _ = vecPop(best);
+                        ()
+                    };
+                    if (vecLen(best) == k) {
+                        let (_, lastLp) = vecGetOr(best, k - 1, (0, negInf()));
+                        cellSet(floorVal, lastLp)
                     }
                 };
-                if (vecLen(best) > k) {
-                    let _ = vecPop(best);
-                    ()
-                };
-                if (vecLen(best) == k) {
-                    let (_, lastLp) = vecGetOr(best, k - 1, (0, negInf()));
-                    cellSet(floorVal, lastLp)
-                }
-            };
-            cellSet(tok, t + 1)
-        };
+                cellSet(tok, t + 1)
+            }
+        });
         if (vecLen(best) == 0) None
         else {
             let mass = arrayNew(26, 0.0);
@@ -1671,25 +1724,30 @@ pub def neuralIsolatedPhraseCohesion(
     }
 }
 
-pub def neuralPrepareMtp2Vec(nv: NeuralView, state: RwkvState, c1: Int, p2Q: Ptr): Float = {
+pub def neuralPrepareMtp2Vec(nv: NeuralView, state: RwkvState, c1: Int, p2Q: local Ptr): Float = {
     let r = nv.offs.summary.rank;
     let tok1 = neuralCharToToken(nv, c1);
     let (e1Row, e1Sc, _) = embRow(nv, tok1);
     let sc = nv.offs.scratch;
-    let e1Q = sc.mtpE1Q;
-    ptrCopyBytes(e1Q, 0, e1Row, 0, r);
-    let c1Contrib = sc.mtpC1Contrib;
-    evalQmat(nv, nv.offs.wMtpC1, e1Q, e1Sc, r, r, c1Contrib);
-    let k = cellNew(0);
-    while (cellGet(k) < r) {
-        let off4 = cellGet(k) * 4;
-        ptrWriteF32Le(c1Contrib, off4, ptrReadF32Le(c1Contrib, off4) + ptrReadF32Le(state.mtpH, off4));
-        cellSet(k, cellGet(k) + 1)
-    };
-    c_quantize_act_i8(c1Contrib, r, p2Q)
+    sys.ffi.withForeign(sc.slab, (sb) ->
+        sys.ffi.withForeign(state.slab, (stBase) -> {
+            let e1Q = sys.ffi.offset(sb, sc.mtpE1QOff);
+            ptrCopyBytes(e1Q, 0, e1Row, 0, r);
+            let c1Contrib = sys.ffi.offset(sb, sc.mtpC1ContribOff);
+            evalQmat(nv, nv.offs.wMtpC1, e1Q, e1Sc, r, r, c1Contrib);
+            let mtpH = sys.ffi.offset(stBase, state.mtpHOff);
+            let k = cellNew(0);
+            while (cellGet(k) < r) {
+                let off4 = cellGet(k) * 4;
+                ptrWriteF32Le(c1Contrib, off4, ptrReadF32Le(c1Contrib, off4) + ptrReadF32Le(mtpH, off4));
+                cellSet(k, cellGet(k) + 1)
+            };
+            c_quantize_act_i8(c1Contrib, r, p2Q)
+        })
+    )
 }
 
-pub def neuralScoreMtp2Char(nv: NeuralView, p2Q: Ptr, p2Scale: Float, c2: Int): Float = {
+pub def neuralScoreMtp2Char(nv: NeuralView, p2Q: local Ptr, p2Scale: Float, c2: Int): Float = {
     let r = nv.offs.summary.rank;
     let tok2 = neuralCharToToken(nv, c2);
     let (e2Row, e2Sc, ub2) = embRow(nv, tok2);
@@ -1705,9 +1763,12 @@ pub def neuralScorePhraseFast(nv: NeuralView, state: RwkvState, text: String): F
         if (p1 >= slen) lp1
         else {
             let (c2, p2) = utf8Next(text, p1);
-            let p2Q = nv.offs.scratch.mtpP2Q;
-            let p2Sc = neuralPrepareMtp2Vec(nv, state, c1, p2Q);
-            let lp2 = neuralScoreMtp2Char(nv, p2Q, p2Sc, c2);
+            let sc = nv.offs.scratch;
+            let lp2 = sys.ffi.withForeign(sc.slab, (sb) -> {
+                let p2Q = sys.ffi.offset(sb, sc.mtpP2QOff);
+                let p2Sc = neuralPrepareMtp2Vec(nv, state, c1, p2Q);
+                neuralScoreMtp2Char(nv, p2Q, p2Sc, c2)
+            });
             let sumLp = cellNew(lp1 + lp2);
             let count = cellNew(2);
             let pos = cellNew(p2);

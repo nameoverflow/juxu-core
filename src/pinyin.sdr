@@ -12,6 +12,7 @@ use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapEntries}
 use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{strStartsWith, strEndsWith, strHash, floatToHex16}
 use std.math.{log, floor}
+use sys.ffi
 use util.{
     clampFloat, clampInt, maxInt, minInt, maxFloat, minFloat, negInf,
     utf8Next, bufPushCodepoint, codepointToString, utf8CharCount, utf8ToCodepoints,
@@ -52,7 +53,7 @@ use user_data as ud
 use neural.{
     NeuralView, RwkvState,
     tokUnk, tokPeriod,
-    rwkvStateEmpty, rwkvStateClone,
+    rwkvStateEmpty, rwkvStateClone, rwkvStateP1QByteAt,
     neuralCharToToken, neuralStepToken, neuralStepTokensBatch,
     neuralScoreNextToken, neuralEstimateLatinLogp, neuralScoreAndStepLatin,
     neuralPrepareMtp2Vec, neuralScoreMtp2Char,
@@ -2147,7 +2148,7 @@ def extendPinyinLayer(
                 Some(nv) -> {
                     let beamFloor = if (vecLen(nextPaths) >= beamWidth()) vecGetOr(nextPaths, vecLen(nextPaths) - 1, dummyPath()).score else negInf();
                     let rescues: Vec RescueCand = vecWithCap(12);
-                    let p2Q = ptrAllocBytes(512);
+                    sys.ffi.withStack(512, (p2Q) -> {
                     let takenE2 = cellNew(0); let i2 = cellNew(0);
                     while (cellGet(i2) < vecLen(endEdges) && cellGet(takenE2) < 3) {
                         let e2 = vecGetOr(endEdges, cellGet(i2), dummyLatticeEdge());
@@ -2232,7 +2233,8 @@ def extendPinyinLayer(
                             }
                         };
                         cellSet(i2, cellGet(i2) + 1)
-                    };
+                    }
+                    });
 
                     // Batch `c1` RWKV transitions across all rescued `(c1, c2)` pairs in a SINGLE weight pass
                     let dRescue = dummyRescueCand();
@@ -3034,7 +3036,7 @@ pub def pinyinStreamLiveStateCount(s: PinyinStream): Int =
 def computeInitSig(initialState: RwkvState): Int = {
     let scaleHash = strHash(floatToHex16(cellGet(initialState.p1Scale)));
     let b0 =
-        if (initialState.p1QLen > 0) ptrByteAt(initialState.p1Q, 0)
+        if (initialState.p1QLen > 0) rwkvStateP1QByteAt(initialState, 0)
         else 0;
     scaleHash ^ (b0 << 16)
 }

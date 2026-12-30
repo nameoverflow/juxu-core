@@ -14,7 +14,8 @@ use std.str.{intToStr, i64ToStr, parseInt64, parseFloat}
 use std.math.{exp, log, pow}
 use std.bits.{popCount64}
 use util.{utf8ToCodepoints, clampFloat, minInt, maxFloat, fmtFloat, vecSortBy}
-use neural.{NeuralView, RwkvState, neuralCharToToken, neuralStepToken}
+use sys.ffi
+use neural.{NeuralView, RwkvState, neuralCharToToken, neuralStepToken, rwkvStateWithP1Q}
 
 def contextMask(): Int64 = (1 << 48) - 1
 def mask16(): Int64 = 65535
@@ -101,15 +102,16 @@ pub data StateSig { MkStateSig { lo: Int64, hi: Int64 } }
 pub def stateSigZero(): StateSig = MkStateSig { lo: 0, hi: 0 }
 pub def stateSigDistance(a: StateSig, b: StateSig): Int = popCount64(a.lo ^ b.lo) + popCount64(a.hi ^ b.hi)
 
-pub def stateSignature(state: RwkvState): StateSig = {
-    let lo = cellNew(0); let hi = cellNew(0); let n = minInt(128, state.p1QLen); let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let idx = cellGet(i); let b = ptrByteAt(state.p1Q, idx);
-        if (b > 0 && b < 128) { if (idx < 64) cellSet(lo, cellGet(lo) | (1 << idx)) else cellSet(hi, cellGet(hi) | (1 << (idx - 64))) };
-        cellSet(i, idx + 1)
-    };
-    MkStateSig { lo: cellGet(lo), hi: cellGet(hi) }
-}
+pub def stateSignature(state: RwkvState): StateSig =
+    rwkvStateWithP1Q(state, (p1q) -> {
+        let lo = cellNew(0); let hi = cellNew(0); let n = minInt(128, state.p1QLen); let i = cellNew(0);
+        while (cellGet(i) < n) {
+            let idx = cellGet(i); let b = sys.ffi.byteAt(p1q, idx);
+            if (b > 0 && b < 128) { if (idx < 64) cellSet(lo, cellGet(lo) | (1 << idx)) else cellSet(hi, cellGet(hi) | (1 << (idx - 64))) };
+            cellSet(i, idx + 1)
+        };
+        MkStateSig { lo: cellGet(lo), hi: cellGet(hi) }
+    })
 
 def formatHexStateSig(sig: StateSig): String =
     if (sig.hi == 0) formatHexI64(sig.lo) else formatHexI64(sig.hi) + formatHexI64Padded16(sig.lo)

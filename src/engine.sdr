@@ -68,7 +68,7 @@ use typo.{
 }
 use neural.{
     NeuralView, MkNeuralView, RwkvState, NeuralContextTracker,
-    neuralOffsetsParse, rwkvStateEmpty, rwkvStateClone,
+    neuralOffsetsParse, rwkvStateEmpty, rwkvStateClone, emptyBufPtr,
     neuralCharToToken, neuralStepToken, neuralStepTokenHeads,
     neuralScoreNextChar, neuralTopNextChars, neuralProjectFirstKeyPriors,
     neuralScorePhraseFast,
@@ -187,7 +187,7 @@ def mkDecCand(text: String, code: PackedCode, comment: String, badge: Int, conf:
     MkDecodeCandidate { text: text, matchedCode: code, comment: comment, badge: badge, confidence: conf, isExact: isExact }
 
 def emptyEnDictView(): EnDictView =
-    MkEnDictView { mmap: None, ptr: ptrAllocBytes(1), byteLen: 0, entryCount: 0, entriesOff: 0, strOff: 0, t9Index: cellNew(None) }
+    MkEnDictView { mmap: None, ptr: emptyBufPtr(), byteLen: 0, entryCount: 0, entriesOff: 0, strOff: 0, t9Index: cellNew(None) }
 
 def strHasAsciiAlpha(s: String): Bool = {
     let n = strLen(s); let i = cellNew(0); let found = cellNew(false);

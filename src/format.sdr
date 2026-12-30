@@ -5,6 +5,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGetOr, vecSet}
 use std.map.{Map, mapNew, mapGet, mapInsert}
+use sys.ffi
 use util.{Mmap, mmapOpen, mmapClose}
 use util.{BytesView, MkBytesView, utf8Next, minInt, vecSortBy, vecStableSortBy, matchMagic8}
 use code.{PackedCode, MkPackedCode, packedEmpty, packedFromAscii, packedLen, packedPrefixRange, Stem2, MkStem2, stem2IsValid, composePhraseCode}
@@ -171,21 +172,21 @@ pub def hasPrefixOrExact(d: DictView, prefix: PackedCode, includeRare: Bool): Bo
 pub def validNextLettersMask(d: DictView, prefix: String, includeRare: Bool): Int = {
     let n = strLen(prefix);
     if (n <= 0 || n >= schemaMaxCodeLen(d.schemaId)) 67108863
-    else {
-        let buf = ptrAllocBytes(5); let k = cellNew(0);
-        while (cellGet(k) < n) { ptrSetByte(buf, cellGet(k), strByteAt(prefix, cellGet(k))); cellSet(k, cellGet(k) + 1) };
+    else sys.ffi.withStack(5, (buf) -> {
+        let k = cellNew(0);
+        while (cellGet(k) < n) { sys.ffi.setByte(buf, cellGet(k), strByteAt(prefix, cellGet(k))); cellSet(k, cellGet(k) + 1) };
         let letterLimit = if (schemaIsWubi(d.schemaId)) 25 else 26;
         let mask = cellNew(0); let idx = cellNew(0);
         while (cellGet(idx) < letterLimit) {
-            let li = cellGet(idx); ptrSetByte(buf, n, 97 + li);
-            match packedFromAscii(ptrSliceToString(buf, n + 1)) {
+            let li = cellGet(idx); sys.ffi.setByte(buf, n, 97 + li);
+            match packedFromAscii(sys.ffi.sliceToString(buf, n + 1)) {
                 Some(ext) if (hasPrefixOrExact(d, ext, includeRare)) -> cellSet(mask, cellGet(mask) | (1 << li)),
                 _ -> (),
             };
             cellSet(idx, li + 1)
         };
         cellGet(mask)
-    }
+    })
 }
 
 pub def bestContinuationPerLetter(d: DictView, prefix: String, includeRare: Bool): Vec (Option DictEntryRef) = {
@@ -194,45 +195,47 @@ pub def bestContinuationPerLetter(d: DictView, prefix: String, includeRare: Bool
     let n = strLen(prefix);
     if (n <= 0 || n >= schemaMaxCodeLen(d.schemaId)) out
     else {
-        let buf = ptrAllocBytes(5); let k = cellNew(0);
-        while (cellGet(k) < n) { ptrSetByte(buf, cellGet(k), strByteAt(prefix, cellGet(k))); cellSet(k, cellGet(k) + 1) };
-        let idx = cellNew(0);
-        while (cellGet(idx) < 26) {
-            let li = cellGet(idx); ptrSetByte(buf, n, 97 + li);
-            match packedFromAscii(ptrSliceToString(buf, n + 1)) {
-                None -> (),
-                Some(ext) -> {
-                    let (loCode, hiCode) = packedPrefixRange(ext); let bIdx = cellNew(lowerBoundBucket(d, loCode));
-                    let bestE: Cell (Option DictEntryRef) = cellNew(None); let scanned = cellNew(0); let stop = cellNew(false);
-                    while (cellGet(bIdx) < d.bucketCount && cellGet(scanned) < 24 && !cellGet(stop)) {
-                        let (c, start, count) = bucketAt(d, cellGet(bIdx));
-                        if (c.raw > hiCode.raw) cellSet(stop, true)
-                        else {
-                            cellSet(scanned, cellGet(scanned) + 1);
-                            let scanEnd = minInt(start + count, start + 2); let i = cellNew(start); let picked = cellNew(false);
-                            while (cellGet(i) < scanEnd && !cellGet(picked)) {
-                                match entryAt(d, cellGet(i), c) {
-                                    Some(e) if (includeRare || !dictEntryIsExtRare(e)) -> {
-                                        let replace = match cellGet(bestE) {
-                                            None -> true,
-                                            Some(prev) -> if (c.raw == ext.raw && prev.code.raw != ext.raw) true else if (c.raw != ext.raw && prev.code.raw == ext.raw) false else e.weight > prev.weight,
-                                        };
-                                        if (replace) cellSet(bestE, Some(e));
-                                        cellSet(picked, true)
-                                    },
-                                    _ -> (),
+        sys.ffi.withStack(5, (buf) -> {
+            let k = cellNew(0);
+            while (cellGet(k) < n) { sys.ffi.setByte(buf, cellGet(k), strByteAt(prefix, cellGet(k))); cellSet(k, cellGet(k) + 1) };
+            let idx = cellNew(0);
+            while (cellGet(idx) < 26) {
+                let li = cellGet(idx); sys.ffi.setByte(buf, n, 97 + li);
+                match packedFromAscii(sys.ffi.sliceToString(buf, n + 1)) {
+                    None -> (),
+                    Some(ext) -> {
+                        let (loCode, hiCode) = packedPrefixRange(ext); let bIdx = cellNew(lowerBoundBucket(d, loCode));
+                        let bestE: Cell (Option DictEntryRef) = cellNew(None); let scanned = cellNew(0); let stop = cellNew(false);
+                        while (cellGet(bIdx) < d.bucketCount && cellGet(scanned) < 24 && !cellGet(stop)) {
+                            let (c, start, count) = bucketAt(d, cellGet(bIdx));
+                            if (c.raw > hiCode.raw) cellSet(stop, true)
+                            else {
+                                cellSet(scanned, cellGet(scanned) + 1);
+                                let scanEnd = minInt(start + count, start + 2); let i = cellNew(start); let picked = cellNew(false);
+                                while (cellGet(i) < scanEnd && !cellGet(picked)) {
+                                    match entryAt(d, cellGet(i), c) {
+                                        Some(e) if (includeRare || !dictEntryIsExtRare(e)) -> {
+                                            let replace = match cellGet(bestE) {
+                                                None -> true,
+                                                Some(prev) -> if (c.raw == ext.raw && prev.code.raw != ext.raw) true else if (c.raw != ext.raw && prev.code.raw == ext.raw) false else e.weight > prev.weight,
+                                            };
+                                            if (replace) cellSet(bestE, Some(e));
+                                            cellSet(picked, true)
+                                        },
+                                        _ -> (),
+                                    };
+                                    cellSet(i, cellGet(i) + 1)
                                 };
-                                cellSet(i, cellGet(i) + 1)
-                            };
-                            match cellGet(bestE) { Some(x) if (x.code.raw == ext.raw && n == 3) -> cellSet(stop, true), _ -> () };
-                            cellSet(bIdx, cellGet(bIdx) + 1)
-                        }
-                    };
-                    vecSet(out, li, cellGet(bestE))
-                },
-            };
-            cellSet(idx, li + 1)
-        };
+                                match cellGet(bestE) { Some(x) if (x.code.raw == ext.raw && n == 3) -> cellSet(stop, true), _ -> () };
+                                cellSet(bIdx, cellGet(bIdx) + 1)
+                            }
+                        };
+                        vecSet(out, li, cellGet(bestE))
+                    },
+                };
+                cellSet(idx, li + 1)
+            }
+        });
         out
     }
 }

@@ -6,7 +6,7 @@ use std.str.{intToStr, i64ToStr}
 use std.map.{Map, mapContains, mapInsert}
 use sys.ffi
 
-extern noalloc "juxu_fmt_f64" def c_juxu_fmt_f64(v: Float, decimals: Int, buf: Ptr, cap: Int): Int
+extern noalloc "juxu_fmt_f64" def c_juxu_fmt_f64(v: Float, decimals: Int, buf: local Ptr, cap: Int): Int
 
 /// Zero-copy byte slice view (transparently unboxed to `{ ptr, i32, i32 }` by Sidra codegen).
 pub data BytesView {
@@ -17,11 +17,11 @@ pub def viewToString(v: BytesView): String =
     if (v.len <= 0) ""
     else ptrSliceToString(ptrOffset(v.ptr, v.off), v.len)
 
-pub def fmtFloat(v: Float, decimals: Int): String = {
-    let buf = ptrAllocBytes(48);
-    let n = c_juxu_fmt_f64(v, decimals, buf, 48);
-    if (n <= 0) "0" else ptrSliceToString(buf, n)
-}
+pub def fmtFloat(v: Float, decimals: Int): String =
+    sys.ffi.withStack(48, (buf) -> {
+        let n = c_juxu_fmt_f64(v, decimals, buf, 48);
+        if (n <= 0) "0" else sys.ffi.sliceToString(buf, n)
+    })
 
 pub def fmtFloat3(v: Float): String = fmtFloat(v, 3)
 pub def fmtFloat2(v: Float): String = fmtFloat(v, 2)
