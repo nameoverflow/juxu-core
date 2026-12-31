@@ -654,15 +654,18 @@ def main(): Void = {
   clear(eng);
   trimMemory(eng);
 
-  // 15. Perceus RC zero-leak regression: RwkvState / NeuralScratch / stack scratch buffers
-  //     must be reclaimed deterministically across repeated Pinyin & Wubi98+z decoding rounds.
+  // 15. Perceus RC zero-leak regression: small + large + external ForeignPtr heaps
+  //     must be reclaimed deterministically across repeated Wubi98 Spaceless & Pinyin rounds.
   sys.rc.trim();
+  let smallBefore = sys.rc.liveSmallBytes();
   let largeBefore = sys.rc.liveLargeBytes();
   let extBefore = sys.rc.externalLiveBytes();
   runPerceusLeakRegression(dictRoot);
   sys.rc.trim();
+  let smallAfter = sys.rc.liveSmallBytes();
   let largeAfter = sys.rc.liveLargeBytes();
   let extAfter = sys.rc.externalLiveBytes();
+  assertTrue(smallAfter <= smallBefore + 65536, "Perceus RC small heap leaked after engine drop: before=" + intToStr(smallBefore) + " after=" + intToStr(smallAfter));
   assertTrue(largeAfter <= largeBefore + 65536, "Perceus RC large heap leaked after engine drop: before=" + intToStr(largeBefore) + " after=" + intToStr(largeAfter));
   assertTrue(extAfter <= extBefore, "Perceus RC external ForeignPtr leaked after engine drop: before=" + intToStr(extBefore) + " after=" + intToStr(extAfter));
   printLn("sidra_api_test: ALL PASSED (" + formatSnapshot(s1) + ", " + intToStr(vecLen(preds)) + " predictions)")
@@ -685,11 +688,18 @@ def runPerceusLeakRegression(dictRoot: String): Void = {
         let _ = step(eng, ev);
         i <- @i + 1
       };
+      let _ = predictNext(eng, 8);
       r <- @r + 1
     }
   };
   applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nz_omnipotent = true\n");
-  driveSeq("wtrfggttzw ", 4, 50000);
+  driveSeq("wwgwwggwwgg ", 4, 40000);
+  sys.rc.trim();
+  let wbMidSmall = sys.rc.liveSmallBytes();
+  driveSeq("wtrfggttzw ", 12, 50000);
+  sys.rc.trim();
+  let wbEndSmall = sys.rc.liveSmallBytes();
+  assertTrue(wbEndSmall <= wbMidSmall + 262144, "Perceus RC small heap grew unbounded during Wubi98 Spaceless decoding: mid=" + intToStr(wbMidSmall) + " end=" + intToStr(wbEndSmall));
   applyConfig(eng, Toml, "[general]\nschema = \"pinyin\"\n");
   driveSeq("nihaoshijie ", 2, 60000);
   sys.rc.trim();

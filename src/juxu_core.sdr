@@ -206,7 +206,7 @@ def buildSnapshot(eng: JuxuEngine, actOpt: Option EngineOutput): EngineSnapshot 
   }
 }
 
-pub def engineNew(): JuxuEngine = { gcSetThresholds(524288, 2097152); engineDefault() }
+pub def engineNew(): JuxuEngine = engineDefault()
 
 pub def step(eng: JuxuEngine, ev: InputEvent): EngineSnapshot = match ev {
   Key { key, hasCmdOrCtrl, atMs } -> {

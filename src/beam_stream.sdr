@@ -2,7 +2,7 @@
 // (`pinyin` syllable-lattice decoder and `spaceless` shape-code decoder).
 
 use std.option.{Option, Some, None}
-use std.vec.{Vec, vecNew, vecLen, vecIsEmpty, vecPush, vecPop, vecGetOr, vecSet}
+use std.vec.{Vec, vecNew, vecLen, vecIsEmpty, vecPush, vecPop, vecGet, vecGetOr, vecSet}
 use std.buf.{bufNew, bufPushStr, bufToString}
 use util.{minInt, vecSortBy}
 use typo.{CorrectionKind}
@@ -72,29 +72,42 @@ pub verified def beamLayerOffset(pos: Int, first: Int, nLayers: Int): Option Int
 // ============================================================================
 
 pub def beamMaterializePathsBatch(paths: Vec (BeamPath b), nvOpt: Option NeuralView, limit: Int): Void = {
-  let cap = minInt(limit, vecLen(paths)); let dPath: BeamPath b = beamDummyPath();
+  let cap = minInt(limit, vecLen(paths));
   match nvOpt {
     None -> {
       let i = cellNew(0);
       while (cellGet(i) < cap) {
-        let p = vecGetOr(paths, cellGet(i), dPath);
-        match cellGet(p.state) { BeamPendingChar { parent, tok: _ } -> cellSet(p.state, BeamReady(parent)), _ -> () };
+        match vecGet(paths, cellGet(i)) {
+          Some(p) -> match cellGet(p.state) { BeamPendingChar { parent, tok: _ } -> cellSet(p.state, BeamReady(parent)), _ -> () },
+          None -> (),
+        };
         cellSet(i, cellGet(i) + 1)
       }
     },
     Some(model) -> {
       let indices: Vec Int = vecNew(); let batch: Vec(Int, RwkvState, Bool) = vecNew(); let i = cellNew(0);
       while (cellGet(i) < cap) {
-        let idx = cellGet(i); let p = vecGetOr(paths, idx, dPath);
-        match cellGet(p.state) { BeamPendingChar { parent, tok } -> { vecPush(indices, idx); vecPush(batch, (tok, rwkvStateClone(parent), idx < 2)) }, _ -> () };
+        let idx = cellGet(i);
+        match vecGet(paths, idx) {
+          Some(p) -> match cellGet(p.state) {
+            BeamPendingChar { parent, tok } -> { vecPush(indices, idx); vecPush(batch, (tok, rwkvStateClone(parent), idx < 2)) },
+            _ -> (),
+          },
+          None -> (),
+        };
         cellSet(i, idx + 1)
       };
       if (!vecIsEmpty(indices)) {
         neuralStepTokensBatch(model, batch);
-        let emptySt = rwkvStateEmpty(); let k = cellNew(0);
+        let k = cellNew(0);
         while (cellGet(k) < vecLen(indices)) {
-          let (_, st, _) = vecGetOr(batch, cellGet(k), (0, emptySt, false));
-          cellSet(vecGetOr(paths, vecGetOr(indices, cellGet(k), 0), dPath).state, BeamReady(st));
+          match (vecGet(batch, cellGet(k)), vecGet(indices, cellGet(k))) {
+            (Some((_, st, _)), Some(pIdx)) -> match vecGet(paths, pIdx) {
+              Some(p) -> cellSet(p.state, BeamReady(st)),
+              None -> (),
+            },
+            _ -> (),
+          };
           cellSet(k, cellGet(k) + 1)
         }
       }
@@ -104,37 +117,59 @@ pub def beamMaterializePathsBatch(paths: Vec (BeamPath b), nvOpt: Option NeuralV
 
 pub def beamMaterializeMultiLayersBatch(layers: Vec (Vec (BeamPath b)), reqs: Vec (Int, Int), nvOpt: Option NeuralView): Void =
   if (!vecIsEmpty(reqs)) {
-    let dPath: BeamPath b = beamDummyPath();
     match nvOpt {
       None -> {
         let ri = cellNew(0);
         while (cellGet(ri) < vecLen(reqs)) {
-          let (pos, limit) = vecGetOr(reqs, cellGet(ri), (0, 0));
-          if (pos >= 0 && pos < vecLen(layers)) beamMaterializePathsBatch(vecGetOr(layers, pos, vecNew()), None, limit);
+          match vecGet(reqs, cellGet(ri)) {
+            Some((pos, limit)) -> match vecGet(layers, pos) {
+              Some(paths) -> beamMaterializePathsBatch(paths, None, limit),
+              None -> (),
+            },
+            None -> (),
+          };
           cellSet(ri, cellGet(ri) + 1)
         }
       },
       Some(model) -> {
         let coords: Vec (Int, Int) = vecNew(); let batch: Vec(Int, RwkvState, Bool) = vecNew(); let ri = cellNew(0);
         while (cellGet(ri) < vecLen(reqs)) {
-          let (pos, limit) = vecGetOr(reqs, cellGet(ri), (0, 0));
-          if (pos >= 0 && pos < vecLen(layers)) {
-            let paths = vecGetOr(layers, pos, vecNew()); let cap = minInt(limit, vecLen(paths)); let idx = cellNew(0);
-            while (cellGet(idx) < cap) {
-              let iv = cellGet(idx); let p = vecGetOr(paths, iv, dPath);
-              match cellGet(p.state) { BeamPendingChar { parent, tok } -> { vecPush(coords, (pos, iv)); vecPush(batch, (tok, rwkvStateClone(parent), iv < 2)) }, _ -> () };
-              cellSet(idx, iv + 1)
-            }
+          match vecGet(reqs, cellGet(ri)) {
+            Some((pos, limit)) -> match vecGet(layers, pos) {
+              Some(paths) -> {
+                let cap = minInt(limit, vecLen(paths)); let idx = cellNew(0);
+                while (cellGet(idx) < cap) {
+                  let iv = cellGet(idx);
+                  match vecGet(paths, iv) {
+                    Some(p) -> match cellGet(p.state) {
+                      BeamPendingChar { parent, tok } -> { vecPush(coords, (pos, iv)); vecPush(batch, (tok, rwkvStateClone(parent), iv < 2)) },
+                      _ -> (),
+                    },
+                    None -> (),
+                  };
+                  cellSet(idx, iv + 1)
+                }
+              },
+              None -> (),
+            },
+            None -> (),
           };
           cellSet(ri, cellGet(ri) + 1)
         };
         if (!vecIsEmpty(coords)) {
           neuralStepTokensBatch(model, batch);
-          let emptySt = rwkvStateEmpty(); let k = cellNew(0);
+          let k = cellNew(0);
           while (cellGet(k) < vecLen(coords)) {
-            let (pos, idx) = vecGetOr(coords, cellGet(k), (0, 0));
-            let (_, st, _) = vecGetOr(batch, cellGet(k), (0, emptySt, false));
-            cellSet(vecGetOr(vecGetOr(layers, pos, vecNew()), idx, dPath).state, BeamReady(st));
+            match (vecGet(coords, cellGet(k)), vecGet(batch, cellGet(k))) {
+              (Some((pos, idx)), Some((_, st, _))) -> match vecGet(layers, pos) {
+                Some(paths) -> match vecGet(paths, idx) {
+                  Some(p) -> cellSet(p.state, BeamReady(st)),
+                  None -> (),
+                },
+                None -> (),
+              },
+              _ -> (),
+            };
             cellSet(k, cellGet(k) + 1)
           }
         }
@@ -143,63 +178,105 @@ pub def beamMaterializeMultiLayersBatch(layers: Vec (Vec (BeamPath b)), reqs: Ve
   }
 
 pub def beamPushDedup(paths: Vec (BeamPath b), newPath: BeamPath b): Void = {
-  let dPath: BeamPath b = beamDummyPath(); let foundIdx = cellNew(-1); let pi = cellNew(0);
+  let foundIdx = cellNew(-1); let pi = cellNew(0);
   while (cellGet(pi) < vecLen(paths) && cellGet(foundIdx) < 0) {
-    if (vecGetOr(paths, cellGet(pi), dPath).text == newPath.text) cellSet(foundIdx, cellGet(pi));
+    match vecGet(paths, cellGet(pi)) {
+      Some(p) if (p.text == newPath.text) -> cellSet(foundIdx, cellGet(pi)),
+      _ -> (),
+    };
     cellSet(pi, cellGet(pi) + 1)
   };
-  if (cellGet(foundIdx) >= 0) { if (newPath.score > vecGetOr(paths, cellGet(foundIdx), dPath).score) vecSet(paths, cellGet(foundIdx), newPath) }
-  else vecPush(paths, newPath)
+  let fi = cellGet(foundIdx);
+  if (fi >= 0) {
+    match vecGet(paths, fi) {
+      Some(existing) if (newPath.score > existing.score) -> vecSet(paths, fi, newPath),
+      _ -> (),
+    }
+  } else vecPush(paths, newPath)
 }
 
 pub def beamSortAndPrune(paths: Vec (BeamPath b), width: Int): Void = {
-  vecSortBy(paths, beamDummyPath(), (a: BeamPath b, bPath: BeamPath b) -> if (bPath.score > a.score) 1 else if (bPath.score < a.score) -1 else 0);
+  if (vecLen(paths) > 1) {
+    vecSortBy(paths, beamDummyPath(), (a: BeamPath b, bPath: BeamPath b) -> if (bPath.score > a.score) 1 else if (bPath.score < a.score) -1 else 0)
+  };
   while (vecLen(paths) > width) { let _ = vecPop(paths); () }
 }
 
 pub def beamEvictOldStates(layers: Vec (Vec (BeamPath b)), startIdx: Int, policy: EvictPolicy): Void = {
   let nLayers = vecLen(layers);
   if (nLayers > startIdx) {
-    let lastIdx = nLayers - 1; let dPath: BeamPath b = beamDummyPath(); let emptyLayer: Vec(BeamPath b) = vecNew(); let idx = cellNew(startIdx);
+    let lastIdx = nLayers - 1; let idx = cellNew(startIdx);
     while (cellGet(idx) < nLayers) {
-      let i = cellGet(idx); let layer = vecGetOr(layers, i, emptyLayer); let llen = vecLen(layer);
-      let j = cellNew(evictKeepCount(policy, i, lastIdx, llen));
-      while (cellGet(j) < llen) { cellSet(vecGetOr(layer, cellGet(j), dPath).state, BeamEvicted); cellSet(j, cellGet(j) + 1) };
+      let i = cellGet(idx);
+      match vecGet(layers, i) {
+        Some(layer) -> {
+          let llen = vecLen(layer);
+          let j = cellNew(evictKeepCount(policy, i, lastIdx, llen));
+          while (cellGet(j) < llen) {
+            match vecGet(layer, cellGet(j)) {
+              Some(p) -> cellSet(p.state, BeamEvicted),
+              None -> (),
+            };
+            cellSet(j, cellGet(j) + 1)
+          }
+        },
+        None -> (),
+      };
       cellSet(idx, i + 1)
     }
   }
 }
 
 pub def beamLiveStateCount(layers: Vec (Vec (BeamPath b))): Int = {
-  let dPath: BeamPath b = beamDummyPath(); let emptyLayer: Vec(BeamPath b) = vecNew(); let cnt = cellNew(0); let i = cellNew(0);
+  let cnt = cellNew(0); let i = cellNew(0);
   while (cellGet(i) < vecLen(layers)) {
-    let layer = vecGetOr(layers, cellGet(i), emptyLayer); let j = cellNew(0);
-    while (cellGet(j) < vecLen(layer)) { if (beamPathIsLive(vecGetOr(layer, cellGet(j), dPath))) cellSet(cnt, cellGet(cnt) + 1); cellSet(j, cellGet(j) + 1) };
+    match vecGet(layers, cellGet(i)) {
+      Some(layer) -> {
+        let j = cellNew(0);
+        while (cellGet(j) < vecLen(layer)) {
+          match vecGet(layer, cellGet(j)) {
+            Some(p) if (beamPathIsLive(p)) -> cellSet(cnt, cellGet(cnt) + 1),
+            _ -> (),
+          };
+          cellSet(j, cellGet(j) + 1)
+        }
+      },
+      None -> (),
+    };
     cellSet(i, cellGet(i) + 1)
   };
   cellGet(cnt)
 }
 
 pub def beamBestReadyState(layers: Vec (Vec (BeamPath b))): Option RwkvState = {
-  let dPath: BeamPath b = beamDummyPath(); let emptyLayer: Vec(BeamPath b) = vecNew();
   let i = cellNew(vecLen(layers) - 1); let found: Cell(Option RwkvState) = cellNew(None);
   while (cellGet(i) >= 0 && match cellGet(found) { None -> true, Some(_) -> false }) {
-    let layer = vecGetOr(layers, cellGet(i), emptyLayer);
-    if (vecLen(layer) > 0) match beamPathReadyState(vecGetOr(layer, 0, dPath)) { Some(st) -> cellSet(found, Some(st)), None -> () };
+    match vecGet(layers, cellGet(i)) {
+      Some(layer) -> match vecGet(layer, 0) {
+        Some(p) -> match beamPathReadyState(p) { Some(st) -> cellSet(found, Some(st)), None -> () },
+        None -> (),
+      },
+      None -> (),
+    };
     cellSet(i, cellGet(i) - 1)
   };
   cellGet(found)
 }
 
 pub def beamStreamPreview(layers: Vec (Vec (BeamPath b)), first: Int, code: String): String = {
-  let emptyLayer: Vec (BeamPath b) = vecNew(); let dPath: BeamPath b = beamDummyPath();
   let i = cellNew(vecLen(layers) - 1); let found: Cell(Option String) = cellNew(None);
   while (cellGet(i) >= 0 && match cellGet(found) { None -> true, Some(_) -> false }) {
-    let idx = cellGet(i); let layer = vecGetOr(layers, idx, emptyLayer);
-    if (vecLen(layer) > 0) {
-      let tailStart = first + idx;
-      let tail = if (tailStart < strLen(code)) strSlice(code, tailStart, strLen(code)) else "";
-      cellSet(found, Some(vecGetOr(layer, 0, dPath).text + tail))
+    let idx = cellGet(i);
+    match vecGet(layers, idx) {
+      Some(layer) -> match vecGet(layer, 0) {
+        Some(p) -> {
+          let tailStart = first + idx;
+          let tail = if (tailStart < strLen(code)) strSlice(code, tailStart, strLen(code)) else "";
+          cellSet(found, Some(p.text + tail))
+        },
+        None -> (),
+      },
+      None -> (),
     };
     cellSet(i, idx - 1)
   };
@@ -209,8 +286,14 @@ pub def beamStreamPreview(layers: Vec (Vec (BeamPath b)), first: Int, code: Stri
 pub def beamPopFrontLayer(layers: Vec (Vec (BeamPath b))): Void = {
   let n = vecLen(layers);
   if (n > 0) {
-    let emptyLayer: Vec (BeamPath b) = vecNew(); let i = cellNew(0);
-    while (cellGet(i) + 1 < n) { vecSet(layers, cellGet(i), vecGetOr(layers, cellGet(i) + 1, emptyLayer)); cellSet(i, cellGet(i) + 1) };
+    let i = cellNew(0);
+    while (cellGet(i) + 1 < n) {
+      match vecGet(layers, cellGet(i) + 1) {
+        Some(nextLayer) -> vecSet(layers, cellGet(i), nextLayer),
+        None -> (),
+      };
+      cellSet(i, cellGet(i) + 1)
+    };
     let _ = vecPop(layers); ()
   }
 }

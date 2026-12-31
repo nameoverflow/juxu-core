@@ -6,7 +6,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.vec.{Vec, vecNew, vecLen, vecPush, vecPop, vecGet, vecGetOr, vecSet, vecClear}
+use std.vec.{Vec, vecNew, vecWithCap, vecLen, vecPush, vecPop, vecGet, vecGetOr, vecSet, vecClear}
 use std.math.{exp, log, sqrt, pow, floor}
 use std.bits.{popCount}
 use sys.ffi
@@ -2012,10 +2012,26 @@ def stepContextStr(t: NeuralContextTracker, nv: NeuralView, text: String): Void 
   }
 }
 
+def trimActiveTokensIfNeeded(t: NeuralContextTracker): Void = {
+  let actToks = cellGet(t.activeTokens);
+  let n = vecLen(actToks);
+  if (n > 256) {
+    let keep = 64;
+    let trimmed: Vec Int = vecWithCap(keep);
+    let i = cellNew(n - keep);
+    while (cellGet(i) < n) {
+      vecPush(trimmed, vecGetOr(actToks, cellGet(i), tokUnk()));
+      cellSet(i, cellGet(i) + 1)
+    };
+    cellSet(t.activeTokens, trimmed)
+  }
+}
+
 pub def neuralTrackerCommitCjkStr(t: NeuralContextTracker, nv: NeuralView, text: String): Void = {
   if (!neuralTrackerIsReady(t)) neuralTrackerInitWithModel(t, nv);
   pushRingSnapshot(t);
-  stepContextStr(t, nv, text)
+  stepContextStr(t, nv, text);
+  trimActiveTokensIfNeeded(t)
 }
 
 pub def neuralTrackerAdoptCjkCommitState(
@@ -2032,7 +2048,8 @@ pub def neuralTrackerAdoptCjkCommitState(
   while (cellGet(i) < vecLen(cjkTokens)) {
     vecPush(actToks, vecGetOr(cjkTokens, cellGet(i), tokUnk()));
     cellSet(i, cellGet(i) + 1)
-  }
+  };
+  trimActiveTokensIfNeeded(t)
 }
 
 pub def neuralTrackerPopCommitOrReset(t: NeuralContextTracker, nv: Option NeuralView): Void = {
@@ -2051,11 +2068,13 @@ pub def neuralTrackerTrimRing(t: NeuralContextTracker, keep: Int): Void = {
   let n = vecLen(r);
   if (n > keep) {
     let nextR: Vec (Vec Int, RwkvState) = vecNew();
-    let dummy = (vecNew(), rwkvStateEmpty());
     let start = if (keep > 0) n - keep else n;
     let i = cellNew(start);
     while (cellGet(i) < n) {
-      vecPush(nextR, vecGetOr(r, cellGet(i), dummy));
+      match vecGet(r, cellGet(i)) {
+        Some(item) -> vecPush(nextR, item),
+        None -> (),
+      };
       cellSet(i, cellGet(i) + 1)
     };
     cellSet(t.ring, nextR)
@@ -2073,7 +2092,7 @@ pub def neuralTrackerSetContextStr(t: NeuralContextTracker, nv: NeuralView, text
   else if (!sawReset
     && vecLen(targetToks) >= 12
     && vecLen(actToks) > vecLen(targetToks)
-    && intVecEndsWith(actToks, targetToks))()
+    && intVecEndsWith(actToks, targetToks)) ()
   // 2. Append-only continuation of active -> step delta only
   else if (vecLen(actToks) > 0 && intVecStartsWith(targetToks, actToks)) {
     let start = vecLen(actToks);
