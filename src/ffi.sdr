@@ -89,11 +89,12 @@ def readPairsF32(ptrOpt: Option Ptr, count: Int): Option (Vec (Float, Float)) =
     None -> None,
     Some(ptr) -> {
       let out: Vec (Float, Float) = vecWithCap(count);
-      let i = cellNew(0);
-      while (cellGet(i) < count) {
-        let idx = cellGet(i);
-        vecPush(out, (ptrReadF32Le(ptr, idx * 8), ptrReadF32Le(ptr, idx * 8 + 4)));
-        cellSet(i, idx + 1)
+      for (i = 0) {
+        if (i < count) {
+          let idx = i;
+          vecPush(out, (ptrReadF32Le(ptr, idx * 8), ptrReadF32Le(ptr, idx * 8 + 4)));
+          continue(idx + 1)
+        }
       };
       Some(out)
     },
@@ -111,14 +112,15 @@ pub def setTouchProfile(h: GCHandle JuxuEngine, offsetsXy52Opt: Option Ptr, coun
   if (isValid(h)) match (offsetsXy52Opt, counts26Opt) {
     (Some(o), Some(c)) -> {
       let offsets: Vec TouchKeyOffset = vecWithCap(26);
-      let i = cellNew(0);
-      while (cellGet(i) < 26) {
-        let idx = cellGet(i);
-        vecPush(offsets, MkTouchKeyOffset {
-          dx: ptrReadF32Le(o, idx * 8), dy: ptrReadF32Le(o, idx * 8 + 4),
-          samples: ptrReadU32Le(c, idx * 4),
-        });
-        cellSet(i, idx + 1)
+      for (i = 0) {
+        if (i < 26) {
+          let idx = i;
+          vecPush(offsets, MkTouchKeyOffset {
+            dx: ptrReadF32Le(o, idx * 8), dy: ptrReadF32Le(o, idx * 8 + 4),
+            samples: ptrReadU32Le(c, idx * 4),
+          });
+          continue(idx + 1)
+        }
       };
       let _ = jcSetTouchProfile(getEngine(h), offsets);
       ()

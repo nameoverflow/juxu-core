@@ -77,31 +77,32 @@ def hexDigitLower(n: Int): Int =
 /// Append JSON-escaped inner characters of `s` (without surrounding quotes) to `out`.
 pub def pushJsonEscaped(out: StringBuf, s: String): Void = {
   let n = strLen(s);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let b = strByteAt(s, cellGet(i));
-    if (b == 34) {
-      bufPushStr(out, "\\\"")
-    } else if (b == 92) {
-      bufPushStr(out, "\\\\")
-    } else if (b == 10) {
-      bufPushStr(out, "\\n")
-    } else if (b == 13) {
-      bufPushStr(out, "\\r")
-    } else if (b == 9) {
-      bufPushStr(out, "\\t")
-    } else if (b == 8) {
-      bufPushStr(out, "\\b")
-    } else if (b == 12) {
-      bufPushStr(out, "\\f")
-    } else if (b < 32) {
-      bufPushStr(out, "\\u00");
-      bufPushByte(out, hexDigitLower((b >> 4) & 15));
-      bufPushByte(out, hexDigitLower(b & 15))
-    } else {
-      bufPushByte(out, b)
-    };
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n) {
+      let b = strByteAt(s, i);
+      if (b == 34) {
+        bufPushStr(out, "\\\"")
+      } else if (b == 92) {
+        bufPushStr(out, "\\\\")
+      } else if (b == 10) {
+        bufPushStr(out, "\\n")
+      } else if (b == 13) {
+        bufPushStr(out, "\\r")
+      } else if (b == 9) {
+        bufPushStr(out, "\\t")
+      } else if (b == 8) {
+        bufPushStr(out, "\\b")
+      } else if (b == 12) {
+        bufPushStr(out, "\\f")
+      } else if (b < 32) {
+        bufPushStr(out, "\\u00");
+        bufPushByte(out, hexDigitLower((b >> 4) & 15));
+        bufPushByte(out, hexDigitLower(b & 15))
+      } else {
+        bufPushByte(out, b)
+      };
+      continue(i + 1)
+    }
   }
 }
 
@@ -118,24 +119,27 @@ pub def pushCandidatesJson(out: StringBuf, candidates: Vec Candidate): Void = {
   let n = vecLen(candidates);
   let dummy = emptyCandidate();
   let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let idx = cellGet(i);
-    if (idx > 0) bufPushByte(out, 44); // ','
-    let c = vecGetOr(candidates, idx, dummy);
-    bufPushStr(out, "{\"index\":");
-    bufPushStr(out, intToStr(idx + 1));
-    bufPushStr(out, ",\"text\":");
-    pushJsonStr(out, c.text);
-    bufPushStr(out, ",\"comment\":");
-    pushJsonStr(out, c.comment);
-    bufPushStr(out, ",\"badge\":");
-    bufPushStr(out, intToStr(c.badge));
-    bufPushStr(out, ",\"confidence\":");
-    bufPushStr(out, fmtFloat3(c.confidence));
-    bufPushStr(out, ",\"isExact\":");
-    bufPushStr(out, if (c.isExact) "true" else "false");
-    bufPushByte(out, 125); // '}'
-    cellSet(i, idx + 1)
+  for () {
+    if (cellGet(i) < n) {
+      let idx = cellGet(i);
+      if (idx > 0) bufPushByte(out, 44); // ','
+      let c = vecGetOr(candidates, idx, dummy);
+      bufPushStr(out, "{\"index\":");
+      bufPushStr(out, intToStr(idx + 1));
+      bufPushStr(out, ",\"text\":");
+      pushJsonStr(out, c.text);
+      bufPushStr(out, ",\"comment\":");
+      pushJsonStr(out, c.comment);
+      bufPushStr(out, ",\"badge\":");
+      bufPushStr(out, intToStr(c.badge));
+      bufPushStr(out, ",\"confidence\":");
+      bufPushStr(out, fmtFloat3(c.confidence));
+      bufPushStr(out, ",\"isExact\":");
+      bufPushStr(out, if (c.isExact) "true" else "false");
+      bufPushByte(out, 125); // '}'
+      cellSet(i, idx + 1);
+      continue()
+    }
   };
   bufPushByte(out, 93) // ']'
 }

@@ -75,11 +75,13 @@ pub data FixedDecodeEnv {
 // ============================================================================
 
 def isAllAsciiRange(s: String, lo: Int, hi: Int): Bool = {
-  let n = strLen(s); let i = cellNew(0); let ok = cellNew(true);
-  while (cellGet(i) < n && cellGet(ok)) {
-    let b = strByteAt(s, cellGet(i));
-    if (b < lo || b > hi) cellSet(ok, false);
-    cellSet(i, cellGet(i) + 1)
+  let n = strLen(s); let ok = cellNew(true);
+  for (i = 0) {
+    if (i < n && cellGet(ok)) {
+      let b = strByteAt(s, i);
+      if (b < lo || b > hi) cellSet(ok, false);
+      continue(i + 1)
+    }
   };
   cellGet(ok)
 }
@@ -106,27 +108,26 @@ pub def computeCandidatePrior(
   match aux {
     Some(auxV) if (auxHasUnigrams(auxV)) -> {
       let dictPrior = w.dictPriorScale * log(dwFloat + 50.0);
-      let chars = vecWithCap(8); let pos = cellNew(0); let nBytes = strLen(candText);
-      while (cellGet(pos) < nBytes && vecLen(chars) < 8) {
-        let (cp, next) = utf8Next(candText, cellGet(pos)); vecPush(chars, cp); cellSet(pos, next)
+      let chars = vecWithCap(8); let nBytes = strLen(candText);
+      for (pos = 0) {
+        if (pos < nBytes && vecLen(chars) < 8) {
+          let (cp, next) = utf8Next(candText, pos); vecPush(chars, cp);
+          continue(next)
+        }
       };
       let n = vecLen(chars);
       if (n == 0) dictPrior + phraseBonus
       else {
-        let uniSum = cellNew(0.0); let i = cellNew(0);
-        while (cellGet(i) < n) {
-          cellSet(uniSum, cellGet(uniSum) + match unigramPrior(auxV, vecGetOr(chars, cellGet(i), 0)) { Some(v) -> v, None -> 0.5 });
-          cellSet(i, cellGet(i) + 1)
+        let uniSum = for (uniSum = 0.0, i = 0) {
+          if (i < n) continue(uniSum + match unigramPrior(auxV, vecGetOr(chars, i, 0)) { Some(v) -> v, None -> 0.5 }, i + 1) else uniSum
         };
         let internalCohesion = if (n >= 2) {
-          let bgSum = cellNew(0.0); let j = cellNew(0);
-          while (cellGet(j) + 1 < n) {
-            cellSet(bgSum, cellGet(bgSum) + bigramBoost(auxV, vecGetOr(chars, cellGet(j), 0), vecGetOr(chars, cellGet(j) + 1, 0)));
-            cellSet(j, cellGet(j) + 1)
+          let bgSum = for (bgSum = 0.0, j = 0) {
+            if (j + 1 < n) continue(bgSum + bigramBoost(auxV, vecGetOr(chars, j, 0), vecGetOr(chars, j + 1, 0)), j + 1) else bgSum
           };
-          minFloat(cellGet(bgSum) / intToFloat(n - 1), 4.5)
+          minFloat(bgSum / intToFloat(n - 1), 4.5)
         } else 0.0;
-        dictPrior + w.corpusUnigramScale * (cellGet(uniSum) / intToFloat(n)) + w.internalBigramScale * internalCohesion + phraseBonus
+        dictPrior + w.corpusUnigramScale * (uniSum / intToFloat(n)) + w.internalBigramScale * internalCohesion + phraseBonus
       }
     },
     _ -> 0.52 * log(dwFloat + 50.0) + phraseBonus,
@@ -182,17 +183,21 @@ pub def buildEnglishBufferCandidates(rawCode: String, user: UserStore, englishDi
     let dictDisp = match lookupWithMorphology(englishDict, lower) { Some(h) -> Some(h.display), None -> None };
     pushEn(resolveEnglishDisplay(rawCode, userDisp, dictDisp), 0.95);
     pushEn(rawCode, 0.80);
-    let uPrefs = userStoreLookupEnglishPrefix(user, lower, 3); let ui = cellNew(0);
-    while (cellGet(ui) < vecLen(uPrefs)) {
-      let (disp, _) = vecGetOr(uPrefs, cellGet(ui), ("", 0));
-      pushEn(if (hasUpper) formatEnglishDisplay(rawCode, disp) else disp, 0.60);
-      cellSet(ui, cellGet(ui) + 1)
+    let uPrefs = userStoreLookupEnglishPrefix(user, lower, 3);
+    for (ui = 0) {
+      if (ui < vecLen(uPrefs)) {
+        let (disp, _) = vecGetOr(uPrefs, ui, ("", 0));
+        pushEn(if (hasUpper) formatEnglishDisplay(rawCode, disp) else disp, 0.60);
+        continue(ui + 1)
+      }
     };
-    let dPrefs = lookupPrefix(englishDict, lower, 5); let dummyEn = MkEnEntry { key: "", display: "", weight: 0, flags: 0 }; let di = cellNew(0);
-    while (cellGet(di) < vecLen(dPrefs) && vecLen(candidates) < 8) {
-      let e = vecGetOr(dPrefs, cellGet(di), dummyEn);
-      pushEn(if (e.key == lower && hasUpper) rawCode else e.display, 0.40);
-      cellSet(di, cellGet(di) + 1)
+    let dPrefs = lookupPrefix(englishDict, lower, 5); let dummyEn = MkEnEntry { key: "", display: "", weight: 0, flags: 0 };
+    for (di = 0) {
+      if (di < vecLen(dPrefs) && vecLen(candidates) < 8) {
+        let e = vecGetOr(dPrefs, di, dummyEn);
+        pushEn(if (e.key == lower && hasUpper) rawCode else e.display, 0.40);
+        continue(di + 1)
+      }
     }
   }
 }
@@ -204,11 +209,13 @@ pub def shouldAutoCommitFourth(
   if (vecIsEmpty(candidates) || strContainsByte(rawCode, 122) || holdFourthForSplit
     || shouldSuppressFourthForEnglish(rawCode, user, englishDict, recentContext, candidates, neuralView, neuralTracker)) false
   else {
-    let dummy = emptyDecodeCandidate(); let exactCount = cellNew(0); let nonEmojiCount = cellNew(0); let i = cellNew(0);
-    while (cellGet(i) < vecLen(candidates)) {
-      let c = vecGetOr(candidates, cellGet(i), dummy);
-      if (c.badge != badgeEmoji()) { cellSet(nonEmojiCount, cellGet(nonEmojiCount) + 1); if (c.isExact) cellSet(exactCount, cellGet(exactCount) + 1) };
-      cellSet(i, cellGet(i) + 1)
+    let dummy = emptyDecodeCandidate(); let exactCount = cellNew(0); let nonEmojiCount = cellNew(0);
+    for (i = 0) {
+      if (i < vecLen(candidates)) {
+        let c = vecGetOr(candidates, i, dummy);
+        if (c.badge != badgeEmoji()) { cellSet(nonEmojiCount, cellGet(nonEmojiCount) + 1); if (c.isExact) cellSet(exactCount, cellGet(exactCount) + 1) };
+        continue(i + 1)
+      }
     };
     let first = vecGetOr(candidates, 0, dummy);
     if (cellGet(exactCount) == 1 && first.isExact) true
@@ -236,17 +243,21 @@ pub def buildZModeCandidates(
     let dummyEntry = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
     if (strStartsWith(rawCode, "zz") && strLen(rawCode) <= 4) match packedFromAscii(rawCode) {
       Some(pc) -> {
-        let exHits = lookupExact(dict, pc, true); let ei = cellNew(0);
-        while (cellGet(ei) < vecLen(exHits)) {
-          let e = vecGetOr(exHits, cellGet(ei), dummyEntry);
-          if (markSeenStr(seen, e.text)) vecPush(candidates, mkCand(e.text, pc, if ((e.flags & entryFlagSymbol()) != 0) "符号" else packedAsString(pc), badgeNone(), 1.0, true));
-          cellSet(ei, cellGet(ei) + 1)
+        let exHits = lookupExact(dict, pc, true);
+        for (ei = 0) {
+          if (ei < vecLen(exHits)) {
+            let e = vecGetOr(exHits, ei, dummyEntry);
+            if (markSeenStr(seen, e.text)) vecPush(candidates, mkCand(e.text, pc, if ((e.flags & entryFlagSymbol()) != 0) "符号" else packedAsString(pc), badgeNone(), 1.0, true));
+            continue(ei + 1)
+          }
         };
-        let prefHits = lookupLongerPrefix(dict, pc, 24, true); let pi = cellNew(0);
-        while (cellGet(pi) < vecLen(prefHits)) {
-          let e = vecGetOr(prefHits, cellGet(pi), dummyEntry);
-          if (markSeenStr(seen, e.text)) vecPush(candidates, mkCand(e.text, e.code, packedAsString(e.code), badgeNone(), 0.9, true));
-          cellSet(pi, cellGet(pi) + 1)
+        let prefHits = lookupLongerPrefix(dict, pc, 24, true);
+        for (pi = 0) {
+          if (pi < vecLen(prefHits)) {
+            let e = vecGetOr(prefHits, pi, dummyEntry);
+            if (markSeenStr(seen, e.text)) vecPush(candidates, mkCand(e.text, e.code, packedAsString(e.code), badgeNone(), 0.9, true));
+            continue(pi + 1)
+          }
         }
       },
       None -> (),
@@ -256,30 +267,36 @@ pub def buildZModeCandidates(
         let pyHits = lookupPinyin(auxV, strSlice(rawCode, 1, strLen(rawCode)), 200);
         let dummyPy = MkPinyinReverseHit { cp: 0, weight: 0, pinyin: "", exact: false };
         let useNeural = match neuralView { Some(_) -> neuralTrackerIsReady(neuralTracker), None -> false };
-        let scored: Vec (DecodeCandidate, Float) = vecWithCap(vecLen(pyHits)); let hi = cellNew(0);
-        while (cellGet(hi) < vecLen(pyHits)) {
-          let hit = vecGetOr(pyHits, cellGet(hi), dummyPy); let s = codepointToString(hit.cp);
-          if (markSeenStr(seen, s)) match charMeta(dict, hit.cp) {
-            Some(meta) -> {
-              let shortS = packedAsString(meta.shortestCode); let fullS = packedAsString(meta.fullCode);
-              let baseDesc = if (schemaIsCangjie(config.schema)) cangjieRadicalsStr(fullS) + " " + fullS
-                else if (strLen(shortS) > 0 && shortS != fullS) shortS + " · " + fullS
-                else fullS;
-              let codeDesc = if (strLen(hit.pinyin) == 0) baseDesc else baseDesc + " (" + hit.pinyin + ")";
-              let sc = if (useNeural) match neuralView {
-                Some(nv) -> (if (neuralCharToToken(nv, hit.cp) <= 1) -16.0 else neuralScoreNextChar(nv, neuralTrackerActiveState(neuralTracker), hit.cp))
-                  + (if (hit.exact) 12.0 else 0.0) + 0.15 * log(u32I64ToFloat(hit.weight) + 1.0),
-                None -> u32I64ToFloat(hit.weight),
-              } else u32I64ToFloat(hit.weight) + if (hit.exact) 1.0e9 else 0.0;
-              vecPush(scored, (mkCand(s, meta.fullCode, codeDesc, badgePinyinLookup(), 1.0, true), sc))
-            },
-            None -> (),
-          };
-          cellSet(hi, cellGet(hi) + 1)
+        let scored: Vec (DecodeCandidate, Float) = vecWithCap(vecLen(pyHits));
+        for (hi = 0) {
+          if (hi < vecLen(pyHits)) {
+            let hit = vecGetOr(pyHits, hi, dummyPy); let s = codepointToString(hit.cp);
+            if (markSeenStr(seen, s)) match charMeta(dict, hit.cp) {
+              Some(meta) -> {
+                let shortS = packedAsString(meta.shortestCode); let fullS = packedAsString(meta.fullCode);
+                let baseDesc = if (schemaIsCangjie(config.schema)) cangjieRadicalsStr(fullS) + " " + fullS
+                  else if (strLen(shortS) > 0 && shortS != fullS) shortS + " · " + fullS
+                  else fullS;
+                let codeDesc = if (strLen(hit.pinyin) == 0) baseDesc else baseDesc + " (" + hit.pinyin + ")";
+                let sc = if (useNeural) match neuralView {
+                  Some(nv) -> (if (neuralCharToToken(nv, hit.cp) <= 1) -16.0 else neuralScoreNextChar(nv, neuralTrackerActiveState(neuralTracker), hit.cp))
+                    + (if (hit.exact) 12.0 else 0.0) + 0.15 * log(u32I64ToFloat(hit.weight) + 1.0),
+                  None -> u32I64ToFloat(hit.weight),
+                } else u32I64ToFloat(hit.weight) + if (hit.exact) 1.0e9 else 0.0;
+                vecPush(scored, (mkCand(s, meta.fullCode, codeDesc, badgePinyinLookup(), 1.0, true), sc))
+              },
+              None -> (),
+            };
+            continue(hi + 1)
+          }
         };
         if (useNeural && vecLen(scored) > 1) vecSortBy(scored, (emptyDecodeCandidate(), negInf()), (a, b) -> { let (_, sa) = a; let (_, sb) = b; if (sb > sa) 1 else if (sb < sa) -1 else 0 });
-        let si = cellNew(0);
-        while (cellGet(si) < vecLen(scored)) { let (cand, _) = vecGetOr(scored, cellGet(si), (emptyDecodeCandidate(), 0.0)); vecPush(candidates, cand); cellSet(si, cellGet(si) + 1) }
+        for (si = 0) {
+          if (si < vecLen(scored)) {
+            let (cand, _) = vecGetOr(scored, si, (emptyDecodeCandidate(), 0.0)); vecPush(candidates, cand);
+            continue(si + 1)
+          }
+        }
       },
       _ -> (),
     };
@@ -301,21 +318,35 @@ pub def buildZModeCandidates(
 
 pub def buildWildcardCandidates(dict: DictView, user: UserStore, englishDict: EnDictView, config: JuxuConfig, rawCode: String, candidates: Vec DecodeCandidate): Void = {
   let codes = expandWildcards(rawCode); let rawHits: Vec(String, PackedCode, Int64) = vecNew();
-  let dummyEntry = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() }; let ci = cellNew(0);
-  while (cellGet(ci) < vecLen(codes)) {
-    let c = vecGetOr(codes, cellGet(ci), packedEmpty());
-    let uHits = userStoreLookupExact(user, c); let ui = cellNew(0);
-    while (cellGet(ui) < vecLen(uHits)) { let (ut, uc, _) = vecGetOr(uHits, cellGet(ui), ("", 0, 0)); vecPush(rawHits, (ut, c, 900000000 + intToI64(uc) * 10000)); cellSet(ui, cellGet(ui) + 1) };
-    let dHits = lookupExact(dict, c, config.enableRareCharset); let di = cellNew(0);
-    while (cellGet(di) < vecLen(dHits)) { let e = vecGetOr(dHits, cellGet(di), dummyEntry); vecPush(rawHits, (e.text, c, e.weight)); cellSet(di, cellGet(di) + 1) };
-    cellSet(ci, cellGet(ci) + 1)
+  let dummyEntry = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
+  for (ci = 0) {
+    if (ci < vecLen(codes)) {
+      let c = vecGetOr(codes, ci, packedEmpty());
+      let uHits = userStoreLookupExact(user, c);
+      for (ui = 0) {
+        if (ui < vecLen(uHits)) {
+          let (ut, uc, _) = vecGetOr(uHits, ui, ("", 0, 0)); vecPush(rawHits, (ut, c, 900000000 + intToI64(uc) * 10000));
+          continue(ui + 1)
+        }
+      };
+      let dHits = lookupExact(dict, c, config.enableRareCharset);
+      for (di = 0) {
+        if (di < vecLen(dHits)) {
+          let e = vecGetOr(dHits, di, dummyEntry); vecPush(rawHits, (e.text, c, e.weight));
+          continue(di + 1)
+        }
+      };
+      continue(ci + 1)
+    }
   };
   vecSortBy(rawHits, ("", packedEmpty(), 0), (a, b) -> { let (_, _, wa) = a; let (_, _, wb) = b; if (wb > wa) 1 else if (wb < wa) -1 else 0 });
-  let seen: Map String Bool = mapNew(); let lim = minInt(vecLen(rawHits), 60); let hi = cellNew(0);
-  while (cellGet(hi) < lim) {
-    let (text, code, _) = vecGetOr(rawHits, cellGet(hi), ("", packedEmpty(), 0));
-    if (markSeenStr(seen, text)) vecPush(candidates, mkCand(text, code, packedAsString(code), badgeWildcard(), 1.0, true));
-    cellSet(hi, cellGet(hi) + 1)
+  let seen: Map String Bool = mapNew(); let lim = minInt(vecLen(rawHits), 60);
+  for (hi = 0) {
+    if (hi < lim) {
+      let (text, code, _) = vecGetOr(rawHits, hi, ("", packedEmpty(), 0));
+      if (markSeenStr(seen, text)) vecPush(candidates, mkCand(text, code, packedAsString(code), badgeWildcard(), 1.0, true));
+      continue(hi + 1)
+    }
   };
   if (strLen(rawCode) >= 3 && strAllAsciiAlpha(rawCode)) {
     let lower = strToLowerAscii(rawCode);
@@ -375,8 +406,13 @@ def scoreNeuralOpt(
 }
 
 def pushCandRange(dst: Vec DecodeCandidate, src: Vec DecodeCandidate, start: Int): Void = {
-  let dummy = emptyDecodeCandidate(); let k = cellNew(start);
-  while (cellGet(k) < vecLen(src)) { vecPush(dst, vecGetOr(src, cellGet(k), dummy)); cellSet(k, cellGet(k) + 1) }
+  let dummy = emptyDecodeCandidate();
+  for (k = start) {
+    if (k < vecLen(src)) {
+      vecPush(dst, vecGetOr(src, k, dummy));
+      continue(k + 1)
+    }
+  }
 }
 
 pub def buildStandardAndTypoCandidates(
@@ -390,87 +426,95 @@ pub def buildStandardAndTypoCandidates(
       let exactItems: Vec ExactItem = vecNew(); let exactSeen: Map String Bool = mapNew(); let exactLen = packedLen(exactCode);
 
       // 1a. User phrases at exactCode
-      let userHits = userStoreLookupExact(env.user, exactCode); let ui = cellNew(0);
-      while (cellGet(ui) < vecLen(userHits)) {
-        let idx = cellGet(ui); let (utext, ucnt, _) = vecGetOr(userHits, idx, ("", 0, 0));
-        if (markSeenStr(exactSeen, utext)) {
-          let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW);
-          let nFast = scoreNeuralOpt(neuralView, activeState, env, utext, false);
-          let base = 8.8 + log(intToFloat(ucnt) + 1.0) * 0.8 + ctx;
-          let ord = if (env.config.dynamicWordFreq) 1000000.0 + intToFloat(ucnt) * 100.0 + (ctx + nFast) * 500.0 - intToFloat(idx) else 500000.0 - intToFloat(idx);
-          vecPush(exactItems, MkExactItem {
-            text: utext, code: exactCode, comment: "", badge: badgeUserPhrase(), sortBucket: 1,
-            orderScore: ord, baseScore: base, posteriorScore: cellNew(base + nFast),
-            dictWeight: 50000000, isSingle: utf8CharCount(utext) == 1, isUser: true,
-          })
-        };
-        cellSet(ui, idx + 1)
+      let userHits = userStoreLookupExact(env.user, exactCode);
+      for (ui = 0) {
+        if (ui < vecLen(userHits)) {
+          let idx = ui; let (utext, ucnt, _) = vecGetOr(userHits, idx, ("", 0, 0));
+          if (markSeenStr(exactSeen, utext)) {
+            let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW);
+            let nFast = scoreNeuralOpt(neuralView, activeState, env, utext, false);
+            let base = 8.8 + log(intToFloat(ucnt) + 1.0) * 0.8 + ctx;
+            let ord = if (env.config.dynamicWordFreq) 1000000.0 + intToFloat(ucnt) * 100.0 + (ctx + nFast) * 500.0 - intToFloat(idx) else 500000.0 - intToFloat(idx);
+            vecPush(exactItems, MkExactItem {
+              text: utext, code: exactCode, comment: "", badge: badgeUserPhrase(), sortBucket: 1,
+              orderScore: ord, baseScore: base, posteriorScore: cellNew(base + nFast),
+              dictWeight: 50000000, isSingle: utf8CharCount(utext) == 1, isUser: true,
+            })
+          };
+          continue(idx + 1)
+        }
       };
 
       // 1b. Built-in dictionary exact matches
       let dictExact = lookupExact(dict, exactCode, env.config.enableRareCharset);
       let dummyEntry = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
-      let schemaMaxLen = schemaMaxCodeLen(env.config.schema); let ri = cellNew(0);
-      while (cellGet(ri) < vecLen(dictExact)) {
-        let rank = cellGet(ri); let entry = vecGetOr(dictExact, rank, dummyEntry);
-        if (markSeenStr(exactSeen, entry.text)) {
-          let badge = cellNew(badgeNone()); let comment = cellNew(""); let demoted = cellNew(false);
-          let isSingle = dictEntryIsSingleChar(entry);
-          if (isSingle && strLen(entry.text) > 0) {
-            let (ch, _) = utf8Next(entry.text, 0);
-            match charMeta(dict, ch) {
-              Some(meta) -> {
-                if (env.config.showShortcodeHint && !packedIsEmpty(meta.shortestCode) && packedLen(meta.shortestCode) < exactLen) {
-                  cellSet(badge, badgeShortcode()); cellSet(comment, "⚡" + packedAsString(meta.shortestCode))
-                };
-                if (env.config.strictShortcode && exactLen == schemaMaxLen && !packedIsEmpty(meta.primaryShortCode) && packedLen(meta.primaryShortCode) < schemaMaxLen) cellSet(demoted, true)
-              },
-              None -> (),
-            }
+      let schemaMaxLen = schemaMaxCodeLen(env.config.schema);
+      for (ri = 0) {
+        if (ri < vecLen(dictExact)) {
+          let rank = ri; let entry = vecGetOr(dictExact, rank, dummyEntry);
+          if (markSeenStr(exactSeen, entry.text)) {
+            let badge = cellNew(badgeNone()); let comment = cellNew(""); let demoted = cellNew(false);
+            let isSingle = dictEntryIsSingleChar(entry);
+            if (isSingle && strLen(entry.text) > 0) {
+              let (ch, _) = utf8Next(entry.text, 0);
+              match charMeta(dict, ch) {
+                Some(meta) -> {
+                  if (env.config.showShortcodeHint && !packedIsEmpty(meta.shortestCode) && packedLen(meta.shortestCode) < exactLen) {
+                    cellSet(badge, badgeShortcode()); cellSet(comment, "⚡" + packedAsString(meta.shortestCode))
+                  };
+                  if (env.config.strictShortcode && exactLen == schemaMaxLen && !packedIsEmpty(meta.primaryShortCode) && packedLen(meta.primaryShortCode) < schemaMaxLen) cellSet(demoted, true)
+                },
+                None -> (),
+              }
+            };
+            let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, entry.text, lmW);
+            let prior = computeCandidatePrior(env.aux, entry.weight, entry.text, isSingle, exactLen, lmW);
+            let nFast = scoreNeuralOpt(neuralView, activeState, env, entry.text, false);
+            let base = prior + ctx;
+            let allowDyn = if (isSingle) env.config.dynamicCharFreq else env.config.dynamicWordFreq;
+            let (bucket, ord) = if (cellGet(demoted)) (2, 10000.0 - intToFloat(rank))
+              else if (rank == 0 && !allowDyn) (0, 10000000.0)
+              else if (allowDyn) (1, 900000.0 + log(u32I64ToFloat(entry.weight) + 50.0) * 900.0 - intToFloat(rank) * 1200.0 + (ctx + nFast * 0.5) * 1800.0 + userStoreUnigramBoost(env.user, entry.text) * 1200.0)
+              else (1, 900000.0 - intToFloat(rank) * 1500.0);
+            vecPush(exactItems, MkExactItem {
+              text: entry.text, code: exactCode, comment: cellGet(comment), badge: cellGet(badge),
+              sortBucket: bucket, orderScore: ord, baseScore: base, posteriorScore: cellNew(base + nFast),
+              dictWeight: entry.weight, isSingle: isSingle, isUser: false,
+            })
           };
-          let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, entry.text, lmW);
-          let prior = computeCandidatePrior(env.aux, entry.weight, entry.text, isSingle, exactLen, lmW);
-          let nFast = scoreNeuralOpt(neuralView, activeState, env, entry.text, false);
-          let base = prior + ctx;
-          let allowDyn = if (isSingle) env.config.dynamicCharFreq else env.config.dynamicWordFreq;
-          let (bucket, ord) = if (cellGet(demoted)) (2, 10000.0 - intToFloat(rank))
-            else if (rank == 0 && !allowDyn) (0, 10000000.0)
-            else if (allowDyn) (1, 900000.0 + log(u32I64ToFloat(entry.weight) + 50.0) * 900.0 - intToFloat(rank) * 1200.0 + (ctx + nFast * 0.5) * 1800.0 + userStoreUnigramBoost(env.user, entry.text) * 1200.0)
-            else (1, 900000.0 - intToFloat(rank) * 1500.0);
-          vecPush(exactItems, MkExactItem {
-            text: entry.text, code: exactCode, comment: cellGet(comment), badge: cellGet(badge),
-            sortBucket: bucket, orderScore: ord, baseScore: base, posteriorScore: cellNew(base + nFast),
-            dictWeight: entry.weight, isSingle: isSingle, isUser: false,
-          })
-        };
-        cellSet(ri, rank + 1)
+          continue(rank + 1)
+        }
       };
 
       // 1c. Prefix completions when `exactLen < schemaMaxLen`
       if (exactLen < schemaMaxLen && vecLen(exactItems) < 15) {
         let need = 15 - vecLen(exactItems); let prefBucket = if (env.config.shortestCodeFirst) 3 else 1;
-        let uPrefs = userStoreLookupPrefix(env.user, exactCode, 4); let upi = cellNew(0);
-        while (cellGet(upi) < vecLen(uPrefs)) {
-          let (pcode, utext, ucnt) = vecGetOr(uPrefs, cellGet(upi), (packedEmpty(), "", 0));
-          if (markSeenStr(exactSeen, utext)) vecPush(exactItems, MkExactItem {
-            text: utext, code: pcode, comment: completionHint(env.config.showCompletionHint, pcode, exactLen),
-            badge: badgeUserPhrase(), sortBucket: prefBucket, orderScore: 50000.0 + intToFloat(ucnt),
-            baseScore: 7.5, posteriorScore: cellNew(7.5), dictWeight: 50000000, isSingle: utf8CharCount(utext) == 1, isUser: true,
-          });
-          cellSet(upi, cellGet(upi) + 1)
+        let uPrefs = userStoreLookupPrefix(env.user, exactCode, 4);
+        for (upi = 0) {
+          if (upi < vecLen(uPrefs)) {
+            let (pcode, utext, ucnt) = vecGetOr(uPrefs, upi, (packedEmpty(), "", 0));
+            if (markSeenStr(exactSeen, utext)) vecPush(exactItems, MkExactItem {
+              text: utext, code: pcode, comment: completionHint(env.config.showCompletionHint, pcode, exactLen),
+              badge: badgeUserPhrase(), sortBucket: prefBucket, orderScore: 50000.0 + intToFloat(ucnt),
+              baseScore: 7.5, posteriorScore: cellNew(7.5), dictWeight: 50000000, isSingle: utf8CharCount(utext) == 1, isUser: true,
+            });
+            continue(upi + 1)
+          }
         };
-        let dPrefs = lookupLongerPrefix(dict, exactCode, need, false); let dpi = cellNew(0);
-        while (cellGet(dpi) < vecLen(dPrefs)) {
-          let e = vecGetOr(dPrefs, cellGet(dpi), dummyEntry);
-          if (markSeenStr(exactSeen, e.text)) {
-            let dwF = u32I64ToFloat(e.weight); let bs = 0.45 * log(dwF + 50.0);
-            vecPush(exactItems, MkExactItem {
-              text: e.text, code: e.code, comment: completionHint(env.config.showCompletionHint, e.code, exactLen),
-              badge: badgeNone(), sortBucket: prefBucket, orderScore: dwF * 0.0001,
-              baseScore: bs, posteriorScore: cellNew(bs), dictWeight: e.weight, isSingle: dictEntryIsSingleChar(e), isUser: false,
-            })
-          };
-          cellSet(dpi, cellGet(dpi) + 1)
+        let dPrefs = lookupLongerPrefix(dict, exactCode, need, false);
+        for (dpi = 0) {
+          if (dpi < vecLen(dPrefs)) {
+            let e = vecGetOr(dPrefs, dpi, dummyEntry);
+            if (markSeenStr(exactSeen, e.text)) {
+              let dwF = u32I64ToFloat(e.weight); let bs = 0.45 * log(dwF + 50.0);
+              vecPush(exactItems, MkExactItem {
+                text: e.text, code: e.code, comment: completionHint(env.config.showCompletionHint, e.code, exactLen),
+                badge: badgeNone(), sortBucket: prefBucket, orderScore: dwF * 0.0001,
+                baseScore: bs, posteriorScore: cellNew(bs), dictWeight: e.weight, isSingle: dictEntryIsSingleChar(e), isUser: false,
+              })
+            };
+            continue(dpi + 1)
+          }
         }
       };
       vecSortBy(exactItems, dummyExactItem(), (a: ExactItem, b: ExactItem) ->
@@ -481,97 +525,127 @@ pub def buildStandardAndTypoCandidates(
       let fuzzyItems: Vec FuzzyItem = vecNew();
       if (env.config.typo.enabled && vecLen(observations) >= 2) {
         let hyps = generateHypothesesWithOptions(observations, env.keyLayout, env.user.touchProfile, env.config.typo.enabled, env.config.typo.touchHitboxAdapt, schemaAllowsZCode(env.config.schema));
-        let fuzzySeen: Map String Bool = mapNew(); let esi = cellNew(0);
-        while (cellGet(esi) < vecLen(exactItems)) {
-          let it = vecGetOr(exactItems, cellGet(esi), dummyExactItem());
-          if (it.sortBucket <= 2) mapInsert(fuzzySeen, it.text, true);
-          cellSet(esi, cellGet(esi) + 1)
+        let fuzzySeen: Map String Bool = mapNew();
+        for (esi = 0) {
+          if (esi < vecLen(exactItems)) {
+            let it = vecGetOr(exactItems, esi, dummyExactItem());
+            if (it.sortBucket <= 2) mapInsert(fuzzySeen, it.text, true);
+            continue(esi + 1)
+          }
         };
         let spatialScale = match env.aux { Some(a) if (auxHasUnigrams(a)) -> lmW.spatialScale, _ -> 2.05 };
         let dummyHyp = MkCodeHypothesis { code: packedEmpty(), spatialLogp: 0.0, kind: Exact, boundarySlip: false };
-        let hi = cellNew(0);
-        while (cellGet(hi) < vecLen(hyps)) {
-          let h = vecGetOr(hyps, cellGet(hi), dummyHyp);
-          if (!isExactCorrection(h.kind) && h.code.raw != exactCode.raw) {
-            let uHits = userStoreLookupExact(env.user, h.code); let uLim = minInt(vecLen(uHits), 2); let uhi = cellNew(0);
-            while (cellGet(uhi) < uLim) {
-              let (utext, ucnt, _) = vecGetOr(uHits, cellGet(uhi), ("", 0, 0));
-              if (markSeenStr(fuzzySeen, utext)) {
-                let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW);
-                let nFast = match neuralView { Some(nv) -> lmW.neuralScale * smoothNeuralScore(neuralScorePhraseFast(nv, activeState, utext)), None -> 0.0 };
-                let base = spatialScale * h.spatialLogp + 9.0 + log(intToFloat(ucnt) + 1.0) * 0.75 + ctx;
-                vecPush(fuzzyItems, MkFuzzyItem { text: utext, code: h.code, baseScore: base, posteriorScore: cellNew(base + nFast), boundarySlip: h.boundarySlip, kind: h.kind, dictWeight: 50000000, isSingle: utf8CharCount(utext) == 1, spatialLogp: h.spatialLogp })
-              };
-              cellSet(uhi, cellGet(uhi) + 1)
-            };
-            let dHits = lookupExact(dict, h.code, false); let dLim = minInt(vecLen(dHits), 4); let dhi = cellNew(0);
-            while (cellGet(dhi) < dLim) {
-              let e = vecGetOr(dHits, cellGet(dhi), dummyEntry);
-              if (markSeenStr(fuzzySeen, e.text)) {
-                let skipRare = e.weight < 5000 && match env.aux {
-                  Some(a) if (strLen(e.text) > 0) -> { let (ch, _) = utf8Next(e.text, 0); match unigramPrior(a, ch) { Some(u) -> u < 3.5, None -> true } },
-                  _ -> true,
-                };
-                if (!skipRare) {
-                  let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, e.text, lmW);
-                  let isSingle = dictEntryIsSingleChar(e);
-                  let prior = computeCandidatePrior(env.aux, e.weight, e.text, isSingle, packedLen(h.code), lmW);
-                  let base = spatialScale * h.spatialLogp + prior + ctx;
-                  vecPush(fuzzyItems, MkFuzzyItem { text: e.text, code: h.code, baseScore: base, posteriorScore: cellNew(base + scoreNeuralOpt(neuralView, activeState, env, e.text, false)), boundarySlip: h.boundarySlip, kind: h.kind, dictWeight: e.weight, isSingle: isSingle, spatialLogp: h.spatialLogp })
+        for (hi = 0) {
+          if (hi < vecLen(hyps)) {
+            let h = vecGetOr(hyps, hi, dummyHyp);
+            if (!isExactCorrection(h.kind) && h.code.raw != exactCode.raw) {
+              let uHits = userStoreLookupExact(env.user, h.code); let uLim = minInt(vecLen(uHits), 2);
+              for (uhi = 0) {
+                if (uhi < uLim) {
+                  let (utext, ucnt, _) = vecGetOr(uHits, uhi, ("", 0, 0));
+                  if (markSeenStr(fuzzySeen, utext)) {
+                    let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, utext, lmW);
+                    let nFast = match neuralView { Some(nv) -> lmW.neuralScale * smoothNeuralScore(neuralScorePhraseFast(nv, activeState, utext)), None -> 0.0 };
+                    let base = spatialScale * h.spatialLogp + 9.0 + log(intToFloat(ucnt) + 1.0) * 0.75 + ctx;
+                    vecPush(fuzzyItems, MkFuzzyItem { text: utext, code: h.code, baseScore: base, posteriorScore: cellNew(base + nFast), boundarySlip: h.boundarySlip, kind: h.kind, dictWeight: 50000000, isSingle: utf8CharCount(utext) == 1, spatialLogp: h.spatialLogp })
+                  };
+                  continue(uhi + 1)
                 }
               };
-              cellSet(dhi, cellGet(dhi) + 1)
-            }
-          };
-          cellSet(hi, cellGet(hi) + 1)
+              let dHits = lookupExact(dict, h.code, false); let dLim = minInt(vecLen(dHits), 4);
+              for (dhi = 0) {
+                if (dhi < dLim) {
+                  let e = vecGetOr(dHits, dhi, dummyEntry);
+                  if (markSeenStr(fuzzySeen, e.text)) {
+                    let skipRare = e.weight < 5000 && match env.aux {
+                      Some(a) if (strLen(e.text) > 0) -> { let (ch, _) = utf8Next(e.text, 0); match unigramPrior(a, ch) { Some(u) -> u < 3.5, None -> true } },
+                      _ -> true,
+                    };
+                    if (!skipRare) {
+                      let ctx = computeContextBoost(env.user, env.aux, env.lastCommitted, env.recentContext, e.text, lmW);
+                      let isSingle = dictEntryIsSingleChar(e);
+                      let prior = computeCandidatePrior(env.aux, e.weight, e.text, isSingle, packedLen(h.code), lmW);
+                      let base = spatialScale * h.spatialLogp + prior + ctx;
+                      vecPush(fuzzyItems, MkFuzzyItem { text: e.text, code: h.code, baseScore: base, posteriorScore: cellNew(base + scoreNeuralOpt(neuralView, activeState, env, e.text, false)), boundarySlip: h.boundarySlip, kind: h.kind, dictWeight: e.weight, isSingle: isSingle, spatialLogp: h.spatialLogp })
+                    }
+                  };
+                  continue(dhi + 1)
+                }
+              }
+            };
+            continue(hi + 1)
+          }
         };
         sortFuzzyDesc(fuzzyItems);
         match neuralView {
           Some(_) if (!vecIsEmpty(fuzzyItems)) -> {
-            let bestExactFast = cellNew(negInf()); let ei = cellNew(0);
-            while (cellGet(ei) < vecLen(exactItems)) {
-              let it = vecGetOr(exactItems, cellGet(ei), dummyExactItem());
-              if (it.sortBucket <= 2) cellSet(bestExactFast, maxFloat(cellGet(bestExactFast), cellGet(it.posteriorScore)));
-              cellSet(ei, cellGet(ei) + 1)
+            let bestExactFast = cellNew(negInf());
+            for (ei = 0) {
+              if (ei < vecLen(exactItems)) {
+                let it = vecGetOr(exactItems, ei, dummyExactItem());
+                if (it.sortBucket <= 2) cellSet(bestExactFast, maxFloat(cellGet(bestExactFast), cellGet(it.posteriorScore)));
+                continue(ei + 1)
+              }
             };
             let bestFuzzyFast = cellGet(vecGetOr(fuzzyItems, 0, dummyFuzzyItem()).posteriorScore);
             if (!isFiniteScore(cellGet(bestExactFast)) || bestFuzzyFast >= cellGet(bestExactFast) - 5.0) {
-              let refinedExact = cellNew(0); let exi = cellNew(0);
-              while (cellGet(exi) < vecLen(exactItems) && cellGet(refinedExact) < 2) {
-                let it = vecGetOr(exactItems, cellGet(exi), dummyExactItem());
-                if (it.sortBucket <= 2) {
-                  cellSet(refinedExact, cellGet(refinedExact) + 1);
-                  if (hasSecondChar(it.text)) cellSet(it.posteriorScore, it.baseScore + scoreNeuralOpt(neuralView, activeState, env, it.text, true))
-                };
-                cellSet(exi, cellGet(exi) + 1)
+              let refinedExact = cellNew(0);
+              for (exi = 0) {
+                if (exi < vecLen(exactItems) && cellGet(refinedExact) < 2) {
+                  let it = vecGetOr(exactItems, exi, dummyExactItem());
+                  if (it.sortBucket <= 2) {
+                    cellSet(refinedExact, cellGet(refinedExact) + 1);
+                    if (hasSecondChar(it.text)) cellSet(it.posteriorScore, it.baseScore + scoreNeuralOpt(neuralView, activeState, env, it.text, true))
+                  };
+                  continue(exi + 1)
+                }
               };
-              let refineK = minInt(vecLen(fuzzyItems), 4); let fi = cellNew(0);
-              while (cellGet(fi) < refineK) {
-                let f = vecGetOr(fuzzyItems, cellGet(fi), dummyFuzzyItem());
-                if (hasSecondChar(f.text)) cellSet(f.posteriorScore, f.baseScore + scoreNeuralOpt(neuralView, activeState, env, f.text, true));
-                cellSet(fi, cellGet(fi) + 1)
+              let refineK = minInt(vecLen(fuzzyItems), 4);
+              for (fi = 0) {
+                if (fi < refineK) {
+                  let f = vecGetOr(fuzzyItems, fi, dummyFuzzyItem());
+                  if (hasSecondChar(f.text)) cellSet(f.posteriorScore, f.baseScore + scoreNeuralOpt(neuralView, activeState, env, f.text, true));
+                  continue(fi + 1)
+                }
               };
-              while (vecLen(fuzzyItems) > 4) { let _ = vecPop(fuzzyItems); () };
+              for () {
+                if (vecLen(fuzzyItems) > 4) {
+                  let _ = vecPop(fuzzyItems); ();
+                  continue()
+                }
+              };
               sortFuzzyDesc(fuzzyItems)
-            } else { while (vecLen(fuzzyItems) > 4) { let _ = vecPop(fuzzyItems); () } }
+            } else { for () {
+              if (vecLen(fuzzyItems) > 4) {
+                let _ = vecPop(fuzzyItems); ();
+                continue()
+              }
+            } }
           },
-          _ -> { while (vecLen(fuzzyItems) > 4) { let _ = vecPop(fuzzyItems); () } },
+          _ -> { for () {
+            if (vecLen(fuzzyItems) > 4) {
+              let _ = vecPop(fuzzyItems); ();
+              continue()
+            }
+          } },
         }
       };
 
       // 3. Calibrated Softmax confidences & merge
       let hasDirectExact = cellNew(false); let bestExactMeta: Cell(Option ExactMeta) = cellNew(None);
-      let bestExactPost = cellNew(negInf()); let ei = cellNew(0);
-      while (cellGet(ei) < vecLen(exactItems)) {
-        let it = vecGetOr(exactItems, cellGet(ei), dummyExactItem());
-        if (it.sortBucket <= 2) {
-          if (!cellGet(hasDirectExact)) {
-            cellSet(hasDirectExact, true);
-            cellSet(bestExactMeta, Some(MkExactMeta { text: it.text, dictWeight: it.dictWeight, isSingle: it.isSingle, isUser: it.isUser }))
+      let bestExactPost = cellNew(negInf());
+      for (ei = 0) {
+        if (ei < vecLen(exactItems)) {
+          let it = vecGetOr(exactItems, ei, dummyExactItem());
+          if (it.sortBucket <= 2) {
+            if (!cellGet(hasDirectExact)) {
+              cellSet(hasDirectExact, true);
+              cellSet(bestExactMeta, Some(MkExactMeta { text: it.text, dictWeight: it.dictWeight, isSingle: it.isSingle, isUser: it.isUser }))
+            };
+            cellSet(bestExactPost, maxFloat(cellGet(bestExactPost), cellGet(it.posteriorScore)))
           };
-          cellSet(bestExactPost, maxFloat(cellGet(bestExactPost), cellGet(it.posteriorScore)))
-        };
-        cellSet(ei, cellGet(ei) + 1)
+          continue(ei + 1)
+        }
       };
       let topFuzzyMeta = if (vecLen(fuzzyItems) > 0) {
         let f = vecGetOr(fuzzyItems, 0, dummyFuzzyItem());
@@ -580,26 +654,34 @@ pub def buildStandardAndTypoCandidates(
       let hasDirect = cellGet(hasDirectExact);
       let poolScores: Vec Float = vecWithCap(1 + vecLen(fuzzyItems));
       if (hasDirect) vecPush(poolScores, cellGet(bestExactPost));
-      let fi = cellNew(0);
-      while (cellGet(fi) < vecLen(fuzzyItems)) { vecPush(poolScores, cellGet(vecGetOr(fuzzyItems, cellGet(fi), dummyFuzzyItem()).posteriorScore)); cellSet(fi, cellGet(fi) + 1) };
+      for (fi = 0) {
+        if (fi < vecLen(fuzzyItems)) {
+          vecPush(poolScores, cellGet(vecGetOr(fuzzyItems, fi, dummyFuzzyItem()).posteriorScore));
+          continue(fi + 1)
+        }
+      };
       let probs = softmaxConfidences(poolScores);
       let exactConf = if (hasDirect) vecGetOr(probs, 0, 1.0) else 0.0;
       let fuzzyOffset = if (hasDirect) 1 else 0;
 
-      let finalExact: Vec DecodeCandidate = vecWithCap(vecLen(exactItems)); let fei = cellNew(0);
-      while (cellGet(fei) < vecLen(exactItems)) {
-        let it = vecGetOr(exactItems, cellGet(fei), dummyExactItem());
-        vecPush(finalExact, mkCand(it.text, it.code, it.comment, it.badge, if (it.sortBucket <= 2) exactConf else exactConf * 0.5, true));
-        cellSet(fei, cellGet(fei) + 1)
+      let finalExact: Vec DecodeCandidate = vecWithCap(vecLen(exactItems));
+      for (fei = 0) {
+        if (fei < vecLen(exactItems)) {
+          let it = vecGetOr(exactItems, fei, dummyExactItem());
+          vecPush(finalExact, mkCand(it.text, it.code, it.comment, it.badge, if (it.sortBucket <= 2) exactConf else exactConf * 0.5, true));
+          continue(fei + 1)
+        }
       };
-      let promotedFuzzy: Vec DecodeCandidate = vecNew(); let secondaryFuzzy: Vec DecodeCandidate = vecNew(); let ffi = cellNew(0);
-      while (cellGet(ffi) < vecLen(fuzzyItems)) {
-        let idx = cellGet(ffi); let f = vecGetOr(fuzzyItems, idx, dummyFuzzyItem());
-        let conf = vecGetOr(probs, fuzzyOffset + idx, 0.0);
-        let cand = mkCand(f.text, f.code, correctionTagPrefix(f.kind) + packedAsString(f.code) + " " + fmtPct0(conf) + "%", badgeTypoCorrected(), conf, false);
-        if (vecIsEmpty(promotedFuzzy) && ((!hasDirect && conf >= env.config.typo.promoteThreshold * 0.78) || (f.boundarySlip && conf >= env.config.typo.promoteThreshold))) vecPush(promotedFuzzy, cand)
-        else if (conf >= env.config.typo.suggestThreshold || (!hasDirect && vecLen(secondaryFuzzy) < 2 && conf >= 0.20)) vecPush(secondaryFuzzy, cand);
-        cellSet(ffi, idx + 1)
+      let promotedFuzzy: Vec DecodeCandidate = vecNew(); let secondaryFuzzy: Vec DecodeCandidate = vecNew();
+      for (ffi = 0) {
+        if (ffi < vecLen(fuzzyItems)) {
+          let idx = ffi; let f = vecGetOr(fuzzyItems, idx, dummyFuzzyItem());
+          let conf = vecGetOr(probs, fuzzyOffset + idx, 0.0);
+          let cand = mkCand(f.text, f.code, correctionTagPrefix(f.kind) + packedAsString(f.code) + " " + fmtPct0(conf) + "%", badgeTypoCorrected(), conf, false);
+          if (vecIsEmpty(promotedFuzzy) && ((!hasDirect && conf >= env.config.typo.promoteThreshold * 0.78) || (f.boundarySlip && conf >= env.config.typo.promoteThreshold))) vecPush(promotedFuzzy, cand)
+          else if (conf >= env.config.typo.suggestThreshold || (!hasDirect && vecLen(secondaryFuzzy) < 2 && conf >= 0.20)) vecPush(secondaryFuzzy, cand);
+          continue(idx + 1)
+        }
       };
       pushCandRange(candidates, promotedFuzzy, 0);
       if (!vecIsEmpty(finalExact)) { vecPush(candidates, vecGetOr(finalExact, 0, emptyDecodeCandidate())); pushCandRange(candidates, secondaryFuzzy, 0); pushCandRange(candidates, finalExact, 1) }

@@ -50,19 +50,27 @@ def flatMapNew(cap: Int): FlatMap3 = MkFlatMap3 {
 }
 
 def flatMapClear(m: FlatMap3): Void = {
-  let ks = cellGet(m.keys); let us = cellGet(m.used); let n = cellGet(m.len); let i = cellNew(0);
-  while (cellGet(i) < n) { arraySet(ks, arrayGet(us, cellGet(i)), 0); cellSet(i, cellGet(i) + 1) };
+  let ks = cellGet(m.keys); let us = cellGet(m.used); let n = cellGet(m.len);
+  for (i = 0) {
+    if (i < n) {
+      arraySet(ks, arrayGet(us, i), 0);
+      continue(i + 1)
+    }
+  };
   cellSet(m.len, 0)
 }
 
 def flatMapFind(m: FlatMap3, cp: Int): Int = {
   let ks = cellGet(m.keys); let mask = arrayLen(ks) - 1; let slot = cellNew((cp * 40503) & mask);
   let res = cellNew(-1); let looping = cellNew(true);
-  while (cellGet(looping)) {
-    let s = cellGet(slot); let k = arrayGet(ks, s);
-    if (k == 0) cellSet(looping, false)
-    else if (k == cp) { cellSet(res, s); cellSet(looping, false) }
-    else cellSet(slot, (s + 1) & mask)
+  for () {
+    if (cellGet(looping)) {
+      let s = cellGet(slot); let k = arrayGet(ks, s);
+      if (k == 0) cellSet(looping, false)
+      else if (k == cp) { cellSet(res, s); cellSet(looping, false) }
+      else cellSet(slot, (s + 1) & mask);
+      continue()
+    }
   };
   cellGet(res)
 }
@@ -72,15 +80,19 @@ def flatMapGrow(m: FlatMap3): Void = {
   let oldV2 = cellGet(m.v2); let oldUsed = cellGet(m.used); let n = cellGet(m.len);
   let newCap = arrayLen(oldKs) * 2; let mask = newCap - 1;
   let newKs = arrayNewZeroed(newCap); let newV0 = arrayNewZeroed(newCap); let newV1 = arrayNewZeroed(newCap);
-  let newV2 = arrayNewZeroed(newCap); let newUsed = arrayNewZeroed(newCap); let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let os = arrayGet(oldUsed, cellGet(i)); let cp = arrayGet(oldKs, os);
-    let slot = cellNew((cp * 40503) & mask);
-    while (arrayGet(newKs, cellGet(slot)) != 0) cellSet(slot, (cellGet(slot) + 1) & mask);
-    let ns = cellGet(slot);
-    arraySet(newKs, ns, cp); arraySet(newV0, ns, arrayGet(oldV0, os));
-    arraySet(newV1, ns, arrayGet(oldV1, os)); arraySet(newV2, ns, arrayGet(oldV2, os));
-    arraySet(newUsed, cellGet(i), ns); cellSet(i, cellGet(i) + 1)
+  let newV2 = arrayNewZeroed(newCap); let newUsed = arrayNewZeroed(newCap);
+  for (i = 0) {
+    if (i < n) {
+      let os = arrayGet(oldUsed, i); let cp = arrayGet(oldKs, os);
+      let slot = for (slot = (cp * 40503) & mask) {
+        if (arrayGet(newKs, slot) != 0) continue((slot + 1) & mask) else slot
+      };
+      let ns = slot;
+      arraySet(newKs, ns, cp); arraySet(newV0, ns, arrayGet(oldV0, os));
+      arraySet(newV1, ns, arrayGet(oldV1, os)); arraySet(newV2, ns, arrayGet(oldV2, os));
+      arraySet(newUsed, i, ns);
+      continue(i + 1)
+    }
   };
   cellSet(m.keys, newKs); cellSet(m.v0, newV0); cellSet(m.v1, newV1); cellSet(m.v2, newV2); cellSet(m.used, newUsed)
 }
@@ -89,13 +101,16 @@ def flatMapInsert(m: FlatMap3, cp: Int, a: Float, b: Float, c: Float): Void = {
   if ((cellGet(m.len) + 1) * 2 >= arrayLen(cellGet(m.keys))) flatMapGrow(m);
   let ks = cellGet(m.keys); let mask = arrayLen(ks) - 1; let slot = cellNew((cp * 40503) & mask);
   let looping = cellNew(true);
-  while (cellGet(looping)) {
-    let s = cellGet(slot); let k = arrayGet(ks, s);
-    if (k == 0 || k == cp) {
-      if (k == 0) { arraySet(ks, s, cp); let idx = cellGet(m.len); arraySet(cellGet(m.used), idx, s); cellSet(m.len, idx + 1) };
-      arraySet(cellGet(m.v0), s, a); arraySet(cellGet(m.v1), s, b); arraySet(cellGet(m.v2), s, c);
-      cellSet(looping, false)
-    } else cellSet(slot, (s + 1) & mask)
+  for () {
+    if (cellGet(looping)) {
+      let s = cellGet(slot); let k = arrayGet(ks, s);
+      if (k == 0 || k == cp) {
+        if (k == 0) { arraySet(ks, s, cp); let idx = cellGet(m.len); arraySet(cellGet(m.used), idx, s); cellSet(m.len, idx + 1) };
+        arraySet(cellGet(m.v0), s, a); arraySet(cellGet(m.v1), s, b); arraySet(cellGet(m.v2), s, c);
+        cellSet(looping, false)
+      } else cellSet(slot, (s + 1) & mask);
+      continue()
+    }
   }
 }
 
@@ -105,8 +120,13 @@ def flatMapUpdateMaxV2(m: FlatMap3, cp: Int, v: Float): Bool = {
 }
 
 def smallFind(ks: MutArray Int, n: Int, cp: Int): Int = {
-  let i = cellNew(0); let found = cellNew(-1);
-  while (cellGet(i) < n && cellGet(found) < 0) { if (arrayGet(ks, cellGet(i)) == cp) cellSet(found, cellGet(i)); cellSet(i, cellGet(i) + 1) };
+  let found = cellNew(-1);
+  for (i = 0) {
+    if (i < n && cellGet(found) < 0) {
+      if (arrayGet(ks, i) == cp) cellSet(found, i);
+      continue(i + 1)
+    }
+  };
   cellGet(found)
 }
 
@@ -159,8 +179,13 @@ pub def predictNextWords(
 ): Vec String = {
   let limit = clampInt(maxCount, 1, 16); let ctxLen = vecLen(recentContext);
   if (ctxLen == 0) {
-    let out: Vec String = vecNew(); let n = minInt(limit, 10); let i = cellNew(0);
-    while (cellGet(i) < n) { vecPush(out, starterAt(cellGet(i))); cellSet(i, cellGet(i) + 1) };
+    let out: Vec String = vecNew(); let n = minInt(limit, 10);
+    for (i = 0) {
+      if (i < n) {
+        vecPush(out, starterAt(i));
+        continue(i + 1)
+      }
+    };
     out
   } else {
     let p1 = vecGetOr(recentContext, ctxLen - 1, 0);
@@ -170,14 +195,16 @@ pub def predictNextWords(
     let pool: Vec PredCand = vecNew();
 
     // 1. Personal word bigrams
-    let personalWords = userStoreNextWordsAfter(user, recentContext, lastCommitted); let pi = cellNew(0);
-    while (cellGet(pi) < vecLen(personalWords)) {
-      let (w, sc) = vecGetOr(personalWords, cellGet(pi), ("", 0.0));
-      if (strLen(w) > 0 && match prev2Str { Some(p2s) -> p2s != w, None -> true }) {
-        let (firstCh, _) = utf8Next(w, 0);
-        vecPush(pool, MkPredCand { text: w, firstCh: firstCh, score: cellNew(sc), isSingle: utf8CharCount(w) == 1, isCompletion: false, isPersonal: true })
-      };
-      cellSet(pi, cellGet(pi) + 1)
+    let personalWords = userStoreNextWordsAfter(user, recentContext, lastCommitted);
+    for (pi = 0) {
+      if (pi < vecLen(personalWords)) {
+        let (w, sc) = vecGetOr(personalWords, pi, ("", 0.0));
+        if (strLen(w) > 0 && match prev2Str { Some(p2s) -> p2s != w, None -> true }) {
+          let (firstCh, _) = utf8Next(w, 0);
+          vecPush(pool, MkPredCand { text: w, firstCh: firstCh, score: cellNew(sc), isSingle: utf8CharCount(w) == 1, isCompletion: false, isPersonal: true })
+        };
+        continue(pi + 1)
+      }
     };
 
     // 2. Corpus char N-gram + dictionary-validated 2-char word expansion
@@ -185,35 +212,41 @@ pub def predictNextWords(
       None -> (),
       Some(aux) -> {
         let firstMap = flatMapNew(512);
-        let bgs = bigramsAfter(aux, p1); let bgi = cellNew(0);
-        while (cellGet(bgi) < vecLen(bgs)) {
-          let hit = vecGetOr(bgs, cellGet(bgi), MkNextCharBoost { cp: 0, boost: 0.0 });
-          if (isCjkIdeograph(hit.cp)) flatMapInsert(firstMap, hit.cp, match unigramPrior(aux, hit.cp) { Some(u) -> u, None -> 0.0 }, hit.boost, 0.0);
-          cellSet(bgi, cellGet(bgi) + 1)
+        let bgs = bigramsAfter(aux, p1);
+        for (bgi = 0) {
+          if (bgi < vecLen(bgs)) {
+            let hit = vecGetOr(bgs, bgi, MkNextCharBoost { cp: 0, boost: 0.0 });
+            if (isCjkIdeograph(hit.cp)) flatMapInsert(firstMap, hit.cp, match unigramPrior(aux, hit.cp) { Some(u) -> u, None -> 0.0 }, hit.boost, 0.0);
+            continue(bgi + 1)
+          }
         };
         match p2 {
           Some(prev2) -> {
-            let tgs = trigramsAfter(aux, prev2, p1); let tgi = cellNew(0);
-            while (cellGet(tgi) < vecLen(tgs)) {
-              let hit = vecGetOr(tgs, cellGet(tgi), MkNextCharBoost { cp: 0, boost: 0.0 });
-              if (isCjkIdeograph(hit.cp) && !flatMapUpdateMaxV2(firstMap, hit.cp, hit.boost)) {
-                flatMapInsert(firstMap, hit.cp, match unigramPrior(aux, hit.cp) { Some(u) -> u, None -> 0.0 }, bigramBoost(aux, p1, hit.cp), hit.boost)
-              };
-              cellSet(tgi, cellGet(tgi) + 1)
+            let tgs = trigramsAfter(aux, prev2, p1);
+            for (tgi = 0) {
+              if (tgi < vecLen(tgs)) {
+                let hit = vecGetOr(tgs, tgi, MkNextCharBoost { cp: 0, boost: 0.0 });
+                if (isCjkIdeograph(hit.cp) && !flatMapUpdateMaxV2(firstMap, hit.cp, hit.boost)) {
+                  flatMapInsert(firstMap, hit.cp, match unigramPrior(aux, hit.cp) { Some(u) -> u, None -> 0.0 }, bigramBoost(aux, p1, hit.cp), hit.boost)
+                };
+                continue(tgi + 1)
+              }
             }
           },
           None -> (),
         };
         match neuralOpt {
           Some((nv, st)) -> {
-            let topChars = neuralTopNextChars(nv, st, 24); let ti = cellNew(0);
-            while (cellGet(ti) < vecLen(topChars)) {
-              let (c1, _) = vecGetOr(topChars, cellGet(ti), (0, 0.0));
-              if (isCjkIdeograph(c1) && flatMapFind(firstMap, c1) < 0) {
-                let tri = match p2 { Some(prev2) -> trigramBoost(aux, prev2, p1, c1), None -> 0.0 };
-                flatMapInsert(firstMap, c1, match unigramPrior(aux, c1) { Some(u) -> u, None -> 5.0 }, bigramBoost(aux, p1, c1), tri)
-              };
-              cellSet(ti, cellGet(ti) + 1)
+            let topChars = neuralTopNextChars(nv, st, 24);
+            for (ti = 0) {
+              if (ti < vecLen(topChars)) {
+                let (c1, _) = vecGetOr(topChars, ti, (0, 0.0));
+                if (isCjkIdeograph(c1) && flatMapFind(firstMap, c1) < 0) {
+                  let tri = match p2 { Some(prev2) -> trigramBoost(aux, prev2, p1, c1), None -> 0.0 };
+                  flatMapInsert(firstMap, c1, match unigramPrior(aux, c1) { Some(u) -> u, None -> 5.0 }, bigramBoost(aux, p1, c1), tri)
+                };
+                continue(ti + 1)
+              }
             }
           },
           None -> (),
@@ -223,120 +256,134 @@ pub def predictNextWords(
         let dummyFirst = MkFirstRankItem { ch: 0, cond: 0.0, uni: 0.0, bi: 0.0, tri: 0.0, rwkvLp1: None };
         let firstRanked: Vec FirstRankItem = vecNew();
         let fmKs = cellGet(firstMap.keys); let fmV0 = cellGet(firstMap.v0); let fmV1 = cellGet(firstMap.v1);
-        let fmV2 = cellGet(firstMap.v2); let fmUsed = cellGet(firstMap.used); let fei = cellNew(0);
-        while (cellGet(fei) < cellGet(firstMap.len)) {
-          let slot = arrayGet(fmUsed, cellGet(fei));
-          let c1 = arrayGet(fmKs, slot); let uni = arrayGet(fmV0, slot); let bi = arrayGet(fmV1, slot); let tri = arrayGet(fmV2, slot);
-          let rwkvLp1 = match neuralOpt { Some((nv, st)) -> Some(neuralScoreNextChar(nv, st, c1)), None -> None };
-          let dropWeak = uni < 4.0 && tri < 1.0 && !optFloatGt(rwkvLp1, -4.5);
-          let dropRepeat = c1 == p1 && tri < 1.5 && bi < 3.5 && !optFloatGt(rwkvLp1, -1.8);
-          if (!dropWeak && !dropRepeat) {
-            let ctxDisc = if (prev2IsWord && tri == 0.0) (if (optFloatGt(rwkvLp1, -4.8)) 0.15 else 1.45) else 0.0;
-            let rwkvBoost = match rwkvLp1 { Some(lp) -> clampFloat(lp + 6.0, -2.5, 5.5) * 0.90, None -> 0.0 };
-            vecPush(firstRanked, MkFirstRankItem { ch: c1, cond: uni + 0.78 * bi + 1.55 * tri + rwkvBoost - ctxDisc, uni: uni, bi: bi, tri: tri, rwkvLp1: rwkvLp1 })
-          };
-          cellSet(fei, cellGet(fei) + 1)
+        let fmV2 = cellGet(firstMap.v2); let fmUsed = cellGet(firstMap.used);
+        for (fei = 0) {
+          if (fei < cellGet(firstMap.len)) {
+            let slot = arrayGet(fmUsed, fei);
+            let c1 = arrayGet(fmKs, slot); let uni = arrayGet(fmV0, slot); let bi = arrayGet(fmV1, slot); let tri = arrayGet(fmV2, slot);
+            let rwkvLp1 = match neuralOpt { Some((nv, st)) -> Some(neuralScoreNextChar(nv, st, c1)), None -> None };
+            let dropWeak = uni < 4.0 && tri < 1.0 && !optFloatGt(rwkvLp1, -4.5);
+            let dropRepeat = c1 == p1 && tri < 1.5 && bi < 3.5 && !optFloatGt(rwkvLp1, -1.8);
+            if (!dropWeak && !dropRepeat) {
+              let ctxDisc = if (prev2IsWord && tri == 0.0) (if (optFloatGt(rwkvLp1, -4.8)) 0.15 else 1.45) else 0.0;
+              let rwkvBoost = match rwkvLp1 { Some(lp) -> clampFloat(lp + 6.0, -2.5, 5.5) * 0.90, None -> 0.0 };
+              vecPush(firstRanked, MkFirstRankItem { ch: c1, cond: uni + 0.78 * bi + 1.55 * tri + rwkvBoost - ctxDisc, uni: uni, bi: bi, tri: tri, rwkvLp1: rwkvLp1 })
+            };
+            continue(fei + 1)
+          }
         };
         vecStableSortBy(firstRanked, dummyFirst, (a: FirstRankItem, b: FirstRankItem) -> cmpFDesc(a.cond, b.cond));
 
         let strongKeys: MutArray Int = arrayNewZeroed(32); let strongVals: MutArray Float = arrayNewZeroed(32); let strongLen = cellNew(0);
         let secMap = flatMapNew(256); let dummySec = MkSecRankItem { ch: 0, raw: 0.0, uni2: 0.0, bi12: 0.0, tri12: 0.0 };
-        let topFirstCount = minInt(14, vecLen(firstRanked)); let fi = cellNew(0);
-        while (cellGet(fi) < topFirstCount) {
-          let item1 = vecGetOr(firstRanked, cellGet(fi), dummyFirst);
-          let c1 = item1.ch; let cond1 = item1.cond; let bi1 = item1.bi; let tri1 = item1.tri;
-          let strongRwkvComp = optFloatGt(item1.rwkvLp1, -1.75);
-          let isTriComp = cellNew(false); let isBiComp = cellNew(false); let compBonus = cellNew(0.0);
-          match p2 {
-            Some(prev2) -> {
-              let inDict3 = match dictWordWeight(dictOpt, tripleToString(prev2, p1, c1)) { Some(_) -> true, None -> false };
-              if (inDict3 || strongRwkvComp || (tri1 >= 0.35 && bi1 >= 1.0)) {
-                cellSet(isTriComp, true);
-                cellSet(compBonus, if (inDict3 || strongRwkvComp) 3.45 else { let v = 1.30 + 0.70 * tri1; if (v < 2.90) v else 2.90 })
-              }
-            },
-            None -> match dictWordWeight(dictOpt, pairToString(p1, c1)) {
-              Some(_) if (bi1 >= 2.6 || strongRwkvComp) -> { cellSet(isBiComp, true); cellSet(compBonus, 1.95) }, _ -> (),
-            },
-          };
-          vecPush(pool, MkPredCand {
-            text: codepointToString(c1), firstCh: c1, score: cellNew(cond1 + cellGet(compBonus)),
-            isSingle: true, isCompletion: cellGet(isTriComp) || cellGet(isBiComp), isPersonal: false,
-          });
-          if (!(cellGet(isTriComp) && (tri1 >= 0.35 || cellGet(compBonus) >= 3.0))) {
-            flatMapClear(secMap);
-            let bgs2 = bigramsAfter(aux, c1); let bi2Idx = cellNew(0);
-            while (cellGet(bi2Idx) < vecLen(bgs2)) {
-              let hit = vecGetOr(bgs2, cellGet(bi2Idx), MkNextCharBoost { cp: 0, boost: 0.0 });
-              if (isCjkIdeograph(hit.cp) && hit.boost >= 1.6) flatMapInsert(secMap, hit.cp, hit.boost, 0.0, 0.0);
-              cellSet(bi2Idx, cellGet(bi2Idx) + 1)
+        let topFirstCount = minInt(14, vecLen(firstRanked));
+        for (fi = 0) {
+          if (fi < topFirstCount) {
+            let item1 = vecGetOr(firstRanked, fi, dummyFirst);
+            let c1 = item1.ch; let cond1 = item1.cond; let bi1 = item1.bi; let tri1 = item1.tri;
+            let strongRwkvComp = optFloatGt(item1.rwkvLp1, -1.75);
+            let isTriComp = cellNew(false); let isBiComp = cellNew(false); let compBonus = cellNew(0.0);
+            match p2 {
+              Some(prev2) -> {
+                let inDict3 = match dictWordWeight(dictOpt, tripleToString(prev2, p1, c1)) { Some(_) -> true, None -> false };
+                if (inDict3 || strongRwkvComp || (tri1 >= 0.35 && bi1 >= 1.0)) {
+                  cellSet(isTriComp, true);
+                  cellSet(compBonus, if (inDict3 || strongRwkvComp) 3.45 else { let v = 1.30 + 0.70 * tri1; if (v < 2.90) v else 2.90 })
+                }
+              },
+              None -> match dictWordWeight(dictOpt, pairToString(p1, c1)) {
+                Some(_) if (bi1 >= 2.6 || strongRwkvComp) -> { cellSet(isBiComp, true); cellSet(compBonus, 1.95) }, _ -> (),
+              },
             };
-            let tgs2 = trigramsAfter(aux, p1, c1); let ti2Idx = cellNew(0);
-            while (cellGet(ti2Idx) < vecLen(tgs2)) {
-              let hit = vecGetOr(tgs2, cellGet(ti2Idx), MkNextCharBoost { cp: 0, boost: 0.0 });
-              if (isCjkIdeograph(hit.cp) && !flatMapUpdateMaxV2(secMap, hit.cp, hit.boost)) flatMapInsert(secMap, hit.cp, bigramBoost(aux, c1, hit.cp), 0.0, hit.boost);
-              cellSet(ti2Idx, cellGet(ti2Idx) + 1)
-            };
-            let secRanked: Vec SecRankItem = vecNew();
-            let smKs = cellGet(secMap.keys); let smV0 = cellGet(secMap.v0); let smV2 = cellGet(secMap.v2);
-            let smUsed = cellGet(secMap.used); let sei = cellNew(0);
-            while (cellGet(sei) < cellGet(secMap.len)) {
-              let slot = arrayGet(smUsed, cellGet(sei));
-              let c2 = arrayGet(smKs, slot); let bi12 = arrayGet(smV0, slot); let tri12 = arrayGet(smV2, slot);
-              let uni2 = match unigramPrior(aux, c2) { Some(u) -> u, None -> 0.0 };
-              if (!(uni2 < 4.5 && tri12 < 1.5) && !(bi12 < 1.6 && tri12 < 1.3)) {
-                vecPush(secRanked, MkSecRankItem { ch: c2, raw: 0.40 * bi12 + 0.70 * tri12 + 0.32 * uni2, uni2: uni2, bi12: bi12, tri12: tri12 })
-              };
-              cellSet(sei, cellGet(sei) + 1)
-            };
-            vecStableSortBy(secRanked, dummySec, (a: SecRankItem, b: SecRankItem) -> cmpFDesc(a.raw, b.raw));
-
-            let emittedForC1 = cellNew(0); let secCap = minInt(8, vecLen(secRanked)); let si = cellNew(0); let doneSec = cellNew(false);
-            while (cellGet(si) < secCap && !cellGet(doneSec)) {
-              let item2 = vecGetOr(secRanked, cellGet(si), dummySec);
-              let c2 = item2.ch; let bi12 = item2.bi12; let tri12 = item2.tri12; let w2 = pairToString(c1, c2);
-              let skipPrev2 = match prev2Str { Some(p2s) -> p2s == w2, None -> false };
-              if (!skipPrev2 && !(isNumeralPair(c1, c2) && !isNumeralChar(p1))) {
-                match dictWordWeight(dictOpt, w2) {
-                  None -> if (tri12 >= 1.6 && bi12 >= 2.8) {
-                    vecPush(pool, MkPredCand { text: w2, firstCh: c1, score: cellNew(cond1 + item2.raw - 3.10), isSingle: false, isCompletion: false, isPersonal: false });
-                    cellSet(emittedForC1, cellGet(emittedForC1) + 1);
-                    if (cellGet(emittedForC1) >= 2) cellSet(doneSec, true)
-                  },
-                  Some(wt) if (!(wt < 50000 && tri12 < 1.0)) -> {
-                    let rwkvW2 = match neuralOpt { Some((nv, st)) -> Some(neuralScorePhraseFast(nv, st, w2)), None -> None };
-                    if (!(isStandaloneCommonChar(c1) && tri12 == 0.0 && !optFloatGt(rwkvW2, -4.2))) {
-                      let comp3Bonus = match dictWordWeight(dictOpt, tripleToString(p1, c1, c2)) { Some(_) -> 1.40, None -> 0.0 };
-                      let triGroundBonus = if (tri12 > 0.0) 0.85 else if (optFloatGt(rwkvW2, -4.8)) 0.35 else -0.65;
-                      let rwkvW2Boost = match rwkvW2 { Some(lp) -> clampFloat(lp + 5.8, -1.8, 4.5) * 0.85, None -> 0.0 };
-                      let freqBonus = clampFloat(log(i64ToFloat(wt) + 100.0) - 11.0, -1.0, 2.2) * 0.40;
-                      let splitPenalty = if (cellGet(isBiComp) && comp3Bonus == 0.0 && tri12 < 0.8) 1.25 else 0.0;
-                      let sc2 = cond1 + item2.raw + triGroundBonus + rwkvW2Boost + freqBonus + comp3Bonus - 3.10 - splitPenalty;
-                      if (bi12 >= 3.4 && sc2 > cond1) smallFloatUpdateMax(strongKeys, strongVals, strongLen, c1, sc2);
-                      vecPush(pool, MkPredCand { text: w2, firstCh: c1, score: cellNew(sc2), isSingle: false, isCompletion: comp3Bonus > 0.0, isPersonal: false });
-                      cellSet(emittedForC1, cellGet(emittedForC1) + 1);
-                      if (cellGet(emittedForC1) >= 3) cellSet(doneSec, true)
-                    }
-                  },
-                  _ -> (),
+            vecPush(pool, MkPredCand {
+              text: codepointToString(c1), firstCh: c1, score: cellNew(cond1 + cellGet(compBonus)),
+              isSingle: true, isCompletion: cellGet(isTriComp) || cellGet(isBiComp), isPersonal: false,
+            });
+            if (!(cellGet(isTriComp) && (tri1 >= 0.35 || cellGet(compBonus) >= 3.0))) {
+              flatMapClear(secMap);
+              let bgs2 = bigramsAfter(aux, c1);
+              for (bi2Idx = 0) {
+                if (bi2Idx < vecLen(bgs2)) {
+                  let hit = vecGetOr(bgs2, bi2Idx, MkNextCharBoost { cp: 0, boost: 0.0 });
+                  if (isCjkIdeograph(hit.cp) && hit.boost >= 1.6) flatMapInsert(secMap, hit.cp, hit.boost, 0.0, 0.0);
+                  continue(bi2Idx + 1)
                 }
               };
-              cellSet(si, cellGet(si) + 1)
-            }
-          };
-          cellSet(fi, cellGet(fi) + 1)
+              let tgs2 = trigramsAfter(aux, p1, c1);
+              for (ti2Idx = 0) {
+                if (ti2Idx < vecLen(tgs2)) {
+                  let hit = vecGetOr(tgs2, ti2Idx, MkNextCharBoost { cp: 0, boost: 0.0 });
+                  if (isCjkIdeograph(hit.cp) && !flatMapUpdateMaxV2(secMap, hit.cp, hit.boost)) flatMapInsert(secMap, hit.cp, bigramBoost(aux, c1, hit.cp), 0.0, hit.boost);
+                  continue(ti2Idx + 1)
+                }
+              };
+              let secRanked: Vec SecRankItem = vecNew();
+              let smKs = cellGet(secMap.keys); let smV0 = cellGet(secMap.v0); let smV2 = cellGet(secMap.v2);
+              let smUsed = cellGet(secMap.used);
+              for (sei = 0) {
+                if (sei < cellGet(secMap.len)) {
+                  let slot = arrayGet(smUsed, sei);
+                  let c2 = arrayGet(smKs, slot); let bi12 = arrayGet(smV0, slot); let tri12 = arrayGet(smV2, slot);
+                  let uni2 = match unigramPrior(aux, c2) { Some(u) -> u, None -> 0.0 };
+                  if (!(uni2 < 4.5 && tri12 < 1.5) && !(bi12 < 1.6 && tri12 < 1.3)) {
+                    vecPush(secRanked, MkSecRankItem { ch: c2, raw: 0.40 * bi12 + 0.70 * tri12 + 0.32 * uni2, uni2: uni2, bi12: bi12, tri12: tri12 })
+                  };
+                  continue(sei + 1)
+                }
+              };
+              vecStableSortBy(secRanked, dummySec, (a: SecRankItem, b: SecRankItem) -> cmpFDesc(a.raw, b.raw));
+
+              let emittedForC1 = cellNew(0); let secCap = minInt(8, vecLen(secRanked)); let doneSec = cellNew(false);
+              for (si = 0) {
+                if (si < secCap && !cellGet(doneSec)) {
+                  let item2 = vecGetOr(secRanked, si, dummySec);
+                  let c2 = item2.ch; let bi12 = item2.bi12; let tri12 = item2.tri12; let w2 = pairToString(c1, c2);
+                  let skipPrev2 = match prev2Str { Some(p2s) -> p2s == w2, None -> false };
+                  if (!skipPrev2 && !(isNumeralPair(c1, c2) && !isNumeralChar(p1))) {
+                    match dictWordWeight(dictOpt, w2) {
+                      None -> if (tri12 >= 1.6 && bi12 >= 2.8) {
+                        vecPush(pool, MkPredCand { text: w2, firstCh: c1, score: cellNew(cond1 + item2.raw - 3.10), isSingle: false, isCompletion: false, isPersonal: false });
+                        cellSet(emittedForC1, cellGet(emittedForC1) + 1);
+                        if (cellGet(emittedForC1) >= 2) cellSet(doneSec, true)
+                      },
+                      Some(wt) if (!(wt < 50000 && tri12 < 1.0)) -> {
+                        let rwkvW2 = match neuralOpt { Some((nv, st)) -> Some(neuralScorePhraseFast(nv, st, w2)), None -> None };
+                        if (!(isStandaloneCommonChar(c1) && tri12 == 0.0 && !optFloatGt(rwkvW2, -4.2))) {
+                          let comp3Bonus = match dictWordWeight(dictOpt, tripleToString(p1, c1, c2)) { Some(_) -> 1.40, None -> 0.0 };
+                          let triGroundBonus = if (tri12 > 0.0) 0.85 else if (optFloatGt(rwkvW2, -4.8)) 0.35 else -0.65;
+                          let rwkvW2Boost = match rwkvW2 { Some(lp) -> clampFloat(lp + 5.8, -1.8, 4.5) * 0.85, None -> 0.0 };
+                          let freqBonus = clampFloat(log(i64ToFloat(wt) + 100.0) - 11.0, -1.0, 2.2) * 0.40;
+                          let splitPenalty = if (cellGet(isBiComp) && comp3Bonus == 0.0 && tri12 < 0.8) 1.25 else 0.0;
+                          let sc2 = cond1 + item2.raw + triGroundBonus + rwkvW2Boost + freqBonus + comp3Bonus - 3.10 - splitPenalty;
+                          if (bi12 >= 3.4 && sc2 > cond1) smallFloatUpdateMax(strongKeys, strongVals, strongLen, c1, sc2);
+                          vecPush(pool, MkPredCand { text: w2, firstCh: c1, score: cellNew(sc2), isSingle: false, isCompletion: comp3Bonus > 0.0, isPersonal: false });
+                          cellSet(emittedForC1, cellGet(emittedForC1) + 1);
+                          if (cellGet(emittedForC1) >= 3) cellSet(doneSec, true)
+                        }
+                      },
+                      _ -> (),
+                    }
+                  };
+                  continue(si + 1)
+                }
+              }
+            };
+            continue(fi + 1)
+          }
         };
         // Penalize bare orphan bound-morpheme chars
-        let sn = cellGet(strongLen); let pi2 = cellNew(0);
-        while (cellGet(pi2) < vecLen(pool)) {
-          let item = vecGetOr(pool, cellGet(pi2), dummyCand);
-          if (item.isSingle && !item.isCompletion && !item.isPersonal) {
-            let sIdx = smallFind(strongKeys, sn, item.firstCh);
-            if (sIdx >= 0 && arrayGet(strongVals, sIdx) > cellGet(item.score) + 0.25 && !isStandaloneCommonChar(item.firstCh)) {
-              cellSet(item.score, cellGet(item.score) - 3.2)
-            }
-          };
-          cellSet(pi2, cellGet(pi2) + 1)
+        let sn = cellGet(strongLen);
+        for (pi2 = 0) {
+          if (pi2 < vecLen(pool)) {
+            let item = vecGetOr(pool, pi2, dummyCand);
+            if (item.isSingle && !item.isCompletion && !item.isPersonal) {
+              let sIdx = smallFind(strongKeys, sn, item.firstCh);
+              if (sIdx >= 0 && arrayGet(strongVals, sIdx) > cellGet(item.score) + 0.25 && !isStandaloneCommonChar(item.firstCh)) {
+                cellSet(item.score, cellGet(item.score) - 3.2)
+              }
+            };
+            continue(pi2 + 1)
+          }
         }
       },
     };
@@ -344,21 +391,23 @@ pub def predictNextWords(
     vecStableSortBy(pool, dummyCand, (a: PredCand, b: PredCand) -> cmpFDesc(cellGet(a.score), cellGet(b.score)));
     let result: Vec String = vecNew(); let seen: Map String Bool = mapNew();
     let pfKeys: MutArray Int = arrayNewZeroed(32); let pfCounts: MutArray Int = arrayNewZeroed(32); let pfLen = cellNew(0);
-    let ci = cellNew(0);
-    while (cellGet(ci) < vecLen(pool) && vecLen(result) < limit) {
-      let cand = vecGetOr(pool, cellGet(ci), dummyCand);
-      let pIdx = smallFind(pfKeys, cellGet(pfLen), cand.firstCh);
-      let fc = if (pIdx >= 0) arrayGet(pfCounts, pIdx) else 0;
-      if ((fc < 2 || cand.isPersonal) && markSeenStr(seen, cand.text)) {
-        smallIntInc(pfKeys, pfCounts, pfLen, cand.firstCh); vecPush(result, cand.text)
-      };
-      cellSet(ci, cellGet(ci) + 1)
+    for (ci = 0) {
+      if (ci < vecLen(pool) && vecLen(result) < limit) {
+        let cand = vecGetOr(pool, ci, dummyCand);
+        let pIdx = smallFind(pfKeys, cellGet(pfLen), cand.firstCh);
+        let fc = if (pIdx >= 0) arrayGet(pfCounts, pIdx) else 0;
+        if ((fc < 2 || cand.isPersonal) && markSeenStr(seen, cand.text)) {
+          smallIntInc(pfKeys, pfCounts, pfLen, cand.firstCh); vecPush(result, cand.text)
+        };
+        continue(ci + 1)
+      }
     };
-    let si = cellNew(0);
-    while (cellGet(si) < 10 && vecLen(result) < limit) {
-      let s = starterAt(cellGet(si));
-      if (markSeenStr(seen, s)) vecPush(result, s);
-      cellSet(si, cellGet(si) + 1)
+    for (si = 0) {
+      if (si < 10 && vecLen(result) < limit) {
+        let s = starterAt(si);
+        if (markSeenStr(seen, s)) vecPush(result, s);
+        continue(si + 1)
+      }
     };
     result
   }

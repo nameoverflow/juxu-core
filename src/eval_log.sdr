@@ -49,11 +49,19 @@ def compactQueue(logger: EvalLogger): Void = {
   if (h > 0) {
     let total = vecLen(logger.queue);
     let tmp: Vec String = vecWithCap(if (total > h) total - h else 0);
-    let i = cellNew(h);
-    while (cellGet(i) < total) { vecPush(tmp, vecGetOr(logger.queue, cellGet(i), "")); cellSet(i, cellGet(i) + 1) };
+    for (i = h) {
+      if (i < total) {
+        vecPush(tmp, vecGetOr(logger.queue, i, ""));
+        continue(i + 1)
+      }
+    };
     vecClear(logger.queue);
-    let j = cellNew(0);
-    while (cellGet(j) < vecLen(tmp)) { vecPush(logger.queue, vecGetOr(tmp, cellGet(j), "")); cellSet(j, cellGet(j) + 1) };
+    for (j = 0) {
+      if (j < vecLen(tmp)) {
+        vecPush(logger.queue, vecGetOr(tmp, j, ""));
+        continue(j + 1)
+      }
+    };
     cellSet(logger.head, 0)
   }
 }
@@ -72,12 +80,13 @@ pub def evalLoggerDrainJsonl(logger: EvalLogger): String = {
   else {
     let out = bufWithCap(pending * 192);
     let h = cellGet(logger.head);
-    let i = cellNew(h);
-    while (cellGet(i) < vecLen(logger.queue)) {
-      let idx = cellGet(i);
-      if (idx > h) bufPushByte(out, 10);
-      bufPushStr(out, vecGetOr(logger.queue, idx, ""));
-      cellSet(i, idx + 1)
+    for (i = h) {
+      if (i < vecLen(logger.queue)) {
+        let idx = i;
+        if (idx > h) bufPushByte(out, 10);
+        bufPushStr(out, vecGetOr(logger.queue, idx, ""));
+        continue(idx + 1)
+      }
     };
     vecClear(logger.queue);
     cellSet(logger.head, 0);
@@ -98,19 +107,20 @@ pub def isSensitiveNumericText(s: String): Bool = {
     let onlyDigitOrSep = cellNew(true);
     let consecDigits = cellNew(0);
     let triggered = cellNew(false);
-    let pos = cellNew(0);
-    while (cellGet(pos) < n && !cellGet(triggered)) {
-      let (cp, next) = utf8Next(trimmed, cellGet(pos));
-      if (isDigitCodepoint(cp)) {
-        cellSet(hasDigit, true);
-        let c = cellGet(consecDigits) + 1;
-        cellSet(consecDigits, c);
-        if (c >= 4) cellSet(triggered, true)
-      } else {
-        cellSet(consecDigits, 0);
-        if (!isNumericSepCodepoint(cp)) cellSet(onlyDigitOrSep, false)
-      };
-      cellSet(pos, next)
+    for (pos = 0) {
+      if (pos < n && !cellGet(triggered)) {
+        let (cp, next) = utf8Next(trimmed, pos);
+        if (isDigitCodepoint(cp)) {
+          cellSet(hasDigit, true);
+          let c = cellGet(consecDigits) + 1;
+          cellSet(consecDigits, c);
+          if (c >= 4) cellSet(triggered, true)
+        } else {
+          cellSet(consecDigits, 0);
+          if (!isNumericSepCodepoint(cp)) cellSet(onlyDigitOrSep, false)
+        };
+        continue(next)
+      }
     };
     cellGet(triggered) || (cellGet(hasDigit) && cellGet(onlyDigitOrSep))
   }
@@ -120,16 +130,17 @@ pub def scrubNumericContext(ctx: String): String = {
   let n = strLen(ctx);
   let out = bufWithCap(n);
   let digits = bufNew();
-  let pos = cellNew(0);
-  while (cellGet(pos) < n) {
-    let (cp, next) = utf8Next(ctx, cellGet(pos));
-    if (isDigitCodepoint(cp)) bufPushCodepoint(digits, cp)
-    else {
-      bufPushStr(out, if (bufLen(digits) >= 4) "[NUM]" else bufToString(digits));
-      bufClear(digits);
-      bufPushCodepoint(out, cp)
-    };
-    cellSet(pos, next)
+  for (pos = 0) {
+    if (pos < n) {
+      let (cp, next) = utf8Next(ctx, pos);
+      if (isDigitCodepoint(cp)) bufPushCodepoint(digits, cp)
+      else {
+        bufPushStr(out, if (bufLen(digits) >= 4) "[NUM]" else bufToString(digits));
+        bufClear(digits);
+        bufPushCodepoint(out, cp)
+      };
+      continue(next)
+    }
   };
   bufPushStr(out, if (bufLen(digits) >= 4) "[NUM]" else bufToString(digits));
   bufToString(out)
@@ -139,10 +150,11 @@ pub def topCandSnapshots(cands: Vec Candidate): Vec EvalCandSnapshot = {
   let limit = minInt(vecLen(cands), maxLogCandidates());
   let out: Vec EvalCandSnapshot = vecWithCap(limit);
   let dummy = emptyCandidate();
-  let i = cellNew(0);
-  while (cellGet(i) < limit) {
-    vecPush(out, evalCandFromCandidate(vecGetOr(cands, cellGet(i), dummy)));
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < limit) {
+      vecPush(out, evalCandFromCandidate(vecGetOr(cands, i, dummy)));
+      continue(i + 1)
+    }
   };
   out
 }
@@ -172,14 +184,15 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
   if (tLen > 0) {
     bufPushStr(j, ",\"touches\":[");
     let dummyPt = MkTouchPoint { x: 0.0, y: 0.0 };
-    let i = cellNew(0);
-    while (cellGet(i) < tLen) {
-      let idx = cellGet(i);
-      if (idx > 0) bufPushByte(j, 44);
-      let pt = vecGetOr(ev.touches, idx, dummyPt);
-      bufPushByte(j, 91); bufPushStr(j, fmtFloat3(pt.x));
-      bufPushByte(j, 44); bufPushStr(j, fmtFloat3(pt.y)); bufPushByte(j, 93);
-      cellSet(i, idx + 1)
+    for (i = 0) {
+      if (i < tLen) {
+        let idx = i;
+        if (idx > 0) bufPushByte(j, 44);
+        let pt = vecGetOr(ev.touches, idx, dummyPt);
+        bufPushByte(j, 91); bufPushStr(j, fmtFloat3(pt.x));
+        bufPushByte(j, 44); bufPushStr(j, fmtFloat3(pt.y)); bufPushByte(j, 93);
+        continue(idx + 1)
+      }
     };
     bufPushByte(j, 93)
   };
@@ -195,17 +208,18 @@ pub def evalEventToJsonLine(ev: EvalEvent): String = {
   if (cLen > 0) {
     bufPushStr(j, ",\"cands\":[");
     let dummyC = emptyEvalCand();
-    let i = cellNew(0);
-    while (cellGet(i) < cLen) {
-      let idx = cellGet(i);
-      if (idx > 0) bufPushByte(j, 44);
-      let c = vecGetOr(ev.cands, idx, dummyC);
-      bufPushStr(j, "{\"t\":"); pushJsonStr(j, c.text);
-      bufPushStr(j, ",\"b\":"); bufPushStr(j, intToStr(c.badge));
-      bufPushStr(j, ",\"x\":"); bufPushStr(j, if (c.isExact) "1" else "0");
-      bufPushStr(j, ",\"c\":"); bufPushStr(j, fmtFloat2(c.confidence));
-      bufPushByte(j, 125);
-      cellSet(i, idx + 1)
+    for (i = 0) {
+      if (i < cLen) {
+        let idx = i;
+        if (idx > 0) bufPushByte(j, 44);
+        let c = vecGetOr(ev.cands, idx, dummyC);
+        bufPushStr(j, "{\"t\":"); pushJsonStr(j, c.text);
+        bufPushStr(j, ",\"b\":"); bufPushStr(j, intToStr(c.badge));
+        bufPushStr(j, ",\"x\":"); bufPushStr(j, if (c.isExact) "1" else "0");
+        bufPushStr(j, ",\"c\":"); bufPushStr(j, fmtFloat2(c.confidence));
+        bufPushByte(j, 125);
+        continue(idx + 1)
+      }
     };
     bufPushByte(j, 93)
   };

@@ -90,35 +90,63 @@ def dummyRs(): RecentSingle = MkRecentSingle { cp: 0, timestampMs: 0, commitId: 
 def pruneStrIntMapKeeping(m: Map String Int, maxLen: Int, prunedLen: Int, keep: String): Void =
   if (mapLen(m) > maxLen) {
     let toRemove = mapLen(m) - prunedLen; let all = mapEntries(m); let cands: Vec(String, Int) = vecNew();
-    let i = cellNew(0);
-    while (cellGet(i) < vecLen(all)) { let (k, v) = vecGetOr(all, cellGet(i), ("", 0)); if (k != keep) vecPush(cands, (k, v)); cellSet(i, cellGet(i) + 1) };
+    for (i = 0) {
+      if (i < vecLen(all)) {
+        let (k, v) = vecGetOr(all, i, ("", 0)); if (k != keep) vecPush(cands, (k, v));
+        continue(i + 1)
+      }
+    };
     vecSortBy(cands, ("", 0), (a, b) -> { let (ak, av) = a; let (bk, bv) = b; if (av != bv) av - bv else cmpStr(ak, bk) });
-    let rem = if (toRemove < vecLen(cands)) toRemove else vecLen(cands); let j = cellNew(0);
-    while (cellGet(j) < rem) { let (k, _) = vecGetOr(cands, cellGet(j), ("", 0)); let _ = mapRemove(m, k); cellSet(j, cellGet(j) + 1) }
+    let rem = if (toRemove < vecLen(cands)) toRemove else vecLen(cands);
+    for (j = 0) {
+      if (j < rem) {
+        let (k, _) = vecGetOr(cands, j, ("", 0)); let _ = mapRemove(m, k);
+        continue(j + 1)
+      }
+    }
   }
 
 def filterIndicesByPred(s: UserStore, shouldDrop: (String) -> Bool): Void = {
-  let newCodeIdx: Map Int (Vec String) = mapNew(); let cEntries = mapEntries(cellGet(s.codeIndex)); let ci = cellNew(0);
-  while (cellGet(ci) < vecLen(cEntries)) {
-    let (codeRaw, list) = vecGetOr(cEntries, cellGet(ci), (0, vecNew())); let kept: Vec String = vecNew(); let li = cellNew(0);
-    while (cellGet(li) < vecLen(list)) { let st = vecGetOr(list, cellGet(li), ""); if (!shouldDrop(st)) vecPush(kept, st); cellSet(li, cellGet(li) + 1) };
-    if (vecLen(kept) > 0) mapInsert(newCodeIdx, codeRaw, kept);
-    cellSet(ci, cellGet(ci) + 1)
+  let newCodeIdx: Map Int (Vec String) = mapNew(); let cEntries = mapEntries(cellGet(s.codeIndex));
+  for (ci = 0) {
+    if (ci < vecLen(cEntries)) {
+      let (codeRaw, list) = vecGetOr(cEntries, ci, (0, vecNew())); let kept: Vec String = vecNew();
+      for (li = 0) {
+        if (li < vecLen(list)) {
+          let st = vecGetOr(list, li, ""); if (!shouldDrop(st)) vecPush(kept, st);
+          continue(li + 1)
+        }
+      };
+      if (vecLen(kept) > 0) mapInsert(newCodeIdx, codeRaw, kept);
+      continue(ci + 1)
+    }
   };
   cellSet(s.codeIndex, newCodeIdx);
-  let newPIdx: Map String (Vec (Vec Int, String)) = mapNew(); let pEntries = mapEntries(cellGet(s.pinyinIndex)); let pi = cellNew(0);
-  while (cellGet(pi) < vecLen(pEntries)) {
-    let (pk, list) = vecGetOr(pEntries, cellGet(pi), ("", vecNew())); let kept: Vec(Vec Int, String) = vecNew(); let li = cellNew(0);
-    while (cellGet(li) < vecLen(list)) { let (syls, st) = vecGetOr(list, cellGet(li), (vecNew(), "")); if (!shouldDrop(st)) vecPush(kept, (syls, st)); cellSet(li, cellGet(li) + 1) };
-    if (vecLen(kept) > 0) mapInsert(newPIdx, pk, kept);
-    cellSet(pi, cellGet(pi) + 1)
+  let newPIdx: Map String (Vec (Vec Int, String)) = mapNew(); let pEntries = mapEntries(cellGet(s.pinyinIndex));
+  for (pi = 0) {
+    if (pi < vecLen(pEntries)) {
+      let (pk, list) = vecGetOr(pEntries, pi, ("", vecNew())); let kept: Vec(Vec Int, String) = vecNew();
+      for (li = 0) {
+        if (li < vecLen(list)) {
+          let (syls, st) = vecGetOr(list, li, (vecNew(), "")); if (!shouldDrop(st)) vecPush(kept, (syls, st));
+          continue(li + 1)
+        }
+      };
+      if (vecLen(kept) > 0) mapInsert(newPIdx, pk, kept);
+      continue(pi + 1)
+    }
   };
   cellSet(s.pinyinIndex, newPIdx)
 }
 
 def allCjkCodepoints(chars: Vec Int): Bool = {
-  let ok = cellNew(true); let i = cellNew(0);
-  while (cellGet(i) < vecLen(chars) && cellGet(ok)) { if (!isCjkIdeograph(vecGetOr(chars, cellGet(i), 0))) cellSet(ok, false); cellSet(i, cellGet(i) + 1) };
+  let ok = cellNew(true);
+  for (i = 0) {
+    if (i < vecLen(chars) && cellGet(ok)) {
+      if (!isCjkIdeograph(vecGetOr(chars, i, 0))) cellSet(ok, false);
+      continue(i + 1)
+    }
+  };
   cellGet(ok)
 }
 
@@ -133,17 +161,19 @@ pub def isPlausibleEnglishToken(trimmed: String): Bool = {
   let n = strLen(trimmed);
   if (n < 2 || n > 48) false
   else {
-    let allAllowed = cellNew(true); let hasAlpha = cellNew(false); let hasNonLower = cellNew(false); let hasVowel = cellNew(false); let i = cellNew(0);
-    while (cellGet(i) < n && cellGet(allAllowed)) {
-      let b = strByteAt(trimmed, cellGet(i));
-      if (!(isAsciiAlphaByte(b) || isAsciiDigitByte(b) || b == 45 || b == 95 || b == 46 || b == 43 || b == 35)) cellSet(allAllowed, false)
-      else {
-        if (isAsciiAlphaByte(b)) cellSet(hasAlpha, true);
-        if (!isAsciiLowerByte(b)) cellSet(hasNonLower, true);
-        let lo = if (isAsciiUpperByte(b)) b + 32 else b;
-        if (lo == 97 || lo == 101 || lo == 105 || lo == 111 || lo == 117 || lo == 121) cellSet(hasVowel, true)
-      };
-      cellSet(i, cellGet(i) + 1)
+    let allAllowed = cellNew(true); let hasAlpha = cellNew(false); let hasNonLower = cellNew(false); let hasVowel = cellNew(false);
+    for (i = 0) {
+      if (i < n && cellGet(allAllowed)) {
+        let b = strByteAt(trimmed, i);
+        if (!(isAsciiAlphaByte(b) || isAsciiDigitByte(b) || b == 45 || b == 95 || b == 46 || b == 43 || b == 35)) cellSet(allAllowed, false)
+        else {
+          if (isAsciiAlphaByte(b)) cellSet(hasAlpha, true);
+          if (!isAsciiLowerByte(b)) cellSet(hasNonLower, true);
+          let lo = if (isAsciiUpperByte(b)) b + 32 else b;
+          if (lo == 97 || lo == 101 || lo == 105 || lo == 111 || lo == 117 || lo == 121) cellSet(hasVowel, true)
+        };
+        continue(i + 1)
+      }
     };
     cellGet(allAllowed) && cellGet(hasAlpha) && (cellGet(hasNonLower) || cellGet(hasVowel))
   }
@@ -154,27 +184,31 @@ pub def isPlausibleEnglishToken(trimmed: String): Bool = {
 // ============================================================================
 
 pub def userStoreReindexPhrases(s: UserStore, encodePhrase: String -> Option PackedCode): Void = {
-  let idx: Map Int (Vec String) = mapNew(); let entries = mapEntries(s.phrases); let dp = dummyPhrase(); let i = cellNew(0);
-  while (cellGet(i) < vecLen(entries)) {
-    let (text, _) = vecGetOr(entries, cellGet(i), ("", dp));
-    match encodePhrase(text) {
-      Some(code) -> match mapGet(idx, code.raw) {
-        Some(b) -> vecPush(b, text),
-        None -> { let b: Vec String = vecNew(); vecPush(b, text); mapInsert(idx, code.raw, b) },
-      },
-      None -> (),
-    };
-    cellSet(i, cellGet(i) + 1)
+  let idx: Map Int (Vec String) = mapNew(); let entries = mapEntries(s.phrases); let dp = dummyPhrase();
+  for (i = 0) {
+    if (i < vecLen(entries)) {
+      let (text, _) = vecGetOr(entries, i, ("", dp));
+      match encodePhrase(text) {
+        Some(code) -> match mapGet(idx, code.raw) {
+          Some(b) -> vecPush(b, text),
+          None -> { let b: Vec String = vecNew(); vecPush(b, text); mapInsert(idx, code.raw, b) },
+        },
+        None -> (),
+      };
+      continue(i + 1)
+    }
   };
-  let buckets = mapEntries(idx); let bi = cellNew(0);
-  while (cellGet(bi) < vecLen(buckets)) {
-    let (_, bucket) = vecGetOr(buckets, cellGet(bi), (0, vecNew()));
-    vecSortBy(bucket, "", (a, b) -> {
-      let pa = match mapGet(s.phrases, a) { Some(p) -> p, None -> dp };
-      let pb = match mapGet(s.phrases, b) { Some(p) -> p, None -> dp };
-      if (pb.count != pa.count) pb.count - pa.count else cmpI64Desc(pb.lastSeq, pa.lastSeq)
-    });
-    cellSet(bi, cellGet(bi) + 1)
+  let buckets = mapEntries(idx);
+  for (bi = 0) {
+    if (bi < vecLen(buckets)) {
+      let (_, bucket) = vecGetOr(buckets, bi, (0, vecNew()));
+      vecSortBy(bucket, "", (a, b) -> {
+        let pa = match mapGet(s.phrases, a) { Some(p) -> p, None -> dp };
+        let pb = match mapGet(s.phrases, b) { Some(p) -> p, None -> dp };
+        if (pb.count != pa.count) pb.count - pa.count else cmpI64Desc(pb.lastSeq, pa.lastSeq)
+      });
+      continue(bi + 1)
+    }
   };
   cellSet(s.codeIndex, idx)
 }
@@ -185,15 +219,17 @@ pub def userStoreValidNextLettersMask(s: UserStore, prefixAscii: String): Int = 
   else match packedFromAscii(prefixAscii) {
     None -> 0,
     Some(pref) -> {
-      let (lo, hi) = packedPrefixRange(pref); let entries = mapEntries(idx); let mask = cellNew(0); let i = cellNew(0);
-      while (cellGet(i) < vecLen(entries)) {
-        let (raw, _) = vecGetOr(entries, cellGet(i), (0, vecNew()));
-        if (raw >= lo.raw && raw <= hi.raw) {
-          let (d0, d1, d2, d3, d4) = packedDigits(MkPackedCode { raw: raw });
-          let d = if (n == 0) d0 else if (n == 1) d1 else if (n == 2) d2 else if (n == 3) d3 else d4;
-          if (d >= 1 && d <= 26) cellSet(mask, cellGet(mask) | (1 << (d - 1)))
-        };
-        cellSet(i, cellGet(i) + 1)
+      let (lo, hi) = packedPrefixRange(pref); let entries = mapEntries(idx); let mask = cellNew(0);
+      for (i = 0) {
+        if (i < vecLen(entries)) {
+          let (raw, _) = vecGetOr(entries, i, (0, vecNew()));
+          if (raw >= lo.raw && raw <= hi.raw) {
+            let (d0, d1, d2, d3, d4) = packedDigits(MkPackedCode { raw: raw });
+            let d = if (n == 0) d0 else if (n == 1) d1 else if (n == 2) d2 else if (n == 3) d3 else d4;
+            if (d >= 1 && d <= 26) cellSet(mask, cellGet(mask) | (1 << (d - 1)))
+          };
+          continue(i + 1)
+        }
       };
       cellGet(mask)
     },
@@ -205,10 +241,11 @@ pub def userStoreLookupExactDetailed(s: UserStore, code: PackedCode): Vec (Strin
   match mapGet(cellGet(s.codeIndex), code.raw) {
     None -> out,
     Some(list) -> {
-      let i = cellNew(0);
-      while (cellGet(i) < vecLen(list)) {
-        match mapGet(s.phrases, vecGetOr(list, cellGet(i), "")) { Some(p) -> vecPush(out, (p.text, p.count, p.lastSeq, p.autoComposed)), None -> () };
-        cellSet(i, cellGet(i) + 1)
+      for (i = 0) {
+        if (i < vecLen(list)) {
+          match mapGet(s.phrases, vecGetOr(list, i, "")) { Some(p) -> vecPush(out, (p.text, p.count, p.lastSeq, p.autoComposed)), None -> () };
+          continue(i + 1)
+        }
       };
       out
     },
@@ -220,10 +257,11 @@ pub def userStoreLookupExact(s: UserStore, code: PackedCode): Vec (String, Int, 
   match mapGet(cellGet(s.codeIndex), code.raw) {
     None -> out,
     Some(list) -> {
-      let i = cellNew(0);
-      while (cellGet(i) < vecLen(list)) {
-        match mapGet(s.phrases, vecGetOr(list, cellGet(i), "")) { Some(p) -> vecPush(out, (p.text, p.count, p.lastSeq)), None -> () };
-        cellSet(i, cellGet(i) + 1)
+      for (i = 0) {
+        if (i < vecLen(list)) {
+          match mapGet(s.phrases, vecGetOr(list, i, "")) { Some(p) -> vecPush(out, (p.text, p.count, p.lastSeq)), None -> () };
+          continue(i + 1)
+        }
       };
       out
     },
@@ -232,25 +270,34 @@ pub def userStoreLookupExact(s: UserStore, code: PackedCode): Vec (String, Int, 
 
 pub def userStoreLookupPrefix(s: UserStore, prefix: PackedCode, limit: Int): Vec (PackedCode, String, Int) = {
   let (lo, hi) = packedPrefixRange(prefix); let singleKeyPrefix = packedLen(prefix) == 1;
-  let out: Vec (PackedCode, String, Int) = vecNew(); let entries = mapEntries(cellGet(s.codeIndex)); let i = cellNew(0);
-  while (cellGet(i) < vecLen(entries)) {
-    let (raw, texts) = vecGetOr(entries, cellGet(i), (0, vecNew()));
-    if (raw > lo.raw && raw <= hi.raw) {
-      let code = MkPackedCode { raw: raw }; let j = cellNew(0);
-      while (cellGet(j) < vecLen(texts)) {
-        match mapGet(s.phrases, vecGetOr(texts, cellGet(j), "")) {
-          Some(p) if (!(singleKeyPrefix && p.autoComposed && p.count < 4)) -> vecPush(out, (code, p.text, p.count)), _ -> (),
-        };
-        cellSet(j, cellGet(j) + 1)
-      }
-    };
-    cellSet(i, cellGet(i) + 1)
+  let out: Vec (PackedCode, String, Int) = vecNew(); let entries = mapEntries(cellGet(s.codeIndex));
+  for (i = 0) {
+    if (i < vecLen(entries)) {
+      let (raw, texts) = vecGetOr(entries, i, (0, vecNew()));
+      if (raw > lo.raw && raw <= hi.raw) {
+        let code = MkPackedCode { raw: raw };
+        for (j = 0) {
+          if (j < vecLen(texts)) {
+            match mapGet(s.phrases, vecGetOr(texts, j, "")) {
+              Some(p) if (!(singleKeyPrefix && p.autoComposed && p.count < 4)) -> vecPush(out, (code, p.text, p.count)), _ -> (),
+            };
+            continue(j + 1)
+          }
+        }
+      };
+      continue(i + 1)
+    }
   };
   vecSortBy(out, (MkPackedCode { raw: 0 }, "", 0), (a, b) -> { let (ac, _, acnt) = a; let (bc, _, bcnt) = b; let lc = packedLen(ac) - packedLen(bc); if (lc != 0) lc else bcnt - acnt });
   if (vecLen(out) <= limit) out
   else {
-    let trimmed: Vec (PackedCode, String, Int) = vecNew(); let k = cellNew(0);
-    while (cellGet(k) < limit) { vecPush(trimmed, vecGetOr(out, cellGet(k), (MkPackedCode { raw: 0 }, "", 0))); cellSet(k, cellGet(k) + 1) };
+    let trimmed: Vec (PackedCode, String, Int) = vecNew();
+    for (k = 0) {
+      if (k < limit) {
+        vecPush(trimmed, vecGetOr(out, k, (MkPackedCode { raw: 0 }, "", 0)));
+        continue(k + 1)
+      }
+    };
     trimmed
   }
 }
@@ -260,8 +307,13 @@ pub def userStoreLookupPrefix(s: UserStore, prefix: PackedCode, limit: Int): Vec
 // ============================================================================
 
 def packInitKeyStr(inits: Vec Int): String = {
-  let b = bufNew(); bufPushStr(b, intToStr(vecLen(inits))); let i = cellNew(0);
-  while (cellGet(i) < vecLen(inits)) { bufPushByte(b, 58); bufPushStr(b, intToStr(vecGetOr(inits, cellGet(i), 0))); cellSet(i, cellGet(i) + 1) };
+  let b = bufNew(); bufPushStr(b, intToStr(vecLen(inits)));
+  for (i = 0) {
+    if (i < vecLen(inits)) {
+      bufPushByte(b, 58); bufPushStr(b, intToStr(vecGetOr(inits, i, 0)));
+      continue(i + 1)
+    }
+  };
   bufToString(b)
 }
 
@@ -269,51 +321,71 @@ def indexPhrasePinyin(s: UserStore, text: String, charSyls: Int -> Vec Int, sylI
   let chars = utf8ToCodepoints(text); let len = vecLen(chars);
   if (len >= 2 && len <= 6 && allCjkCodepoints(chars)) {
     let readingsCell: Cell (Vec (Vec Int)) = cellNew(vecNew()); vecPush(cellGet(readingsCell), vecNew());
-    let ok = cellNew(true); let i = cellNew(0);
-    while (cellGet(i) < len && cellGet(ok)) {
-      let syls = charSyls(vecGetOr(chars, cellGet(i), 0));
-      if (vecLen(syls) == 0) cellSet(ok, false)
-      else {
-        let cur = cellGet(readingsCell); let next: Vec(Vec Int) = vecNew(); let ri = cellNew(0);
-        while (cellGet(ri) < vecLen(cur) && vecLen(next) < 16) {
-          let r = vecGetOr(cur, cellGet(ri), vecNew()); let takeSyls = if (vecLen(syls) < 4) vecLen(syls) else 4; let si = cellNew(0);
-          while (cellGet(si) < takeSyls && vecLen(next) < 16) {
-            let nr = cloneIntVec(r); vecPush(nr, vecGetOr(syls, cellGet(si), 0)); vecPush(next, nr);
-            cellSet(si, cellGet(si) + 1)
+    let ok = cellNew(true);
+    for (i = 0) {
+      if (i < len && cellGet(ok)) {
+        let syls = charSyls(vecGetOr(chars, i, 0));
+        if (vecLen(syls) == 0) cellSet(ok, false)
+        else {
+          let cur = cellGet(readingsCell); let next: Vec(Vec Int) = vecNew();
+          for (ri = 0) {
+            if (ri < vecLen(cur) && vecLen(next) < 16) {
+              let r = vecGetOr(cur, ri, vecNew()); let takeSyls = if (vecLen(syls) < 4) vecLen(syls) else 4;
+              for (si = 0) {
+                if (si < takeSyls && vecLen(next) < 16) {
+                  let nr = cloneIntVec(r); vecPush(nr, vecGetOr(syls, si, 0)); vecPush(next, nr);
+                  continue(si + 1)
+                }
+              };
+              continue(ri + 1)
+            }
           };
-          cellSet(ri, cellGet(ri) + 1)
+          cellSet(readingsCell, next)
         };
-        cellSet(readingsCell, next)
-      };
-      cellSet(i, cellGet(i) + 1)
+        continue(i + 1)
+      }
     };
     if (cellGet(ok)) {
-      let pIdx = cellGet(s.pinyinIndex); let finalReadings = cellGet(readingsCell); let fi = cellNew(0);
-      while (cellGet(fi) < vecLen(finalReadings)) {
-        let sylIds = vecGetOr(finalReadings, cellGet(fi), vecNew()); let inits: Vec Int = vecNew(); let ji = cellNew(0);
-        while (cellGet(ji) < vecLen(sylIds)) { let (initId, _) = sylInit(vecGetOr(sylIds, cellGet(ji), 0)); vecPush(inits, initId); cellSet(ji, cellGet(ji) + 1) };
-        let key = packInitKeyStr(inits);
-        match mapGet(pIdx, key) {
-          Some(bucket) -> {
-            let exists = cellNew(false); let bi = cellNew(0);
-            while (cellGet(bi) < vecLen(bucket) && !cellGet(exists)) {
-              let (bs, bt) = vecGetOr(bucket, cellGet(bi), (vecNew(), ""));
-              if (bt == text && intVecEq(bs, sylIds)) cellSet(exists, true);
-              cellSet(bi, cellGet(bi) + 1)
-            };
-            if (!cellGet(exists)) vecPush(bucket, (sylIds, text))
-          },
-          None -> { let bucket: Vec(Vec Int, String) = vecNew(); vecPush(bucket, (sylIds, text)); mapInsert(pIdx, key, bucket) },
-        };
-        cellSet(fi, cellGet(fi) + 1)
+      let pIdx = cellGet(s.pinyinIndex); let finalReadings = cellGet(readingsCell);
+      for (fi = 0) {
+        if (fi < vecLen(finalReadings)) {
+          let sylIds = vecGetOr(finalReadings, fi, vecNew()); let inits: Vec Int = vecNew();
+          for (ji = 0) {
+            if (ji < vecLen(sylIds)) {
+              let (initId, _) = sylInit(vecGetOr(sylIds, ji, 0)); vecPush(inits, initId);
+              continue(ji + 1)
+            }
+          };
+          let key = packInitKeyStr(inits);
+          match mapGet(pIdx, key) {
+            Some(bucket) -> {
+              let exists = cellNew(false);
+              for (bi = 0) {
+                if (bi < vecLen(bucket) && !cellGet(exists)) {
+                  let (bs, bt) = vecGetOr(bucket, bi, (vecNew(), ""));
+                  if (bt == text && intVecEq(bs, sylIds)) cellSet(exists, true);
+                  continue(bi + 1)
+                }
+              };
+              if (!cellGet(exists)) vecPush(bucket, (sylIds, text))
+            },
+            None -> { let bucket: Vec(Vec Int, String) = vecNew(); vecPush(bucket, (sylIds, text)); mapInsert(pIdx, key, bucket) },
+          };
+          continue(fi + 1)
+        }
       }
     }
   }
 }
 
 pub def userStoreReindexPinyinPhrases(s: UserStore, charSyls: Int -> Vec Int, sylInit: Int -> (Int, Bool)): Void = {
-  cellSet(s.pinyinIndex, mapNew()); let entries = mapEntries(s.phrases); let dp = dummyPhrase(); let i = cellNew(0);
-  while (cellGet(i) < vecLen(entries)) { let (text, _) = vecGetOr(entries, cellGet(i), ("", dp)); indexPhrasePinyin(s, text, charSyls, sylInit); cellSet(i, cellGet(i) + 1) }
+  cellSet(s.pinyinIndex, mapNew()); let entries = mapEntries(s.phrases); let dp = dummyPhrase();
+  for (i = 0) {
+    if (i < vecLen(entries)) {
+      let (text, _) = vecGetOr(entries, i, ("", dp)); indexPhrasePinyin(s, text, charSyls, sylInit);
+      continue(i + 1)
+    }
+  }
 }
 
 pub def userStoreHasPinyinPhrases(s: UserStore): Bool = mapLen(cellGet(s.pinyinIndex)) > 0
@@ -325,48 +397,65 @@ pub def userStoreLookupPinyinPhrasesConfirmed(
   let len = vecLen(constraints); let pIdx = cellGet(s.pinyinIndex);
   if (len < 2 || len > 6 || mapLen(pIdx) == 0) vecNew()
   else {
-    let inits: Vec Int = vecNew(); let i = cellNew(0);
-    while (cellGet(i) < len) {
-      let initId = match vecGetOr(constraints, cellGet(i), SylFull(0)) {
-        SylFull(sid) -> { let (id, _) = sylInit(sid); id }, SylInitial(id, _) -> id, SylPrefix(p) -> baseInitialId(p),
-      };
-      vecPush(inits, initId); cellSet(i, cellGet(i) + 1)
+    let inits: Vec Int = vecNew();
+    for (i = 0) {
+      if (i < len) {
+        let initId = match vecGetOr(constraints, i, SylFull(0)) {
+          SylFull(sid) -> { let (id, _) = sylInit(sid); id }, SylInitial(id, _) -> id, SylPrefix(p) -> baseInitialId(p),
+        };
+        vecPush(inits, initId);
+        continue(i + 1)
+      }
     };
     match mapGet(pIdx, packInitKeyStr(inits)) {
       None -> vecNew(),
       Some(bucket) -> {
-        let hits: Vec (String, Int, Int64, Bool) = vecNew(); let bi = cellNew(0);
-        while (cellGet(bi) < vecLen(bucket)) {
-          let (sylIds, text) = vecGetOr(bucket, cellGet(bi), (vecNew(), ""));
-          if (vecLen(sylIds) == len) {
-            let matched = cellNew(true); let j = cellNew(0);
-            while (cellGet(j) < len && cellGet(matched)) {
-              let sid = vecGetOr(sylIds, cellGet(j), 0);
-              match vecGetOr(constraints, cellGet(j), SylFull(0)) {
-                SylFull(reqSid) -> if (sid != reqSid) cellSet(matched, false),
-                SylInitial(_, reqDig) -> if (reqDig) { let (_, isDig) = sylInit(sid); if (!isDig) cellSet(matched, false) },
-                SylPrefix(pref) -> if (!strStartsWith(sylStr(sid), pref)) cellSet(matched, false),
+        let hits: Vec (String, Int, Int64, Bool) = vecNew();
+        for (bi = 0) {
+          if (bi < vecLen(bucket)) {
+            let (sylIds, text) = vecGetOr(bucket, bi, (vecNew(), ""));
+            if (vecLen(sylIds) == len) {
+              let matched = cellNew(true);
+              for (j = 0) {
+                if (j < len && cellGet(matched)) {
+                  let sid = vecGetOr(sylIds, j, 0);
+                  match vecGetOr(constraints, j, SylFull(0)) {
+                    SylFull(reqSid) -> if (sid != reqSid) cellSet(matched, false),
+                    SylInitial(_, reqDig) -> if (reqDig) { let (_, isDig) = sylInit(sid); if (!isDig) cellSet(matched, false) },
+                    SylPrefix(pref) -> if (!strStartsWith(sylStr(sid), pref)) cellSet(matched, false),
+                  };
+                  continue(j + 1)
+                }
               };
-              cellSet(j, cellGet(j) + 1)
+              if (cellGet(matched)) match mapGet(s.phrases, text) {
+                Some(up) if (!(up.autoComposed && up.count < 2)) -> {
+                  let dup = cellNew(false);
+                  for (hi = 0) {
+                    if (hi < vecLen(hits) && !cellGet(dup)) {
+                      let (ht, _, _, _) = vecGetOr(hits, hi, ("", 0, 0, false)); if (ht == up.text) cellSet(dup, true);
+                      continue(hi + 1)
+                    }
+                  };
+                  if (!cellGet(dup)) vecPush(hits, (up.text, up.count, up.lastSeq, up.autoComposed))
+                },
+                _ -> (),
+              }
             };
-            if (cellGet(matched)) match mapGet(s.phrases, text) {
-              Some(up) if (!(up.autoComposed && up.count < 2)) -> {
-                let dup = cellNew(false); let hi = cellNew(0);
-                while (cellGet(hi) < vecLen(hits) && !cellGet(dup)) { let (ht, _, _, _) = vecGetOr(hits, cellGet(hi), ("", 0, 0, false)); if (ht == up.text) cellSet(dup, true); cellSet(hi, cellGet(hi) + 1) };
-                if (!cellGet(dup)) vecPush(hits, (up.text, up.count, up.lastSeq, up.autoComposed))
-              },
-              _ -> (),
-            }
-          };
-          cellSet(bi, cellGet(bi) + 1)
+            continue(bi + 1)
+          }
         };
         vecSortBy(hits, ("", 0, 0, false), (a, b) -> {
           let (_, ac, asq, aa) = a; let (_, bc, bsq, ba) = b;
           let ma = if (aa) 1 else 0; let mb = if (ba) 1 else 0;
           if (ma != mb) ma - mb else if (bc != ac) bc - ac else cmpI64Desc(asq, bsq)
         });
-        let out: Vec (String, Int, Bool) = vecNew(); let keep = if (vecLen(hits) < limit) vecLen(hits) else limit; let ki = cellNew(0);
-        while (cellGet(ki) < keep) { let (t, c, _, ac) = vecGetOr(hits, cellGet(ki), ("", 0, 0, false)); vecPush(out, (t, c, ac)); cellSet(ki, cellGet(ki) + 1) };
+        let out: Vec (String, Int, Bool) = vecNew(); let keep = if (vecLen(hits) < limit) vecLen(hits) else limit;
+        for (ki = 0) {
+          if (ki < keep) {
+            let (t, c, _, ac) = vecGetOr(hits, ki, ("", 0, 0, false)); vecPush(out, (t, c, ac));
+            continue(ki + 1)
+          }
+        };
         out
       },
     }
@@ -380,19 +469,26 @@ pub def userStoreLookupPinyinPhrasesConfirmed(
 def prunePhrasesKeeping(s: UserStore, keep: String): Void =
   if (mapLen(s.phrases) > 6000) {
     let toRemove = mapLen(s.phrases) - 5000; let all = mapEntries(s.phrases); let dp = dummyPhrase();
-    let cands: Vec (String, Int, Int, Int64) = vecNew(); let i = cellNew(0);
-    while (cellGet(i) < vecLen(all)) {
-      let (k, p) = vecGetOr(all, cellGet(i), ("", dp));
-      if (k != keep) vecPush(cands, (k, if (p.autoComposed) 0 else 1, p.count, p.lastSeq));
-      cellSet(i, cellGet(i) + 1)
+    let cands: Vec (String, Int, Int, Int64) = vecNew();
+    for (i = 0) {
+      if (i < vecLen(all)) {
+        let (k, p) = vecGetOr(all, i, ("", dp));
+        if (k != keep) vecPush(cands, (k, if (p.autoComposed) 0 else 1, p.count, p.lastSeq));
+        continue(i + 1)
+      }
     };
     vecSortBy(cands, ("", 0, 0, 0), (a, b) -> {
       let (ak, am, ac, asq) = a; let (bk, bm, bc, bsq) = b;
       if (am != bm) am - bm else if (ac != bc) ac - bc else { let sc = cmpI64Asc(asq, bsq); if (sc != 0) sc else cmpStr(ak, bk) }
     });
     let rem = if (toRemove < vecLen(cands)) toRemove else vecLen(cands);
-    let evicted: Map String Bool = mapNew(); let j = cellNew(0);
-    while (cellGet(j) < rem) { let (k, _, _, _) = vecGetOr(cands, cellGet(j), ("", 0, 0, 0)); let _ = mapRemove(s.phrases, k); mapInsert(evicted, k, true); cellSet(j, cellGet(j) + 1) };
+    let evicted: Map String Bool = mapNew();
+    for (j = 0) {
+      if (j < rem) {
+        let (k, _, _, _) = vecGetOr(cands, j, ("", 0, 0, 0)); let _ = mapRemove(s.phrases, k); mapInsert(evicted, k, true);
+        continue(j + 1)
+      }
+    };
     if (mapLen(evicted) > 0) filterIndicesByPred(s, (st: String) -> mapContains(evicted, st))
   }
 
@@ -446,8 +542,13 @@ pub def userStoreTrimIdleMemory(s: UserStore): Void = cellSet(s.lastUndo, None)
 pub def userStoreBreakSingleBurst(s: UserStore): Void = cellSet(s.recentSingles, vecNew())
 
 pub def userStoreBeginCommitUndo(s: UserStore, timestampMs: Int64, prevLastCommitted: String, prevRecentContext: Vec Int): Void = {
-  let rs = cellGet(s.recentSingles); let clonedRs: Vec RecentSingle = vecNew(); let d = dummyRs(); let i = cellNew(0);
-  while (cellGet(i) < vecLen(rs)) { vecPush(clonedRs, vecGetOr(rs, cellGet(i), d)); cellSet(i, cellGet(i) + 1) };
+  let rs = cellGet(s.recentSingles); let clonedRs: Vec RecentSingle = vecNew(); let d = dummyRs();
+  for (i = 0) {
+    if (i < vecLen(rs)) {
+      vecPush(clonedRs, vecGetOr(rs, i, d));
+      continue(i + 1)
+    }
+  };
   cellSet(s.lastUndo, Some(MkCommitUndoSnapshot {
     tsMs: timestampMs, prevSeq: cellGet(s.seq), prevLastCommitted: prevLastCommitted,
     prevRecentContext: cloneIntVec(prevRecentContext), unigramPrev: cellNew(None), wordBigramPrev: cellNew(None),
@@ -469,11 +570,19 @@ pub def userStoreRollbackLastCommitIfWithin(s: UserStore, timestampMs: Int64, ma
         restoreOptEntry(s.unigramCounts, cellGet(undo.unigramPrev));
         restoreOptEntry(s.wordBigrams, cellGet(undo.wordBigramPrev));
         restoreOptEntry(s.charBigrams, cellGet(undo.charBigramPrev));
-        let pi = cellNew(0);
-        while (cellGet(pi) < vecLen(undo.pendingPrev)) { restoreOptEntry(s.pendingNgrams, Some(vecGetOr(undo.pendingPrev, cellGet(pi), ("", None)))); cellSet(pi, cellGet(pi) + 1) };
+        for (pi = 0) {
+          if (pi < vecLen(undo.pendingPrev)) {
+            restoreOptEntry(s.pendingNgrams, Some(vecGetOr(undo.pendingPrev, pi, ("", None))));
+            continue(pi + 1)
+          }
+        };
         match cellGet(undo.phrasePrev) { Some((ph, Some(up))) -> mapInsert(s.phrases, ph, up), Some((ph, None)) -> { let _ = userStoreRemovePhrase(s, ph); () }, None -> () };
-        let ei = cellNew(0);
-        while (cellGet(ei) < vecLen(undo.enwordsPrev)) { restoreOptEntry(s.englishWords, Some(vecGetOr(undo.enwordsPrev, cellGet(ei), ("", None)))); cellSet(ei, cellGet(ei) + 1) };
+        for (ei = 0) {
+          if (ei < vecLen(undo.enwordsPrev)) {
+            restoreOptEntry(s.englishWords, Some(vecGetOr(undo.enwordsPrev, ei, ("", None))));
+            continue(ei + 1)
+          }
+        };
         cellSet(s.dirty, true); Some((undo.prevLastCommitted, undo.prevRecentContext))
       }
     },
@@ -481,9 +590,13 @@ pub def userStoreRollbackLastCommitIfWithin(s: UserStore, timestampMs: Int64, ma
 
 def lastCodepoint(s: String): Option Int =
   if (strLen(s) <= 0) None else {
-    let pos = cellNew(0); let last = cellNew(0);
-    while (cellGet(pos) < strLen(s)) { let (cp, next) = utf8Next(s, cellGet(pos)); cellSet(last, cp); cellSet(pos, next) };
-    Some(cellGet(last))
+    let last = for (pos = 0, last = 0) {
+      if (pos < strLen(s)) {
+        let (cp, next) = utf8Next(s, pos);
+        continue(next, cp)
+      } else last
+    };
+    Some(last)
   }
 
 def firstCodepoint(s: String): Option Int = if (strLen(s) <= 0) None else { let (cp, _) = utf8Next(s, 0); Some(cp) }
@@ -511,8 +624,13 @@ def bumpPendingNgramExact(
       let prevCnt = mapGet(s.pendingNgrams, phrase);
       match cellGet(s.lastUndo) {
         Some(undo) -> {
-          let exists = cellNew(false); let i = cellNew(0);
-          while (cellGet(i) < vecLen(undo.pendingPrev) && !cellGet(exists)) { let (k, _) = vecGetOr(undo.pendingPrev, cellGet(i), ("", None)); if (k == phrase) cellSet(exists, true); cellSet(i, cellGet(i) + 1) };
+          let exists = cellNew(false);
+          for (i = 0) {
+            if (i < vecLen(undo.pendingPrev) && !cellGet(exists)) {
+              let (k, _) = vecGetOr(undo.pendingPrev, i, ("", None)); if (k == phrase) cellSet(exists, true);
+              continue(i + 1)
+            }
+          };
           if (!cellGet(exists)) vecPush(undo.pendingPrev, (phrase, prevCnt))
         },
         None -> (),
@@ -563,80 +681,90 @@ pub def userStoreRecordCommit(
         let lastItem = vecGetOr(rs, vecLen(rs) - 1, drs);
         if (timestampMs > 0 && lastItem.timestampMs > 0 && timestampMs - lastItem.timestampMs > 5000) vecClear(rs)
       };
-      let k = cellNew(0);
-      while (cellGet(k) < cLen) {
-        let kv = cellGet(k);
-        vecPush(rs, MkRecentSingle { cp: vecGetOr(committedChars, kv, 0), timestampMs: timestampMs, commitId: curSeq, isCommitStart: kv == 0, isCommitEnd: kv + 1 == cLen, passiveStream: passiveStream });
-        cellSet(k, kv + 1)
+      for (k = 0) {
+        if (k < cLen) {
+          let kv = k;
+          vecPush(rs, MkRecentSingle { cp: vecGetOr(committedChars, kv, 0), timestampMs: timestampMs, commitId: curSeq, isCommitStart: kv == 0, isCommitEnd: kv + 1 == cLen, passiveStream: passiveStream });
+          continue(kv + 1)
+        }
       };
       if (vecLen(rs) > 6) {
-        let kept: Vec RecentSingle = vecNew(); let ki = cellNew(vecLen(rs) - 6);
-        while (cellGet(ki) < vecLen(rs)) { vecPush(kept, vecGetOr(rs, cellGet(ki), drs)); cellSet(ki, cellGet(ki) + 1) };
+        let kept: Vec RecentSingle = vecNew();
+        for (ki = vecLen(rs) - 6) {
+          if (ki < vecLen(rs)) {
+            vecPush(kept, vecGetOr(rs, ki, drs));
+            continue(ki + 1)
+          }
+        };
         cellSet(s.recentSingles, kept)
       };
       let curRs = cellGet(s.recentSingles); let rn = vecLen(curRs);
       if (!autoPhrase || rn < 2) None
       else {
-        let promoted: Cell (Option String) = cellNew(None); let candLenCell = cellNew(4); let stopLoop = cellNew(false);
-        while (cellGet(candLenCell) >= 2 && !cellGet(stopLoop)) {
-          let candLen = cellGet(candLenCell);
-          if (rn >= candLen) {
-            let base = rn - candLen; let firstItem = vecGetOr(curRs, base, drs); let lastItem = vecGetOr(curRs, rn - 1, drs);
-            if (firstItem.isCommitStart && lastItem.isCommitEnd && firstItem.commitId != lastItem.commitId) {
-              let cb = bufNew(); let allSingle = cellNew(true); let anyPassive = cellNew(false); let si = cellNew(0);
-              while (cellGet(si) < candLen) {
-                let it = vecGetOr(curRs, base + cellGet(si), drs);
-                bufPushStr(cb, codepointToString(it.cp));
-                if (!(it.isCommitStart && it.isCommitEnd)) cellSet(allSingle, false);
-                if (it.passiveStream) cellSet(anyPassive, true);
-                cellSet(si, cellGet(si) + 1)
-              };
-              let cand = bufToString(cb);
-              if (isValidAutoPhraseText(cand)) {
-                if (mapContains(s.phrases, cand)) { if (candLen >= 3) cellSet(stopLoop, true) }
-                else {
-                  let (inDict, encFail) = match (encodePhrase, dictHasExact) {
-                    (Some(enc), Some(hasExact)) -> match enc(cand) { None -> (false, true), Some(code) -> (hasExact(code, cand), false) },
-                    _ -> (false, false),
-                  };
-                  if (inDict) { if (candLen >= 3) cellSet(stopLoop, true) }
-                  else if (!encFail) {
-                    let cohesion = match neural { Some((nv, bos)) -> neuralIsolatedPhraseCohesion(nv, bos, cand), None -> None };
-                    let seamBlocked = candLen == 2 && rn >= 3 && {
-                      let prevItem = vecGetOr(curRs, rn - 3, drs);
-                      (timestampMs == 0 || prevItem.timestampMs == 0 || timestampMs - prevItem.timestampMs <= 5000) && {
-                        let leftPair = codepointToString(prevItem.cp) + codepointToString(firstItem.cp);
-                        let leftIsWord = mapContains(s.phrases, leftPair) || match (encodePhrase, dictHasExact) {
-                          (Some(enc), Some(hasExact)) -> match enc(leftPair) { Some(lc) -> hasExact(lc, leftPair), None -> false }, _ -> false,
-                        };
-                        leftIsWord && match (cohesion, neural) {
-                          (Some((_, pmiBc)), Some((nv, bos))) -> match neuralIsolatedPhraseCohesion(nv, bos, leftPair) { Some((_, pmiAb)) -> pmiAb > pmiBc + 1.8 && pmiBc < 2.8, None -> false },
-                          _ -> false,
-                        }
-                      }
+        let promoted: Cell (Option String) = cellNew(None); let stopLoop = cellNew(false);
+        for (candLenCell = 4) {
+          if (candLenCell >= 2 && !cellGet(stopLoop)) {
+            let candLen = candLenCell;
+            if (rn >= candLen) {
+              let base = rn - candLen; let firstItem = vecGetOr(curRs, base, drs); let lastItem = vecGetOr(curRs, rn - 1, drs);
+              if (firstItem.isCommitStart && lastItem.isCommitEnd && firstItem.commitId != lastItem.commitId) {
+                let cb = bufNew(); let allSingle = cellNew(true); let anyPassive = cellNew(false);
+                for (si = 0) {
+                  if (si < candLen) {
+                    let it = vecGetOr(curRs, base + si, drs);
+                    bufPushStr(cb, codepointToString(it.cp));
+                    if (!(it.isCommitStart && it.isCommitEnd)) cellSet(allSingle, false);
+                    if (it.passiveStream) cellSet(anyPassive, true);
+                    continue(si + 1)
+                  }
+                };
+                let cand = bufToString(cb);
+                if (isValidAutoPhraseText(cand)) {
+                  if (mapContains(s.phrases, cand)) { if (candLen >= 3) cellSet(stopLoop, true) }
+                  else {
+                    let (inDict, encFail) = match (encodePhrase, dictHasExact) {
+                      (Some(enc), Some(hasExact)) -> match enc(cand) { None -> (false, true), Some(code) -> (hasExact(code, cand), false) },
+                      _ -> (false, false),
                     };
-                    if (!seamBlocked) {
-                      let maxI = (a: Int, b: Int) -> if (a > b) a else b;
-                      let (skipP, bump, effThr) = match cohesion {
-                        Some((isoCond, isoPmi)) ->
-                          if (cellGet(anyPassive)) (isoPmi <= 0.35, 1, maxI(autoThreshold, if (isoPmi >= 2.5) 2 else 3))
-                          else if (isoPmi < 0.0 || (candLen >= 3 && isoPmi < 0.5)) (true, 0, autoThreshold)
-                          else if (candLen == 2 && cellGet(allSingle) && isoCond > -3.85 && isoPmi > 4.0) (false, maxI(autoThreshold, 2), autoThreshold)
-                          else if (isoPmi < 1.0) (false, 1, maxI(autoThreshold, 3))
-                          else (false, 1, autoThreshold),
-                        None -> (false, 1, if (cellGet(anyPassive)) maxI(autoThreshold, 3) else autoThreshold),
+                    if (inDict) { if (candLen >= 3) cellSet(stopLoop, true) }
+                    else if (!encFail) {
+                      let cohesion = match neural { Some((nv, bos)) -> neuralIsolatedPhraseCohesion(nv, bos, cand), None -> None };
+                      let seamBlocked = candLen == 2 && rn >= 3 && {
+                        let prevItem = vecGetOr(curRs, rn - 3, drs);
+                        (timestampMs == 0 || prevItem.timestampMs == 0 || timestampMs - prevItem.timestampMs <= 5000) && {
+                          let leftPair = codepointToString(prevItem.cp) + codepointToString(firstItem.cp);
+                          let leftIsWord = mapContains(s.phrases, leftPair) || match (encodePhrase, dictHasExact) {
+                            (Some(enc), Some(hasExact)) -> match enc(leftPair) { Some(lc) -> hasExact(lc, leftPair), None -> false }, _ -> false,
+                          };
+                          leftIsWord && match (cohesion, neural) {
+                            (Some((_, pmiBc)), Some((nv, bos))) -> match neuralIsolatedPhraseCohesion(nv, bos, leftPair) { Some((_, pmiAb)) -> pmiAb > pmiBc + 1.8 && pmiBc < 2.8, None -> false },
+                            _ -> false,
+                          }
+                        }
                       };
-                      if (!skipP) match bumpPendingNgramExact(s, cand, bump, effThr, encodePhrase, dictHasExact, pinyinIndexFns) {
-                        Some(word) -> { cellSet(promoted, Some(word)); cellSet(stopLoop, true) },
-                        None -> match cohesion { Some((_, pmi)) if (candLen >= 3 && pmi >= 2.8) -> cellSet(stopLoop, true), _ -> () },
+                      if (!seamBlocked) {
+                        let maxI = (a: Int, b: Int) -> if (a > b) a else b;
+                        let (skipP, bump, effThr) = match cohesion {
+                          Some((isoCond, isoPmi)) ->
+                            if (cellGet(anyPassive)) (isoPmi <= 0.35, 1, maxI(autoThreshold, if (isoPmi >= 2.5) 2 else 3))
+                            else if (isoPmi < 0.0 || (candLen >= 3 && isoPmi < 0.5)) (true, 0, autoThreshold)
+                            else if (candLen == 2 && cellGet(allSingle) && isoCond > -3.85 && isoPmi > 4.0) (false, maxI(autoThreshold, 2), autoThreshold)
+                            else if (isoPmi < 1.0) (false, 1, maxI(autoThreshold, 3))
+                            else (false, 1, autoThreshold),
+                          None -> (false, 1, if (cellGet(anyPassive)) maxI(autoThreshold, 3) else autoThreshold),
+                        };
+                        if (!skipP) match bumpPendingNgramExact(s, cand, bump, effThr, encodePhrase, dictHasExact, pinyinIndexFns) {
+                          Some(word) -> { cellSet(promoted, Some(word)); cellSet(stopLoop, true) },
+                          None -> match cohesion { Some((_, pmi)) if (candLen >= 3 && pmi >= 2.8) -> cellSet(stopLoop, true), _ -> () },
+                        }
                       }
                     }
                   }
                 }
               }
-            }
-          };
-          cellSet(candLenCell, candLen - 1)
+            };
+            continue(candLen - 1)
+          }
         };
         cellGet(promoted)
       }
@@ -682,32 +810,46 @@ pub def userStoreNextWordsAfter(s: UserStore, recentContext: Vec Int, lastCommit
   else {
     let keys: Vec String = vecNew();
     if (strLen(lastCommitted) > 0) vecPush(keys, lastCommitted);
-    let n = vecLen(recentContext); let l = cellNew(if (n < 4) n else 4);
-    while (cellGet(l) >= 1) {
-      let lv = cellGet(l); let b = bufNew(); let i = cellNew(n - lv);
-      while (cellGet(i) < n) { bufPushStr(b, codepointToString(vecGetOr(recentContext, cellGet(i), 0))); cellSet(i, cellGet(i) + 1) };
-      let ks = bufToString(b); if (!strVecContains(keys, ks)) vecPush(keys, ks);
-      cellSet(l, lv - 1)
-    };
-    let scores: Map String Float = mapNew(); let entries = mapEntries(s.wordBigrams); let ei = cellNew(0);
-    while (cellGet(ei) < vecLen(entries)) {
-      let (bgKey, cnt) = vecGetOr(entries, cellGet(ei), ("", 0));
-      if (cnt > 0) match strSplitChar(bgKey, '\t') {
-        Cons(prev, Cons(next, _)) if (strLen(next) > 0 && strVecContains(keys, prev)) -> {
-          let prevLen = utf8CharCount(prev);
-          if (!(prevLen == 1 && cnt < 2)) {
-            let sc = 12.5 + log(intToFloat(cnt) + 1.0) * 1.6 + if (prevLen >= 2) 1.4 else 0.0;
-            match mapGet(scores, next) { Some(old) if (sc <= old) -> (), _ -> mapInsert(scores, next, sc) }
+    let n = vecLen(recentContext);
+    for (l = if (n < 4) n else 4) {
+      if (l >= 1) {
+        let lv = l; let b = bufNew();
+        for (i = n - lv) {
+          if (i < n) {
+            bufPushStr(b, codepointToString(vecGetOr(recentContext, i, 0)));
+            continue(i + 1)
           }
-        },
-        _ -> (),
-      };
-      cellSet(ei, cellGet(ei) + 1)
+        };
+        let ks = bufToString(b); if (!strVecContains(keys, ks)) vecPush(keys, ks);
+        continue(lv - 1)
+      }
+    };
+    let scores: Map String Float = mapNew(); let entries = mapEntries(s.wordBigrams);
+    for (ei = 0) {
+      if (ei < vecLen(entries)) {
+        let (bgKey, cnt) = vecGetOr(entries, ei, ("", 0));
+        if (cnt > 0) match strSplitChar(bgKey, '\t') {
+          Cons(prev, Cons(next, _)) if (strLen(next) > 0 && strVecContains(keys, prev)) -> {
+            let prevLen = utf8CharCount(prev);
+            if (!(prevLen == 1 && cnt < 2)) {
+              let sc = 12.5 + log(intToFloat(cnt) + 1.0) * 1.6 + if (prevLen >= 2) 1.4 else 0.0;
+              match mapGet(scores, next) { Some(old) if (sc <= old) -> (), _ -> mapInsert(scores, next, sc) }
+            }
+          },
+          _ -> (),
+        };
+        continue(ei + 1)
+      }
     };
     let out = mapEntries(scores);
     vecSortBy(out, ("", -1000000.0), (a, b) -> { let (_, asc) = a; let (_, bsc) = b; if (asc > bsc) -1 else if (asc < bsc) 1 else 0 });
     if (vecLen(out) <= 8) out
-    else { let trimmed: Vec(String, Float) = vecNew(); let k = cellNew(0); while (cellGet(k) < 8) { vecPush(trimmed, vecGetOr(out, cellGet(k), ("", 0.0))); cellSet(k, cellGet(k) + 1) }; trimmed }
+    else { let trimmed: Vec(String, Float) = vecNew(); for (k = 0) {
+      if (k < 8) {
+        vecPush(trimmed, vecGetOr(out, k, ("", 0.0)));
+        continue(k + 1)
+      }
+    }; trimmed }
   }
 
 // ============================================================================
@@ -721,8 +863,13 @@ pub def userStoreRecordEnglishWord(s: UserStore, word: String): Void = {
     let isNew = match prevEn { None -> true, Some(_) -> false };
     match cellGet(s.lastUndo) {
       Some(undo) -> {
-        let exists = cellNew(false); let i = cellNew(0);
-        while (cellGet(i) < vecLen(undo.enwordsPrev) && !cellGet(exists)) { let (k, _) = vecGetOr(undo.enwordsPrev, cellGet(i), ("", None)); if (k == lower) cellSet(exists, true); cellSet(i, cellGet(i) + 1) };
+        let exists = cellNew(false);
+        for (i = 0) {
+          if (i < vecLen(undo.enwordsPrev) && !cellGet(exists)) {
+            let (k, _) = vecGetOr(undo.enwordsPrev, i, ("", None)); if (k == lower) cellSet(exists, true);
+            continue(i + 1)
+          }
+        };
         if (!cellGet(exists)) vecPush(undo.enwordsPrev, (lower, prevEn))
       },
       None -> (),
@@ -734,11 +881,21 @@ pub def userStoreRecordEnglishWord(s: UserStore, word: String): Void = {
     });
     if (isNew && mapLen(s.englishWords) > 2500) {
       let toRemove = mapLen(s.englishWords) - 2000; let all = mapEntries(s.englishWords); let de = dummyEn();
-      let cands: Vec (String, Int, Int64) = vecNew(); let i = cellNew(0);
-      while (cellGet(i) < vecLen(all)) { let (k, e) = vecGetOr(all, cellGet(i), ("", de)); if (k != lower) vecPush(cands, (k, e.count, e.lastSeq)); cellSet(i, cellGet(i) + 1) };
+      let cands: Vec (String, Int, Int64) = vecNew();
+      for (i = 0) {
+        if (i < vecLen(all)) {
+          let (k, e) = vecGetOr(all, i, ("", de)); if (k != lower) vecPush(cands, (k, e.count, e.lastSeq));
+          continue(i + 1)
+        }
+      };
       vecSortBy(cands, ("", 0, 0), (a, b) -> { let (ak, ac, asq) = a; let (bk, bc, bsq) = b; if (ac != bc) ac - bc else { let sc = cmpI64Asc(asq, bsq); if (sc != 0) sc else cmpStr(ak, bk) } });
-      let rem = if (toRemove < vecLen(cands)) toRemove else vecLen(cands); let j = cellNew(0);
-      while (cellGet(j) < rem) { let (k, _, _) = vecGetOr(cands, cellGet(j), ("", 0, 0)); let _ = mapRemove(s.englishWords, k); cellSet(j, cellGet(j) + 1) }
+      let rem = if (toRemove < vecLen(cands)) toRemove else vecLen(cands);
+      for (j = 0) {
+        if (j < rem) {
+          let (k, _, _) = vecGetOr(cands, j, ("", 0, 0)); let _ = mapRemove(s.englishWords, k);
+          continue(j + 1)
+        }
+      }
     };
     cellSet(s.dirty, true)
   }
@@ -747,11 +904,13 @@ pub def userStoreRecordEnglishWord(s: UserStore, word: String): Void = {
 pub def userStoreRecordEnglishWordFromReturn(s: UserStore, raw: String, inEnglishDict: Bool, shapeMaxCodeLen: Int): Void = {
   let trimmed = strTrim(raw);
   if (isPlausibleEnglishToken(trimmed)) {
-    let hasAnchor = cellNew(false); let i = cellNew(0);
-    while (cellGet(i) < strLen(trimmed) && !cellGet(hasAnchor)) {
-      let b = strByteAt(trimmed, cellGet(i));
-      if (isAsciiUpperByte(b) || isAsciiDigitByte(b) || b == 45 || b == 95 || b == 46 || b == 43 || b == 35) cellSet(hasAnchor, true);
-      cellSet(i, cellGet(i) + 1)
+    let hasAnchor = cellNew(false);
+    for (i = 0) {
+      if (i < strLen(trimmed) && !cellGet(hasAnchor)) {
+        let b = strByteAt(trimmed, i);
+        if (isAsciiUpperByte(b) || isAsciiDigitByte(b) || b == 45 || b == 95 || b == 46 || b == 43 || b == 35) cellSet(hasAnchor, true);
+        continue(i + 1)
+      }
     };
     let isShortLowerShape = shapeMaxCodeLen > 0 && !cellGet(hasAnchor) && strLen(trimmed) <= shapeMaxCodeLen;
     if (cellGet(hasAnchor) || shapeMaxCodeLen <= 0 || (inEnglishDict && !isShortLowerShape)) userStoreRecordEnglishWord(s, trimmed)
@@ -770,18 +929,25 @@ pub def userStoreRecordEnglishWordFromReturn(s: UserStore, raw: String, inEnglis
 
 def maybeRecordLatinTok(s: UserStore, tok: String, recordAllLatin: Bool): Void =
   if (strLen(tok) >= 2) {
-    let hasAlpha = cellNew(false); let hasUpper = cellNew(false); let i = cellNew(0);
-    while (cellGet(i) < strLen(tok)) { let b = strByteAt(tok, cellGet(i)); if (isAsciiAlphaByte(b)) cellSet(hasAlpha, true); if (isAsciiUpperByte(b)) cellSet(hasUpper, true); cellSet(i, cellGet(i) + 1) };
+    let hasAlpha = cellNew(false); let hasUpper = cellNew(false);
+    for (i = 0) {
+      if (i < strLen(tok)) {
+        let b = strByteAt(tok, i); if (isAsciiAlphaByte(b)) cellSet(hasAlpha, true); if (isAsciiUpperByte(b)) cellSet(hasUpper, true);
+        continue(i + 1)
+      }
+    };
     if (cellGet(hasAlpha) && (recordAllLatin || cellGet(hasUpper))) userStoreRecordEnglishWord(s, tok)
   }
 
 pub def userStoreRecordEnglishWordsInText(s: UserStore, text: String, recordAllLatin: Bool): Void = {
-  let n = strLen(text); let start = cellNew(-1); let pos = cellNew(0);
-  while (cellGet(pos) < n) {
-    let curPos = cellGet(pos); let (cp, nextPos) = utf8Next(text, curPos);
-    if (cp < 128 && (isAsciiAlphaByte(cp) || isAsciiDigitByte(cp) || cp == 95 || cp == 45)) { if (cellGet(start) < 0) cellSet(start, curPos) }
-    else if (cellGet(start) >= 0) { maybeRecordLatinTok(s, strSlice(text, cellGet(start), curPos), recordAllLatin); cellSet(start, -1) };
-    cellSet(pos, nextPos)
+  let n = strLen(text); let start = cellNew(-1);
+  for (pos = 0) {
+    if (pos < n) {
+      let curPos = pos; let (cp, nextPos) = utf8Next(text, curPos);
+      if (cp < 128 && (isAsciiAlphaByte(cp) || isAsciiDigitByte(cp) || cp == 95 || cp == 45)) { if (cellGet(start) < 0) cellSet(start, curPos) }
+      else if (cellGet(start) >= 0) { maybeRecordLatinTok(s, strSlice(text, cellGet(start), curPos), recordAllLatin); cellSet(start, -1) };
+      continue(nextPos)
+    }
   };
   if (cellGet(start) >= 0) maybeRecordLatinTok(s, strSlice(text, cellGet(start), n), recordAllLatin)
 }
@@ -792,8 +958,13 @@ pub def userStoreLookupEnglishExact(s: UserStore, lower: String): Option (String
 pub def userStoreHasEnglishPrefix(s: UserStore, lower: String): Bool =
   if (strLen(lower) <= 0 || mapLen(s.englishWords) == 0) false
   else {
-    let entries = mapEntries(s.englishWords); let de = dummyEn(); let found = cellNew(false); let i = cellNew(0);
-    while (cellGet(i) < vecLen(entries) && !cellGet(found)) { let (k, _) = vecGetOr(entries, cellGet(i), ("", de)); if (strStartsWith(k, lower)) cellSet(found, true); cellSet(i, cellGet(i) + 1) };
+    let entries = mapEntries(s.englishWords); let de = dummyEn(); let found = cellNew(false);
+    for (i = 0) {
+      if (i < vecLen(entries) && !cellGet(found)) {
+        let (k, _) = vecGetOr(entries, i, ("", de)); if (strStartsWith(k, lower)) cellSet(found, true);
+        continue(i + 1)
+      }
+    };
     cellGet(found)
   }
 
@@ -801,15 +972,22 @@ pub def userStoreLookupEnglishPrefix(s: UserStore, lower: String, limit: Int): V
   if (strLen(lower) <= 0 || limit <= 0 || mapLen(s.englishWords) == 0) vecNew()
   else {
     let entries = mapEntries(s.englishWords); let de = dummyEn(); let hits: Vec(String, Int, Int64, Int) = vecNew();
-    let lLen = strLen(lower); let i = cellNew(0);
-    while (cellGet(i) < vecLen(entries)) {
-      let (k, e) = vecGetOr(entries, cellGet(i), ("", de));
-      if (strStartsWith(k, lower)) vecPush(hits, (e.display, e.count, e.lastSeq, if (strLen(k) == lLen) 1 else 0));
-      cellSet(i, cellGet(i) + 1)
+    let lLen = strLen(lower);
+    for (i = 0) {
+      if (i < vecLen(entries)) {
+        let (k, e) = vecGetOr(entries, i, ("", de));
+        if (strStartsWith(k, lower)) vecPush(hits, (e.display, e.count, e.lastSeq, if (strLen(k) == lLen) 1 else 0));
+        continue(i + 1)
+      }
     };
     vecSortBy(hits, ("", 0, 0, 0), (a, b) -> { let (_, ac, asq, aex) = a; let (_, bc, bsq, bex) = b; if (bex != aex) bex - aex else if (bc != ac) bc - ac else cmpI64Desc(asq, bsq) });
-    let out: Vec (String, Int) = vecNew(); let keep = if (vecLen(hits) < limit) vecLen(hits) else limit; let k = cellNew(0);
-    while (cellGet(k) < keep) { let (d, c, _, _) = vecGetOr(hits, cellGet(k), ("", 0, 0, 0)); vecPush(out, (d, c)); cellSet(k, cellGet(k) + 1) };
+    let out: Vec (String, Int) = vecNew(); let keep = if (vecLen(hits) < limit) vecLen(hits) else limit;
+    for (k = 0) {
+      if (k < keep) {
+        let (d, c, _, _) = vecGetOr(hits, k, ("", 0, 0, 0)); vecPush(out, (d, c));
+        continue(k + 1)
+      }
+    };
     out
   }
 
@@ -817,12 +995,14 @@ def packT9Key(str: String, isDigits: Bool): Option Int64 = {
   let n = strLen(str);
   if (n < 2 || n > 12) None
   else {
-    let acc = cellNew(0); let ok = cellNew(true); let i = cellNew(0);
-    while (cellGet(i) < n && cellGet(ok)) {
-      let b = strByteAt(str, cellGet(i));
-      let d = if (isDigits) (if (b >= 50 && b <= 57) b - 48 else 0) else letterToT9Num(b);
-      if (d >= 2) cellSet(acc, cellGet(acc) * 10 + intToI64(d)) else cellSet(ok, false);
-      cellSet(i, cellGet(i) + 1)
+    let acc = cellNew(0); let ok = cellNew(true);
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        let b = strByteAt(str, i);
+        let d = if (isDigits) (if (b >= 50 && b <= 57) b - 48 else 0) else letterToT9Num(b);
+        if (d >= 2) cellSet(acc, cellGet(acc) * 10 + intToI64(d)) else cellSet(ok, false);
+        continue(i + 1)
+      }
     };
     if (cellGet(ok)) Some(cellGet(acc)) else None
   }
@@ -833,15 +1013,22 @@ pub def userStoreLookupEnglishT9(s: UserStore, digits: String, limit: Int): Vec 
   else match packT9Key(digits, true) {
     None -> vecNew(),
     Some(target) -> {
-      let entries = mapEntries(s.englishWords); let de = dummyEn(); let hits: Vec(String, Int, Int64) = vecNew(); let i = cellNew(0);
-      while (cellGet(i) < vecLen(entries)) {
-        let (k, e) = vecGetOr(entries, cellGet(i), ("", de));
-        match packT9Key(k, false) { Some(wk) if (wk == target) -> vecPush(hits, (e.display, e.count, e.lastSeq)), _ -> () };
-        cellSet(i, cellGet(i) + 1)
+      let entries = mapEntries(s.englishWords); let de = dummyEn(); let hits: Vec(String, Int, Int64) = vecNew();
+      for (i = 0) {
+        if (i < vecLen(entries)) {
+          let (k, e) = vecGetOr(entries, i, ("", de));
+          match packT9Key(k, false) { Some(wk) if (wk == target) -> vecPush(hits, (e.display, e.count, e.lastSeq)), _ -> () };
+          continue(i + 1)
+        }
       };
       vecSortBy(hits, ("", 0, 0), (a, b) -> { let (_, ac, asq) = a; let (_, bc, bsq) = b; if (bc != ac) bc - ac else cmpI64Desc(asq, bsq) });
-      let out: Vec (String, Int) = vecNew(); let keep = if (vecLen(hits) < limit) vecLen(hits) else limit; let k = cellNew(0);
-      while (cellGet(k) < keep) { let (d, c, _) = vecGetOr(hits, cellGet(k), ("", 0, 0)); vecPush(out, (d, c)); cellSet(k, cellGet(k) + 1) };
+      let out: Vec (String, Int) = vecNew(); let keep = if (vecLen(hits) < limit) vecLen(hits) else limit;
+      for (k = 0) {
+        if (k < keep) {
+          let (d, c, _) = vecGetOr(hits, k, ("", 0, 0)); vecPush(out, (d, c));
+          continue(k + 1)
+        }
+      };
       out
     },
   }
@@ -851,8 +1038,13 @@ pub def userStoreLookupEnglishT9(s: UserStore, digits: String, limit: Int): Vec 
 // ============================================================================
 
 def escapeTab(s: String): String = {
-  let out = bufNew(); let i = cellNew(0);
-  while (cellGet(i) < strLen(s)) { let b = strByteAt(s, cellGet(i)); bufPushByte(out, if (b == 9 || b == 10 || b == 13) 32 else b); cellSet(i, cellGet(i) + 1) };
+  let out = bufNew();
+  for (i = 0) {
+    if (i < strLen(s)) {
+      let b = strByteAt(s, i); bufPushByte(out, if (b == 9 || b == 10 || b == 13) 32 else b);
+      continue(i + 1)
+    }
+  };
   bufToString(out)
 }
 
@@ -860,15 +1052,16 @@ pub def userStoreToTsvString(s: UserStore): String = {
   let out = bufNew();
   bufPushStr(out, "# Juxu User Data v1\nSEQ\t"); bufPushStr(out, i64ToStr(cellGet(s.seq))); bufPushByte(out, 10);
   let writeTouch = (tag: String, count: Int, baseByte: Int, getOff: (Int) -> TouchKeyOffset) -> {
-    let i = cellNew(0);
-    while (cellGet(i) < count) {
-      let idx = cellGet(i); let t = getOff(idx);
-      if (t.samples > 0) {
-        bufPushStr(out, tag); bufPushByte(out, baseByte + idx); bufPushByte(out, 9);
-        bufPushStr(out, fmtFloat(t.dx, 0)); bufPushByte(out, 9); bufPushStr(out, fmtFloat(t.dy, 0)); bufPushByte(out, 9);
-        bufPushStr(out, intToStr(t.samples)); bufPushByte(out, 10)
-      };
-      cellSet(i, idx + 1)
+    for (i = 0) {
+      if (i < count) {
+        let idx = i; let t = getOff(idx);
+        if (t.samples > 0) {
+          bufPushStr(out, tag); bufPushByte(out, baseByte + idx); bufPushByte(out, 9);
+          bufPushStr(out, fmtFloat(t.dx, 0)); bufPushByte(out, 9); bufPushStr(out, fmtFloat(t.dy, 0)); bufPushByte(out, 9);
+          bufPushStr(out, intToStr(t.samples)); bufPushByte(out, 10)
+        };
+        continue(idx + 1)
+      }
     }
   };
   writeTouch("TOUCH\t", 26, 97, (i: Int) -> touchProfileGetKey(s.touchProfile, i));
@@ -876,114 +1069,135 @@ pub def userStoreToTsvString(s: UserStore): String = {
 
   let dp = dummyPhrase(); let phrases = mapEntries(s.phrases);
   vecSortBy(phrases, ("", dp), (a: (String, UserPhrase), b: (String, UserPhrase)) -> { let (_, pa) = a; let (_, pb) = b; pb.count - pa.count });
-  let pKeep = if (vecLen(phrases) < 5000) vecLen(phrases) else 5000; let pi = cellNew(0);
-  while (cellGet(pi) < pKeep) {
-    let (_, p) = vecGetOr(phrases, cellGet(pi), ("", dp));
-    bufPushStr(out, "PHRASE\t"); bufPushStr(out, escapeTab(p.text)); bufPushByte(out, 9); bufPushStr(out, intToStr(p.count)); bufPushByte(out, 9);
-    bufPushStr(out, i64ToStr(p.lastSeq)); bufPushByte(out, 9); bufPushStr(out, if (p.autoComposed) "1\n" else "0\n");
-    cellSet(pi, cellGet(pi) + 1)
+  let pKeep = if (vecLen(phrases) < 5000) vecLen(phrases) else 5000;
+  for (pi = 0) {
+    if (pi < pKeep) {
+      let (_, p) = vecGetOr(phrases, pi, ("", dp));
+      bufPushStr(out, "PHRASE\t"); bufPushStr(out, escapeTab(p.text)); bufPushByte(out, 9); bufPushStr(out, intToStr(p.count)); bufPushByte(out, 9);
+      bufPushStr(out, i64ToStr(p.lastSeq)); bufPushByte(out, 9); bufPushStr(out, if (p.autoComposed) "1\n" else "0\n");
+      continue(pi + 1)
+    }
   };
   let unis = mapEntries(s.unigramCounts);
   vecSortBy(unis, ("", 0), (a, b) -> { let (_, ac) = a; let (_, bc) = b; bc - ac });
-  let uKeep = if (vecLen(unis) < 4000) vecLen(unis) else 4000; let ui = cellNew(0);
-  while (cellGet(ui) < uKeep) {
-    let (w, c) = vecGetOr(unis, cellGet(ui), ("", 0));
-    bufPushStr(out, "UNI\t"); bufPushStr(out, escapeTab(w)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10);
-    cellSet(ui, cellGet(ui) + 1)
+  let uKeep = if (vecLen(unis) < 4000) vecLen(unis) else 4000;
+  for (ui = 0) {
+    if (ui < uKeep) {
+      let (w, c) = vecGetOr(unis, ui, ("", 0));
+      bufPushStr(out, "UNI\t"); bufPushStr(out, escapeTab(w)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10);
+      continue(ui + 1)
+    }
   };
   let bgs = mapEntries(s.wordBigrams);
   vecSortBy(bgs, ("", 0), (a, b) -> { let (_, ac) = a; let (_, bc) = b; bc - ac });
-  let bKeep = if (vecLen(bgs) < 4000) vecLen(bgs) else 4000; let bi = cellNew(0);
-  while (cellGet(bi) < bKeep) {
-    let (k, c) = vecGetOr(bgs, cellGet(bi), ("", 0));
-    match strSplitChar(k, '\t') { Cons(p, Cons(n, _)) -> { bufPushStr(out, "WBG\t"); bufPushStr(out, escapeTab(p)); bufPushByte(out, 9); bufPushStr(out, escapeTab(n)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10) }, _ -> () };
-    cellSet(bi, cellGet(bi) + 1)
+  let bKeep = if (vecLen(bgs) < 4000) vecLen(bgs) else 4000;
+  for (bi = 0) {
+    if (bi < bKeep) {
+      let (k, c) = vecGetOr(bgs, bi, ("", 0));
+      match strSplitChar(k, '\t') { Cons(p, Cons(n, _)) -> { bufPushStr(out, "WBG\t"); bufPushStr(out, escapeTab(p)); bufPushByte(out, 9); bufPushStr(out, escapeTab(n)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10) }, _ -> () };
+      continue(bi + 1)
+    }
   };
   let de = dummyEn(); let enWords = mapEntries(s.englishWords);
   vecSortBy(enWords, ("", de), (a: (String, EnglishWordEntry), b: (String, EnglishWordEntry)) -> { let (_, ea) = a; let (_, eb) = b; if (eb.count != ea.count) eb.count - ea.count else cmpI64Desc(ea.lastSeq, eb.lastSeq) });
-  let eKeep = if (vecLen(enWords) < 2000) vecLen(enWords) else 2000; let ei = cellNew(0);
-  while (cellGet(ei) < eKeep) {
-    let (lo, e) = vecGetOr(enWords, cellGet(ei), ("", de));
-    bufPushStr(out, "ENWORD\t"); bufPushStr(out, escapeTab(lo)); bufPushByte(out, 9); bufPushStr(out, escapeTab(e.display)); bufPushByte(out, 9);
-    bufPushStr(out, intToStr(e.count)); bufPushByte(out, 9); bufPushStr(out, i64ToStr(e.lastSeq)); bufPushByte(out, 10);
-    cellSet(ei, cellGet(ei) + 1)
+  let eKeep = if (vecLen(enWords) < 2000) vecLen(enWords) else 2000;
+  for (ei = 0) {
+    if (ei < eKeep) {
+      let (lo, e) = vecGetOr(enWords, ei, ("", de));
+      bufPushStr(out, "ENWORD\t"); bufPushStr(out, escapeTab(lo)); bufPushByte(out, 9); bufPushStr(out, escapeTab(e.display)); bufPushByte(out, 9);
+      bufPushStr(out, intToStr(e.count)); bufPushByte(out, 9); bufPushStr(out, i64ToStr(e.lastSeq)); bufPushByte(out, 10);
+      continue(ei + 1)
+    }
   };
   let pends = mapEntries(s.pendingNgrams);
   vecSortBy(pends, ("", 0), (a, b) -> { let (_, ac) = a; let (_, bc) = b; bc - ac });
-  let pnKeep = if (vecLen(pends) < 512) vecLen(pends) else 512; let pni = cellNew(0);
-  while (cellGet(pni) < pnKeep) {
-    let (ph, c) = vecGetOr(pends, cellGet(pni), ("", 0));
-    if (c > 0 && isValidAutoPhraseText(ph) && !mapContains(s.phrases, ph)) {
-      bufPushStr(out, "PENDING\t"); bufPushStr(out, escapeTab(ph)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10)
-    };
-    cellSet(pni, cellGet(pni) + 1)
+  let pnKeep = if (vecLen(pends) < 512) vecLen(pends) else 512;
+  for (pni = 0) {
+    if (pni < pnKeep) {
+      let (ph, c) = vecGetOr(pends, pni, ("", 0));
+      if (c > 0 && isValidAutoPhraseText(ph) && !mapContains(s.phrases, ph)) {
+        bufPushStr(out, "PENDING\t"); bufPushStr(out, escapeTab(ph)); bufPushByte(out, 9); bufPushStr(out, intToStr(c)); bufPushByte(out, 10)
+      };
+      continue(pni + 1)
+    }
   };
-  let ci = cellNew(0);
-  while (cellGet(ci) < vecLen(s.contLines)) { bufPushStr(out, vecGetOr(s.contLines, cellGet(ci), "")); bufPushByte(out, 10); cellSet(ci, cellGet(ci) + 1) };
+  for (ci = 0) {
+    if (ci < vecLen(s.contLines)) {
+      bufPushStr(out, vecGetOr(s.contLines, ci, "")); bufPushByte(out, 10);
+      continue(ci + 1)
+    }
+  };
   bufToString(out)
 }
 
 def listToVecStr(xs: List String): Vec String = {
   let out: Vec String = vecNew(); let cur = cellNew(xs); let looping = cellNew(true);
-  while (cellGet(looping)) { match cellGet(cur) { Nil -> cellSet(looping, false), Cons(h, t) -> { vecPush(out, h); cellSet(cur, t) } } };
+  for () {
+    if (cellGet(looping)) {
+      match cellGet(cur) { Nil -> cellSet(looping, false), Cons(h, t) -> { vecPush(out, h); cellSet(cur, t) } };
+      continue()
+    }
+  };
   out
 }
 
 pub def userStoreFromTsvStr(src: String): UserStore = {
-  let store = userStoreNew(); let lines = listToVecStr(strSplitChar(src, '\n')); let li = cellNew(0);
-  while (cellGet(li) < vecLen(lines)) {
-    let rawLine = vecGetOr(lines, cellGet(li), ""); let rn = strLen(rawLine);
-    let line = if (rn > 0 && strByteAt(rawLine, rn - 1) == 13) strSlice(rawLine, 0, rn - 1) else rawLine;
-    if (strLen(line) > 0 && strByteAt(line, 0) != 35) {
-      let parts = listToVecStr(strSplitChar(line, '\t')); let plen = vecLen(parts); let tag = vecGetOr(parts, 0, "");
-      if (tag == "SEQ" && plen >= 2) cellSet(store.seq, match parseInt64(vecGetOr(parts, 1, "1")) { Ok(v) -> v, Err(_) -> 1 })
-      else if ((tag == "TOUCH" || tag == "TOUCH_T9") && plen >= 5) {
-        let keyS = vecGetOr(parts, 1, "");
-        if (strLen(keyS) > 0) {
-          let ch = strByteAt(keyS, 0);
-          let dx = match parseFloat(vecGetOr(parts, 2, "0")) { Ok(v) -> v, Err(_) -> 0.0 };
-          let dy = match parseFloat(vecGetOr(parts, 3, "0")) { Ok(v) -> v, Err(_) -> 0.0 };
-          let samples = match parseInt(vecGetOr(parts, 4, "0")) { Ok(v) -> v, Err(_) -> 0 };
-          if (tag == "TOUCH" && isAsciiLowerByte(ch)) {
-            let (cdx, cdy) = clampKeyTouchOffset(ch, dx, dy);
-            touchProfileSetKey(store.touchProfile, ch - 97, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: samples })
-          } else if (tag == "TOUCH_T9" && ch >= 50 && ch <= 57) {
-            touchProfileSetT9Key(store.touchProfile, ch - 50, MkTouchKeyOffset { dx: clampFloat(dx, 0.0 - maxTouchOffset(), maxTouchOffset()), dy: clampFloat(dy, 0.0 - maxTouchOffset(), maxTouchOffset()), samples: samples })
+  let store = userStoreNew(); let lines = listToVecStr(strSplitChar(src, '\n'));
+  for (li = 0) {
+    if (li < vecLen(lines)) {
+      let rawLine = vecGetOr(lines, li, ""); let rn = strLen(rawLine);
+      let line = if (rn > 0 && strByteAt(rawLine, rn - 1) == 13) strSlice(rawLine, 0, rn - 1) else rawLine;
+      if (strLen(line) > 0 && strByteAt(line, 0) != 35) {
+        let parts = listToVecStr(strSplitChar(line, '\t')); let plen = vecLen(parts); let tag = vecGetOr(parts, 0, "");
+        if (tag == "SEQ" && plen >= 2) cellSet(store.seq, match parseInt64(vecGetOr(parts, 1, "1")) { Ok(v) -> v, Err(_) -> 1 })
+        else if ((tag == "TOUCH" || tag == "TOUCH_T9") && plen >= 5) {
+          let keyS = vecGetOr(parts, 1, "");
+          if (strLen(keyS) > 0) {
+            let ch = strByteAt(keyS, 0);
+            let dx = match parseFloat(vecGetOr(parts, 2, "0")) { Ok(v) -> v, Err(_) -> 0.0 };
+            let dy = match parseFloat(vecGetOr(parts, 3, "0")) { Ok(v) -> v, Err(_) -> 0.0 };
+            let samples = match parseInt(vecGetOr(parts, 4, "0")) { Ok(v) -> v, Err(_) -> 0 };
+            if (tag == "TOUCH" && isAsciiLowerByte(ch)) {
+              let (cdx, cdy) = clampKeyTouchOffset(ch, dx, dy);
+              touchProfileSetKey(store.touchProfile, ch - 97, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: samples })
+            } else if (tag == "TOUCH_T9" && ch >= 50 && ch <= 57) {
+              touchProfileSetT9Key(store.touchProfile, ch - 50, MkTouchKeyOffset { dx: clampFloat(dx, 0.0 - maxTouchOffset(), maxTouchOffset()), dy: clampFloat(dy, 0.0 - maxTouchOffset(), maxTouchOffset()), samples: samples })
+            }
           }
-        }
-      } else if (tag == "PHRASE" && plen >= 5) {
-        let text = vecGetOr(parts, 1, ""); let count = match parseInt(vecGetOr(parts, 2, "1")) { Ok(v) -> v, Err(_) -> 1 };
-        let lastSeq = match parseInt64(vecGetOr(parts, 3, "1")) { Ok(v) -> v, Err(_) -> 1 };
-        let autoC = vecGetOr(parts, 4, "0") == "1";
-        if (!(autoC && count <= 1 && !isValidAutoPhraseText(text))) mapInsert(store.phrases, text, MkUserPhrase { text: text, count: count, lastSeq: lastSeq, autoComposed: autoC })
-      } else if (tag == "UNI" && plen >= 3) {
-        match parseInt(vecGetOr(parts, 2, "")) { Ok(c) -> mapInsert(store.unigramCounts, vecGetOr(parts, 1, ""), c), Err(_) -> () }
-      } else if (tag == "WBG" && plen >= 4) {
-        match parseInt(vecGetOr(parts, 3, "")) {
-          Ok(c) -> {
-            let p = vecGetOr(parts, 1, ""); let n = vecGetOr(parts, 2, "");
-            match (lastCodepoint(p), firstCodepoint(n)) {
-              (Some(cp), Some(cn)) -> { let cbKey = charBigramKey(cp, cn); mapInsert(store.charBigrams, cbKey, match mapGet(store.charBigrams, cbKey) { Some(v) -> v, None -> 0 } + c) },
-              _ -> (),
-            };
-            mapInsert(store.wordBigrams, wordBigramKey(p, n), c)
-          },
-          Err(_) -> (),
-        }
-      } else if (tag == "ENWORD" && plen >= 5) {
-        let lower = strToLowerAscii(vecGetOr(parts, 1, "")); let disp = vecGetOr(parts, 2, "");
-        let count = match parseInt(vecGetOr(parts, 3, "1")) { Ok(v) -> v, Err(_) -> 1 };
-        let lastSeq = match parseInt64(vecGetOr(parts, 4, "1")) { Ok(v) -> v, Err(_) -> 1 };
-        if (isPlausibleEnglishToken(disp) && strLen(lower) >= 2 && strLen(lower) <= 48) mapInsert(store.englishWords, lower, MkEnglishWordEntry { display: disp, count: count, lastSeq: lastSeq })
-      } else if (tag == "PENDING" && plen >= 3) {
-        let ph = vecGetOr(parts, 1, "");
-        match parseInt(vecGetOr(parts, 2, "")) {
-          Ok(c) if (c > 0 && isValidAutoPhraseText(ph) && !mapContains(store.phrases, ph)) -> mapInsert(store.pendingNgrams, ph, c),
-          _ -> (),
-        }
-      } else if (tag == "CONT_SEQ" || tag == "CONT_MODEL" || tag == "CONT_UNI" || tag == "CONT") vecPush(store.contLines, line)
-    };
-    cellSet(li, cellGet(li) + 1)
+        } else if (tag == "PHRASE" && plen >= 5) {
+          let text = vecGetOr(parts, 1, ""); let count = match parseInt(vecGetOr(parts, 2, "1")) { Ok(v) -> v, Err(_) -> 1 };
+          let lastSeq = match parseInt64(vecGetOr(parts, 3, "1")) { Ok(v) -> v, Err(_) -> 1 };
+          let autoC = vecGetOr(parts, 4, "0") == "1";
+          if (!(autoC && count <= 1 && !isValidAutoPhraseText(text))) mapInsert(store.phrases, text, MkUserPhrase { text: text, count: count, lastSeq: lastSeq, autoComposed: autoC })
+        } else if (tag == "UNI" && plen >= 3) {
+          match parseInt(vecGetOr(parts, 2, "")) { Ok(c) -> mapInsert(store.unigramCounts, vecGetOr(parts, 1, ""), c), Err(_) -> () }
+        } else if (tag == "WBG" && plen >= 4) {
+          match parseInt(vecGetOr(parts, 3, "")) {
+            Ok(c) -> {
+              let p = vecGetOr(parts, 1, ""); let n = vecGetOr(parts, 2, "");
+              match (lastCodepoint(p), firstCodepoint(n)) {
+                (Some(cp), Some(cn)) -> { let cbKey = charBigramKey(cp, cn); mapInsert(store.charBigrams, cbKey, match mapGet(store.charBigrams, cbKey) { Some(v) -> v, None -> 0 } + c) },
+                _ -> (),
+              };
+              mapInsert(store.wordBigrams, wordBigramKey(p, n), c)
+            },
+            Err(_) -> (),
+          }
+        } else if (tag == "ENWORD" && plen >= 5) {
+          let lower = strToLowerAscii(vecGetOr(parts, 1, "")); let disp = vecGetOr(parts, 2, "");
+          let count = match parseInt(vecGetOr(parts, 3, "1")) { Ok(v) -> v, Err(_) -> 1 };
+          let lastSeq = match parseInt64(vecGetOr(parts, 4, "1")) { Ok(v) -> v, Err(_) -> 1 };
+          if (isPlausibleEnglishToken(disp) && strLen(lower) >= 2 && strLen(lower) <= 48) mapInsert(store.englishWords, lower, MkEnglishWordEntry { display: disp, count: count, lastSeq: lastSeq })
+        } else if (tag == "PENDING" && plen >= 3) {
+          let ph = vecGetOr(parts, 1, "");
+          match parseInt(vecGetOr(parts, 2, "")) {
+            Ok(c) if (c > 0 && isValidAutoPhraseText(ph) && !mapContains(store.phrases, ph)) -> mapInsert(store.pendingNgrams, ph, c),
+            _ -> (),
+          }
+        } else if (tag == "CONT_SEQ" || tag == "CONT_MODEL" || tag == "CONT_UNI" || tag == "CONT") vecPush(store.contLines, line)
+      };
+      continue(li + 1)
+    }
   };
   cellSet(store.dirty, false); store
 }

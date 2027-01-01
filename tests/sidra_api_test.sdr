@@ -41,18 +41,20 @@ def strContains(hay: String, needle: String): Bool = {
   else if (nl > hl) false
   else {
     let found = cellNew(false);
-    let i = cellNew(0);
-    while (cellGet(i) <= hl - nl && !cellGet(found)) {
-      let j = cellNew(0);
-      let ok = cellNew(true);
-      while (cellGet(j) < nl && cellGet(ok)) {
-        if (strByteAt(hay, cellGet(i) + cellGet(j)) != strByteAt(needle, cellGet(j))) {
-          cellSet(ok, false)
-        } else ();
-        cellSet(j, cellGet(j) + 1)
-      };
-      if (cellGet(ok)) cellSet(found, true) else ();
-      cellSet(i, cellGet(i) + 1)
+    for (i = 0) {
+      if (i <= hl - nl && !cellGet(found)) {
+        let ok = cellNew(true);
+        for (j = 0) {
+          if (j < nl && cellGet(ok)) {
+            if (strByteAt(hay, i + j) != strByteAt(needle, j)) {
+              cellSet(ok, false)
+            } else ();
+            continue(j + 1)
+          }
+        };
+        if (cellGet(ok)) cellSet(found, true) else ();
+        continue(i + 1)
+      }
     };
     cellGet(found)
   }
@@ -272,18 +274,22 @@ def main(): Void = {
   assertEqStr(vecGetOr(sQuoted.pageCandidates, 0, emptyCandidate()).text, "我刚才看到juxu这个问题", "quoted mid-sentence English top1");
   clear(eng); setContext(eng, "");
   let sLong = typeAscii(eng, "wogangcaikandaojuxuzhegewenti", intToI64(7600), intToI64(50));
-  let longPrefIdx = cellNew(-1); let lpi = cellNew(0);
-  while (cellGet(lpi) < vecLen(sLong.pageCandidates)) {
-    if (vecGetOr(sLong.pageCandidates, cellGet(lpi), emptyCandidate()).text == "我刚才看到" && cellGet(longPrefIdx) < 0) cellSet(longPrefIdx, cellGet(lpi));
-    cellSet(lpi, cellGet(lpi) + 1)
+  let longPrefIdx = cellNew(-1);
+  for (lpi = 0) {
+    if (lpi < vecLen(sLong.pageCandidates)) {
+      if (vecGetOr(sLong.pageCandidates, lpi, emptyCandidate()).text == "我刚才看到" && cellGet(longPrefIdx) < 0) cellSet(longPrefIdx, lpi);
+      continue(lpi + 1)
+    }
   };
   assertTrue(cellGet(longPrefIdx) >= 0, "long-sentence >=5 char prefix available");
   let sAfterPref = step(eng, SelectPage { index: cellGet(longPrefIdx), atMs: intToI64(7700) });
   assertEqStr(snapCommitText(sAfterPref), "我刚才看到", "partial commit 5-char prefix");
-  let escIdx = cellNew(-1); let ei2 = cellNew(0);
-  while (cellGet(ei2) < vecLen(sAfterPref.pageCandidates)) {
-    if (vecGetOr(sAfterPref.pageCandidates, cellGet(ei2), emptyCandidate()).text == "juxu这个问题" && cellGet(escIdx) < 0) cellSet(escIdx, cellGet(ei2));
-    cellSet(ei2, cellGet(ei2) + 1)
+  let escIdx = cellNew(-1);
+  for (ei2 = 0) {
+    if (ei2 < vecLen(sAfterPref.pageCandidates)) {
+      if (vecGetOr(sAfterPref.pageCandidates, ei2, emptyCandidate()).text == "juxu这个问题" && cellGet(escIdx) < 0) cellSet(escIdx, ei2);
+      continue(ei2 + 1)
+    }
   };
   assertTrue(cellGet(escIdx) >= 0, "head-English + Chinese-tail escape available");
   let sEsc = step(eng, SelectPage { index: cellGet(escIdx), atMs: intToI64(7800) });
@@ -295,10 +301,12 @@ def main(): Void = {
   applyConfig(eng, Toml, "[general]\nschema = \"98\"\npage_size = 9\n[typing]\nspaceless = true\nsemicolon_quote_select = false\n");
   clear(eng); setContext(eng, "");
   let sWubiMix = typeAscii(eng, "tmhejuxu", intToI64(8000), intToI64(50));
-  let wbPrefIdx = cellNew(-1); let wi2 = cellNew(0);
-  while (cellGet(wi2) < vecLen(sWubiMix.pageCandidates)) {
-    if (vecGetOr(sWubiMix.pageCandidates, cellGet(wi2), emptyCandidate()).text == "身上有" && cellGet(wbPrefIdx) < 0) cellSet(wbPrefIdx, cellGet(wi2));
-    cellSet(wi2, cellGet(wi2) + 1)
+  let wbPrefIdx = cellNew(-1);
+  for (wi2 = 0) {
+    if (wi2 < vecLen(sWubiMix.pageCandidates)) {
+      if (vecGetOr(sWubiMix.pageCandidates, wi2, emptyCandidate()).text == "身上有" && cellGet(wbPrefIdx) < 0) cellSet(wbPrefIdx, wi2);
+      continue(wi2 + 1)
+    }
   };
   assertTrue(cellGet(wbPrefIdx) >= 0, "spaceless Wubi98 prefix candidate available");
   let sWbRem = step(eng, SelectPage { index: cellGet(wbPrefIdx), atMs: intToI64(8100) });
@@ -308,10 +316,12 @@ def main(): Void = {
 
   // 12. Min-cut auto-phrase cohesion, prediction auto-phrase, Pinyin single-char auto-phrase & PENDING TSV persistence
   let hasUserPhrase = (e: JuxuEngine, target: String) -> {
-    let ps = listUserPhrases(e); let found = cellNew(false); let k = cellNew(0);
-    while (cellGet(k) < vecLen(ps) && !cellGet(found)) {
-      match vecGet(ps, cellGet(k)) { Some(p) if (p.phrase.text == target) -> cellSet(found, true), _ -> () };
-      cellSet(k, cellGet(k) + 1)
+    let ps = listUserPhrases(e); let found = cellNew(false);
+    for (k = 0) {
+      if (k < vecLen(ps) && !cellGet(found)) {
+        match vecGet(ps, k) { Some(p) if (p.phrase.text == target) -> cellSet(found, true), _ -> () };
+        continue(k + 1)
+      }
     };
     cellGet(found)
   };
@@ -344,10 +354,12 @@ def main(): Void = {
   applyConfig(engAp3, Toml, "[general]\nschema = \"pinyin\"\n[typing]\nauto_phrase = true\nauto_phrase_threshold = 2\n");
   let pyPick = (keys: String, target: String, t0: Int64) -> {
     let _ = typeAscii(engAp3, keys, t0, intToI64(50));
-    let allC = allCandidates(engAp3, 80); let idx = cellNew(0); let hit = cellNew(-1);
-    while (cellGet(idx) < vecLen(allC) && cellGet(hit) < 0) {
-      if (vecGetOr(allC, cellGet(idx), emptyCandidate()).text == target) cellSet(hit, cellGet(idx));
-      cellSet(idx, cellGet(idx) + 1)
+    let allC = allCandidates(engAp3, 80); let hit = cellNew(-1);
+    for (idx = 0) {
+      if (idx < vecLen(allC) && cellGet(hit) < 0) {
+        if (vecGetOr(allC, idx, emptyCandidate()).text == target) cellSet(hit, idx);
+        continue(idx + 1)
+      }
     };
     assertTrue(cellGet(hit) >= 0, "pinyin candidate found: " + target);
     let _ = step(engAp3, SelectAbs { index: cellGet(hit), atMs: t0 + intToI64(300) }); ()
@@ -527,17 +539,18 @@ def main(): Void = {
     let committed = cell "";
     let last = cell (step(engMix, keyChar(strByteAt(text, 0), 40000)));
     assertEqStr(snapCommitText(@last), "", label + " key[0] no forced commit");
-    let i = cell 1;
-    while (@i < n) {
-      let b = strByteAt(text, @i);
-      let s = step(engMix, keyChar(b, 40000 + @i * 50));
-      let c = snapCommitText(s);
-      if (b == 122 || @i < 7) {
-        assertEqStr(c, "", label + " key[" + intToStr(@i) + "] no forced commit")
-      };
-      if (strLen(c) > 0) { committed <- @committed + c };
-      last <- s;
-      i <- @i + 1
+    for (i = 1) {
+      if (i < n) {
+        let b = strByteAt(text, i);
+        let s = step(engMix, keyChar(b, 40000 + i * 50));
+        let c = snapCommitText(s);
+        if (b == 122 || i < 7) {
+          assertEqStr(c, "", label + " key[" + intToStr(i) + "] no forced commit")
+        };
+        if (strLen(c) > 0) { committed <- @committed + c };
+        last <- s;
+        continue(i + 1)
+      }
     };
     (@committed, @last)
   };
@@ -552,10 +565,12 @@ def main(): Void = {
   };
   let hasCandText = (target: String) -> {
     let cs = allCandidates(engMix, 30);
-    let found = cell false; let i = cell 0;
-    while (@i < vecLen(cs) && !@found) {
-      if (vecGetOr(cs, @i, emptyCandidate()).text == target) { found <- true };
-      i <- @i + 1
+    let found = cell false;
+    for (i = 0) {
+      if (i < vecLen(cs) && !@found) {
+        if (vecGetOr(cs, i, emptyCandidate()).text == target) { found <- true };
+        continue(i + 1)
+      }
     };
     @found
   };
@@ -679,17 +694,19 @@ def runPerceusLeakRegression(dictRoot: String): Void = {
   };
   let driveSeq = (seq: String, rounds: Int, baseMs: Int) -> {
     let n = strLen(seq);
-    let r = cell 0;
-    while (@r < rounds) {
-      let i = cell 0;
-      while (@i < n) {
-        let b = strByteAt(seq, @i);
-        let ev = if (b == 32) keySpecial(KeySpace, baseMs + @r * 1000 + @i * 10) else keyChar(b, baseMs + @r * 1000 + @i * 10);
-        let _ = step(eng, ev);
-        i <- @i + 1
-      };
-      let _ = predictNext(eng, 8);
-      r <- @r + 1
+    for (r = 0) {
+      if (r < rounds) {
+        for (i = 0) {
+          if (i < n) {
+            let b = strByteAt(seq, i);
+            let ev = if (b == 32) keySpecial(KeySpace, baseMs + r * 1000 + i * 10) else keyChar(b, baseMs + r * 1000 + i * 10);
+            let _ = step(eng, ev);
+            continue(i + 1)
+          }
+        };
+        let _ = predictNext(eng, 8);
+        continue(r + 1)
+      }
     }
   };
   applyConfig(eng, Toml, "[general]\nschema = \"98\"\n[typing]\nspaceless = true\nz_omnipotent = true\n");

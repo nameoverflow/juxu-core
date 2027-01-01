@@ -67,8 +67,13 @@ pub def decodeCandidateToJson(c: DecodeCandidate): Candidate =
   MkCandidate { text: c.text, comment: c.comment, badge: c.badge, confidence: c.confidence, isExact: c.isExact }
 
 pub def decodeCandidatesToJsonVec(cands: Vec DecodeCandidate): Vec Candidate = {
-  let n = vecLen(cands); let out = vecWithCap(n); let dummy = emptyDecodeCandidate(); let i = cellNew(0);
-  while (cellGet(i) < n) { vecPush(out, decodeCandidateToJson(vecGetOr(cands, cellGet(i), dummy))); cellSet(i, cellGet(i) + 1) };
+  let n = vecLen(cands); let out = vecWithCap(n); let dummy = emptyDecodeCandidate();
+  for (i = 0) {
+    if (i < n) {
+      vecPush(out, decodeCandidateToJson(vecGetOr(cands, i, dummy)));
+      continue(i + 1)
+    }
+  };
   out
 }
 
@@ -122,10 +127,12 @@ pub def hasSecondChar(s: String): Bool =
   if (strLen(s) == 0) false else { let (_, next) = utf8Next(s, 0); next < strLen(s) }
 
 pub def candidatesContainsText(cands: Vec DecodeCandidate, text: String): Bool = {
-  let dummy = emptyDecodeCandidate(); let i = cellNew(0); let found = cellNew(false);
-  while (cellGet(i) < vecLen(cands) && !cellGet(found)) {
-    if (vecGetOr(cands, cellGet(i), dummy).text == text) cellSet(found, true);
-    cellSet(i, cellGet(i) + 1)
+  let dummy = emptyDecodeCandidate(); let found = cellNew(false);
+  for (i = 0) {
+    if (i < vecLen(cands) && !cellGet(found)) {
+      if (vecGetOr(cands, i, dummy).text == text) cellSet(found, true);
+      continue(i + 1)
+    }
   };
   cellGet(found)
 }
@@ -134,34 +141,53 @@ pub def vecInsertCandidate(v: Vec DecodeCandidate, idx: Int, item: DecodeCandida
   vecInsertAt(v, idx, item, emptyDecodeCandidate())
 
 def vecRemoveCandidate(v: Vec DecodeCandidate, idx: Int): DecodeCandidate = {
-  let n = vecLen(v); let dummy = emptyDecodeCandidate(); let item = vecGetOr(v, idx, dummy); let i = cellNew(idx);
-  while (cellGet(i) + 1 < n) { vecSet(v, cellGet(i), vecGetOr(v, cellGet(i) + 1, dummy)); cellSet(i, cellGet(i) + 1) };
+  let n = vecLen(v); let dummy = emptyDecodeCandidate(); let item = vecGetOr(v, idx, dummy);
+  for (i = idx) {
+    if (i + 1 < n) {
+      vecSet(v, i, vecGetOr(v, i + 1, dummy));
+      continue(i + 1)
+    }
+  };
   let _ = vecPop(v); item
 }
 
 def stepRwkvText(nv: NeuralView, base: RwkvState, text: String): RwkvState = {
-  let st = rwkvStateClone(base); let n = strLen(text); let pos = cellNew(0);
-  while (cellGet(pos) < n) {
-    let (cp, next) = utf8Next(text, cellGet(pos));
-    if (isCjkIdeograph(cp)) neuralStepToken(nv, neuralCharToToken(nv, cp), st);
-    cellSet(pos, next)
+  let st = rwkvStateClone(base); let n = strLen(text);
+  for (pos = 0) {
+    if (pos < n) {
+      let (cp, next) = utf8Next(text, pos);
+      if (isCjkIdeograph(cp)) neuralStepToken(nv, neuralCharToToken(nv, cp), st);
+      continue(next)
+    }
   };
   st
 }
 
 def ctxPushText(recentContext: Vec Int, text: String): Vec Int = {
-  let rcLen = vecLen(recentContext); let out = vecWithCap(rcLen + 4); let i = cellNew(0);
-  while (cellGet(i) < rcLen) { vecPush(out, vecGetOr(recentContext, cellGet(i), 0)); cellSet(i, cellGet(i) + 1) };
-  let n = strLen(text); let pos = cellNew(0);
-  while (cellGet(pos) < n) {
-    let (cp, next) = utf8Next(text, cellGet(pos));
-    if (isCjkIdeograph(cp)) vecPush(out, cp) else vecClear(out);
-    cellSet(pos, next)
+  let rcLen = vecLen(recentContext); let out = vecWithCap(rcLen + 4);
+  for (i = 0) {
+    if (i < rcLen) {
+      vecPush(out, vecGetOr(recentContext, i, 0));
+      continue(i + 1)
+    }
+  };
+  let n = strLen(text);
+  for (pos = 0) {
+    if (pos < n) {
+      let (cp, next) = utf8Next(text, pos);
+      if (isCjkIdeograph(cp)) vecPush(out, cp) else vecClear(out);
+      continue(next)
+    }
   };
   let total = vecLen(out);
   if (total > 8) {
-    let trimmed = vecWithCap(8); let j = cellNew(total - 8);
-    while (cellGet(j) < total) { vecPush(trimmed, vecGetOr(out, cellGet(j), 0)); cellSet(j, cellGet(j) + 1) };
+    let trimmed = vecWithCap(8);
+    for (j = total - 8) {
+      if (j < total) {
+        vecPush(trimmed, vecGetOr(out, j, 0));
+        continue(j + 1)
+      }
+    };
     trimmed
   } else out
 }
@@ -285,13 +311,14 @@ pub def lmWordLogp(
     },
     _ -> match env.aux {
       Some(a) if (auxHasUnigrams(a)) -> {
-        let uniSum = cellNew(0.0); let cnt = cellNew(0); let pos = cellNew(0); let nBytes = strLen(text);
-        while (cellGet(pos) < nBytes && cellGet(cnt) < 4) {
-          let (ch, next) = utf8Next(text, cellGet(pos));
-          cellSet(uniSum, cellGet(uniSum) + match unigramPrior(a, ch) { Some(v) -> v - 14.0, None -> -8.5 });
-          cellSet(cnt, cellGet(cnt) + 1); cellSet(pos, next)
+        let nBytes = strLen(text);
+        let (uniSum, cnt) = for (uniSum = 0.0, cnt = 0, pos = 0) {
+          if (pos < nBytes && cnt < 4) {
+            let (ch, next) = utf8Next(text, pos);
+            continue(uniSum + match unigramPrior(a, ch) { Some(v) -> v - 14.0, None -> -8.5 }, cnt + 1, next)
+          } else (uniSum, cnt)
         };
-        let meanUni = if (cellGet(cnt) > 0) cellGet(uniSum) / intToFloat(cellGet(cnt)) else -9.0;
+        let meanUni = if (cnt > 0) uniSum / intToFloat(cnt) else -9.0;
         let dictAdj = 0.30 * clampFloat(log(u32I64ToFloat(dictWeight) + 50.0) - 16.0, -4.5, 1.5);
         meanUni + 0.50 * minFloat(ctxNg, 8.0) + dictAdj
       },
@@ -320,11 +347,13 @@ pub def lmPrefixLogp(
           let c2Lp = match exactC2 { Some((_, lp)) -> lp, None -> -13.5 };
           let prefLp = match (nv, state) {
             (Some(nvRef), Some(st)) -> {
-              let acc = cellNew(negInf()); let tops = neuralTopNextChars(nvRef, st, 32); let ti = cellNew(0);
-              while (cellGet(ti) < vecLen(tops)) {
-                let (ch, lp) = vecGetOr(tops, cellGet(ti), (0, -13.5));
-                if (charCodeStartsWithByte(dict, ch, keyByte)) cellSet(acc, logsumexpPair(cellGet(acc), clampFloat(lp, -13.5, -0.05)));
-                cellSet(ti, cellGet(ti) + 1)
+              let acc = cellNew(negInf()); let tops = neuralTopNextChars(nvRef, st, 32);
+              for (ti = 0) {
+                if (ti < vecLen(tops)) {
+                  let (ch, lp) = vecGetOr(tops, ti, (0, -13.5));
+                  if (charCodeStartsWithByte(dict, ch, keyByte)) cellSet(acc, logsumexpPair(cellGet(acc), clampFloat(lp, -13.5, -0.05)));
+                  continue(ti + 1)
+                }
               };
               clampFloat(maxFloat(cellGet(acc), c2Lp), -4.2, -0.05)
             },
@@ -333,14 +362,16 @@ pub def lmPrefixLogp(
               match env.aux {
                 Some(auxV) if (vecLen(ctxChars) > 0) -> {
                   let bgs = bigramsAfter(auxV, vecGetOr(ctxChars, vecLen(ctxChars) - 1, 0));
-                  let lim = minInt(vecLen(bgs), 24); let bi = cellNew(0);
-                  while (cellGet(bi) < lim) {
-                    let hit = vecGetOr(bgs, cellGet(bi), MkNextCharBoost { cp: 0, boost: 0.0 });
-                    if (charCodeStartsWithByte(dict, hit.cp, keyByte)) {
-                      let u = match unigramPrior(auxV, hit.cp) { Some(v) -> v - 14.0, None -> -7.5 };
-                      cellSet(best, maxFloat(cellGet(best), minFloat(u + 0.5 * hit.boost, -0.5)))
-                    };
-                    cellSet(bi, cellGet(bi) + 1)
+                  let lim = minInt(vecLen(bgs), 24);
+                  for (bi = 0) {
+                    if (bi < lim) {
+                      let hit = vecGetOr(bgs, bi, MkNextCharBoost { cp: 0, boost: 0.0 });
+                      if (charCodeStartsWithByte(dict, hit.cp, keyByte)) {
+                        let u = match unigramPrior(auxV, hit.cp) { Some(v) -> v - 14.0, None -> -7.5 };
+                        cellSet(best, maxFloat(cellGet(best), minFloat(u + 0.5 * hit.boost, -0.5)))
+                      };
+                      continue(bi + 1)
+                    }
                   }
                 },
                 _ -> (),
@@ -358,33 +389,55 @@ pub def lmPrefixLogp(
         else {
           let seen: Map String Bool = mapNew(); let lse = cellNew(negInf());
           let dummyEntry = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
-          let uLim = minInt(vecLen(uExactAll), 2); let ui = cellNew(0);
-          while (cellGet(ui) < uLim) { let (ut, _, _) = vecGetOr(uExactAll, cellGet(ui), ("", 0, 0)); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, ut, 50000000, rlen == 4); cellSet(ui, cellGet(ui) + 1) };
-          if (rlen < 4) {
-            let uPref = userStoreLookupPrefix(env.user, rightCode, 3); let upi = cellNew(0);
-            while (cellGet(upi) < vecLen(uPref)) { let (_, ut, _) = vecGetOr(uPref, cellGet(upi), (packedEmpty(), "", 0)); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, ut, 50000000, false); cellSet(upi, cellGet(upi) + 1) }
+          let uLim = minInt(vecLen(uExactAll), 2);
+          for (ui = 0) {
+            if (ui < uLim) {
+              let (ut, _, _) = vecGetOr(uExactAll, ui, ("", 0, 0)); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, ut, 50000000, rlen == 4);
+              continue(ui + 1)
+            }
           };
-          let dExact = lookupExact(dict, rightCode, false); let dLim = minInt(vecLen(dExact), 4); let di = cellNew(0);
-          while (cellGet(di) < dLim) { let e = vecGetOr(dExact, cellGet(di), dummyEntry); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, e.text, e.weight, rlen == 4); cellSet(di, cellGet(di) + 1) };
           if (rlen < 4) {
-            let dPref = topPrefixEntries(dict, rightCode, 14, false); let dpi = cellNew(0);
-            while (cellGet(dpi) < vecLen(dPref)) { let e = vecGetOr(dPref, cellGet(dpi), dummyEntry); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, e.text, e.weight, false); cellSet(dpi, cellGet(dpi) + 1) };
+            let uPref = userStoreLookupPrefix(env.user, rightCode, 3);
+            for (upi = 0) {
+              if (upi < vecLen(uPref)) {
+                let (_, ut, _) = vecGetOr(uPref, upi, (packedEmpty(), "", 0)); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, ut, 50000000, false);
+                continue(upi + 1)
+              }
+            }
+          };
+          let dExact = lookupExact(dict, rightCode, false); let dLim = minInt(vecLen(dExact), 4);
+          for (di = 0) {
+            if (di < dLim) {
+              let e = vecGetOr(dExact, di, dummyEntry); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, e.text, e.weight, rlen == 4);
+              continue(di + 1)
+            }
+          };
+          if (rlen < 4) {
+            let dPref = topPrefixEntries(dict, rightCode, 14, false);
+            for (dpi = 0) {
+              if (dpi < vecLen(dPref)) {
+                let e = vecGetOr(dPref, dpi, dummyEntry); addSeenToLse(seen, lse, env, nv, state, ctxChars, lastComm, e.text, e.weight, false);
+                continue(dpi + 1)
+              }
+            };
             match (nv, state) {
               (Some(nvRef), Some(st)) -> {
-                let tops = neuralTopNextChars(nvRef, st, 16); let ti = cellNew(0);
-                while (cellGet(ti) < vecLen(tops)) {
-                  let (ch, rawLp) = vecGetOr(tops, cellGet(ti), (0, -13.5));
-                  match charMeta(dict, ch) {
-                    Some(meta) if (strStartsWith(packedAsString(meta.shortestCode), rightStr) || strStartsWith(packedAsString(meta.fullCode), rightStr)) -> {
-                      let s = codepointToString(ch);
-                      if (markSeenStr(seen, s)) {
-                        let ctxNg = computeContextBoost(env.user, env.aux, lastComm, ctxChars, s, env.lmWeights);
-                        cellSet(lse, logsumexpPair(cellGet(lse), clampFloat(rawLp, -13.5, -0.02) + 0.22 * minFloat(ctxNg, 7.0)))
-                      }
-                    },
-                    _ -> (),
-                  };
-                  cellSet(ti, cellGet(ti) + 1)
+                let tops = neuralTopNextChars(nvRef, st, 16);
+                for (ti = 0) {
+                  if (ti < vecLen(tops)) {
+                    let (ch, rawLp) = vecGetOr(tops, ti, (0, -13.5));
+                    match charMeta(dict, ch) {
+                      Some(meta) if (strStartsWith(packedAsString(meta.shortestCode), rightStr) || strStartsWith(packedAsString(meta.fullCode), rightStr)) -> {
+                        let s = codepointToString(ch);
+                        if (markSeenStr(seen, s)) {
+                          let ctxNg = computeContextBoost(env.user, env.aux, lastComm, ctxChars, s, env.lmWeights);
+                          cellSet(lse, logsumexpPair(cellGet(lse), clampFloat(rawLp, -13.5, -0.02) + 0.22 * minFloat(ctxNg, 7.0)))
+                        }
+                      },
+                      _ -> (),
+                    };
+                    continue(ti + 1)
+                  }
                 }
               },
               _ -> (),
@@ -416,25 +469,26 @@ pub def evaluateMissedSpaceOnRebuild(
       if (!hasDirectExact && !hasPrefixOrExact(env.dict, exactCode, false) && vecIsEmpty(userStoreLookupPrefix(env.user, exactCode, 1))) {
         let typoNats = evalFuzzyTypoNats(env, nv, activeSt, topFuzzyMeta, 1.35);
         let bestPair: Cell (Option (Int, String, Float)) = cellNew(None);
-        let cutCell = cellNew(2);
-        while (cellGet(cutCell) >= 1) {
-          let cut = cellGet(cutCell);
-          match (packedFromAscii(strSlice(rawCode, 0, cut)), packedFromAscii(strSlice(rawCode, cut, len))) {
-            (Some(leftCode), Some(rightCode)) -> match (
-              primaryExactForCode(env.dict, env.user, env.config, leftCode),
-              primaryExactForCode(env.dict, env.user, env.config, rightCode),
-            ) {
-              (Some((c1, wt1, _)), Some((c2, wt2, _))) -> {
-                let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
-                let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
-                let lp2 = lmWordLogp(env, nv, st1, ctx1, c1, c2, wt2, true);
-                updateBestTriple(bestPair, cut, c1 + c2, lp1 + lp2 - 1.8)
+        for (cutCell = 2) {
+          if (cutCell >= 1) {
+            let cut = cutCell;
+            match (packedFromAscii(strSlice(rawCode, 0, cut)), packedFromAscii(strSlice(rawCode, cut, len))) {
+              (Some(leftCode), Some(rightCode)) -> match (
+                primaryExactForCode(env.dict, env.user, env.config, leftCode),
+                primaryExactForCode(env.dict, env.user, env.config, rightCode),
+              ) {
+                (Some((c1, wt1, _)), Some((c2, wt2, _))) -> {
+                  let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
+                  let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
+                  let lp2 = lmWordLogp(env, nv, st1, ctx1, c1, c2, wt2, true);
+                  updateBestTriple(bestPair, cut, c1 + c2, lp1 + lp2 - 1.8)
+                },
+                _ -> (),
               },
               _ -> (),
-            },
-            _ -> (),
-          };
-          cellSet(cutCell, cut - 1)
+            };
+            continue(cut - 1)
+          }
         };
         match cellGet(bestPair) {
           Some((cut, combined, pairNats)) if (pairNats >= -13.5 && !candidatesContainsText(candidates, combined)) -> {
@@ -460,30 +514,31 @@ pub def evaluateMissedSpaceOnRebuild(
       if (!cellGet(skipFast)) {
         let bestSplit: Cell (Option (Int, String, Float)) = cellNew(None);
         let bestPair: Cell (Option (Int, String, Float)) = cellNew(None);
-        let cutCell = cellNew(3);
-        while (cellGet(cutCell) >= 1) {
-          let cut = cellGet(cutCell);
-          match packedFromAscii(strSlice(rawCode, 0, cut)) {
-            Some(leftCode) -> match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
-              Some((c1, wt1, _)) -> {
-                let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
-                if (lp1 >= -11.0) {
-                  let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
-                  match lmPrefixLogp(env, nv, st1, ctx1, c1, strSlice(rawCode, cut, len)) {
-                    Some((prefLp, exactC2)) -> {
-                      let missPrior = if (cut == 3) -1.5 else if (cut == 2) -1.8 else -2.1;
-                      match exactC2 { Some((c2, lp2)) -> updateBestTriple(bestPair, cut, c1 + c2, lp1 + lp2 + missPrior), None -> () };
-                      updateBestTriple(bestSplit, cut, c1, lp1 + prefLp + missPrior)
-                    },
-                    None -> (),
+        for (cutCell = 3) {
+          if (cutCell >= 1) {
+            let cut = cutCell;
+            match packedFromAscii(strSlice(rawCode, 0, cut)) {
+              Some(leftCode) -> match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
+                Some((c1, wt1, _)) -> {
+                  let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
+                  if (lp1 >= -11.0) {
+                    let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
+                    match lmPrefixLogp(env, nv, st1, ctx1, c1, strSlice(rawCode, cut, len)) {
+                      Some((prefLp, exactC2)) -> {
+                        let missPrior = if (cut == 3) -1.5 else if (cut == 2) -1.8 else -2.1;
+                        match exactC2 { Some((c2, lp2)) -> updateBestTriple(bestPair, cut, c1 + c2, lp1 + lp2 + missPrior), None -> () };
+                        updateBestTriple(bestSplit, cut, c1, lp1 + prefLp + missPrior)
+                      },
+                      None -> (),
+                    }
                   }
-                }
+                },
+                None -> (),
               },
               None -> (),
-            },
-            None -> (),
-          };
-          cellSet(cutCell, cut - 1)
+            };
+            continue(cut - 1)
+          }
         };
         match cellGet(bestSplit) {
           None -> (),
@@ -542,22 +597,26 @@ pub def tryResolveFifthKeySplit(
       let nv = if (neuralTrackerIsReady(env.neuralTracker)) env.neuralView else None;
       let activeSt = match nv { Some(_) -> Some(neuralTrackerActiveState(env.neuralTracker)), None -> None };
       let dummyCand = emptyDecodeCandidate();
-      let exactCand: Cell (Option DecodeCandidate) = cellNew(None); let ci = cellNew(0);
-      while (cellGet(ci) < vecLen(candidates) && match cellGet(exactCand) { None -> true, Some(_) -> false }) {
-        let c = vecGetOr(candidates, cellGet(ci), dummyCand);
-        if (c.isExact) cellSet(exactCand, Some(c));
-        cellSet(ci, cellGet(ci) + 1)
+      let exactCand: Cell (Option DecodeCandidate) = cellNew(None);
+      for (ci = 0) {
+        if (ci < vecLen(candidates) && match cellGet(exactCand) { None -> true, Some(_) -> false }) {
+          let c = vecGetOr(candidates, ci, dummyCand);
+          if (c.isExact) cellSet(exactCand, Some(c));
+          continue(ci + 1)
+        }
       };
       let exactWt = match cellGet(exactCand) {
         None -> 50000,
         Some(ec) -> {
           let dHits = lookupExact(env.dict, exactCode, false);
           let dummyE = MkDictEntryRef { text: "", weight: 0, flags: 0, code: packedEmpty() };
-          let foundWt = cellNew(50000); let found = cellNew(false); let di = cellNew(0);
-          while (cellGet(di) < vecLen(dHits) && !cellGet(found)) {
-            let e = vecGetOr(dHits, cellGet(di), dummyE);
-            if (e.text == ec.text) { cellSet(foundWt, e.weight); cellSet(found, true) };
-            cellSet(di, cellGet(di) + 1)
+          let foundWt = cellNew(50000); let found = cellNew(false);
+          for (di = 0) {
+            if (di < vecLen(dHits) && !cellGet(found)) {
+              let e = vecGetOr(dHits, di, dummyE);
+              if (e.text == ec.text) { cellSet(foundWt, e.weight); cellSet(found, true) };
+              continue(di + 1)
+            }
           };
           cellGet(foundWt)
         },
@@ -578,14 +637,16 @@ pub def tryResolveFifthKeySplit(
             let firstLp = if (packedIsEmpty(first.matchedCode)) {
               match (nv, activeSt) {
                 (Some(nvRef), Some(st0)) -> {
-                  let tmp = rwkvStateClone(st0); let sumLp = cellNew(0.0); let pos = cellNew(0); let fn = strLen(first.text);
-                  while (cellGet(pos) < fn) {
-                    let (ch, next) = utf8Next(first.text, cellGet(pos));
-                    if (isCjkIdeograph(ch)) {
-                      cellSet(sumLp, cellGet(sumLp) + clampFloat(neuralScoreNextChar(nvRef, tmp, ch), -13.5, -0.02));
-                      neuralStepToken(nvRef, neuralCharToToken(nvRef, ch), tmp)
-                    };
-                    cellSet(pos, next)
+                  let tmp = rwkvStateClone(st0); let sumLp = cellNew(0.0); let fn = strLen(first.text);
+                  for (pos = 0) {
+                    if (pos < fn) {
+                      let (ch, next) = utf8Next(first.text, pos);
+                      if (isCjkIdeograph(ch)) {
+                        cellSet(sumLp, cellGet(sumLp) + clampFloat(neuralScoreNextChar(nvRef, tmp, ch), -13.5, -0.02));
+                        neuralStepToken(nvRef, neuralCharToToken(nvRef, ch), tmp)
+                      };
+                      continue(next)
+                    }
                   };
                   cellGet(sumLp)
                 },
@@ -598,35 +659,41 @@ pub def tryResolveFifthKeySplit(
           }
         };
         let bestSplit5: Cell (Option (Int, String, Float)) = cellNew(None);
-        let cutCell = cellNew(3);
-        while (cellGet(cutCell) >= 1) {
-          let cut = cellGet(cutCell);
-          match packedFromAscii(strSlice(k5Str, 0, cut)) {
-            Some(leftCode) -> match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
-              Some((c1, wt1, _)) -> {
-                let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
-                if (lp1 >= -11.0) {
-                  let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
-                  match lmPrefixLogp(env, nv, st1, ctx1, c1, strSlice(k5Str, cut, 5)) {
-                    Some((prefLp, _)) -> {
-                      let missPrior = if (cut == 3) -1.8 else if (cut == 2) -2.0 else -2.2;
-                      updateBestTriple(bestSplit5, cut, c1, lp1 + prefLp + missPrior)
-                    },
-                    None -> (),
+        for (cutCell = 3) {
+          if (cutCell >= 1) {
+            let cut = cutCell;
+            match packedFromAscii(strSlice(k5Str, 0, cut)) {
+              Some(leftCode) -> match primaryExactForCode(env.dict, env.user, env.config, leftCode) {
+                Some((c1, wt1, _)) -> {
+                  let lp1 = lmWordLogp(env, nv, activeSt, env.recentContext, env.lastCommitted, c1, wt1, true);
+                  if (lp1 >= -11.0) {
+                    let (st1, ctx1) = stepAndCtx(nv, activeSt, env.recentContext, c1);
+                    match lmPrefixLogp(env, nv, st1, ctx1, c1, strSlice(k5Str, cut, 5)) {
+                      Some((prefLp, _)) -> {
+                        let missPrior = if (cut == 3) -1.8 else if (cut == 2) -2.0 else -2.2;
+                        updateBestTriple(bestSplit5, cut, c1, lp1 + prefLp + missPrior)
+                      },
+                      None -> (),
+                    }
                   }
-                }
+                },
+                None -> (),
               },
               None -> (),
-            },
-            None -> (),
-          };
-          cellSet(cutCell, cut - 1)
+            };
+            continue(cut - 1)
+          }
         };
         let reqMargin = match cellGet(exactCand) { Some(_) -> 1.4, None -> 0.4 };
         match cellGet(bestSplit5) {
           Some((cut, c1Text, splitSc)) if (splitSc >= cellGet(score4) + reqMargin) -> {
-            let newObs = vecWithCap(5 - cut); let oi = cellNew(cut);
-            while (cellGet(oi) < 4) { vecPush(newObs, vecGetOr(observations, cellGet(oi), obs5)); cellSet(oi, cellGet(oi) + 1) };
+            let newObs = vecWithCap(5 - cut);
+            for (oi = cut) {
+              if (oi < 4) {
+                vecPush(newObs, vecGetOr(observations, oi, obs5));
+                continue(oi + 1)
+              }
+            };
             vecPush(newObs, obs5);
             cellSet(msState.holdFourthForSplit, false); cellSet(msState.pendingEmptySplit, None);
             SplitCommit { commitText: c1Text, newRawCode: strSlice(k5Str, cut, 5), newObservations: newObs }
@@ -634,11 +701,13 @@ pub def tryResolveFifthKeySplit(
           _ -> {
             if (!cellGet(pair4BetterThanExact)) match cellGet(exactCand) {
               Some(ec) if (vecLen(candidates) > 0 && !vecGetOr(candidates, 0, dummyCand).isExact) -> {
-                let foundIdx = cellNew(-1); let k = cellNew(0);
-                while (cellGet(k) < vecLen(candidates) && cellGet(foundIdx) < 0) {
-                  let c = vecGetOr(candidates, cellGet(k), dummyCand);
-                  if (c.isExact && c.text == ec.text) cellSet(foundIdx, cellGet(k));
-                  cellSet(k, cellGet(k) + 1)
+                let foundIdx = cellNew(-1);
+                for (k = 0) {
+                  if (k < vecLen(candidates) && cellGet(foundIdx) < 0) {
+                    let c = vecGetOr(candidates, k, dummyCand);
+                    if (c.isExact && c.text == ec.text) cellSet(foundIdx, k);
+                    continue(k + 1)
+                  }
                 };
                 if (cellGet(foundIdx) >= 0) vecInsertCandidate(candidates, 0, vecRemoveCandidate(candidates, cellGet(foundIdx)))
               },

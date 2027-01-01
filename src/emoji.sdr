@@ -55,14 +55,15 @@ def cmpPtrSliceToStr(ptr: Ptr, start: Int, end: Int, word: String): Int = {
   let sliceLen = end - start;
   let wordLen = strLen(word);
   let minLen = minInt(sliceLen, wordLen);
-  let i = cellNew(0);
   let diff = cellNew(0);
-  while (cellGet(i) < minLen && cellGet(diff) == 0) {
-    let idx = cellGet(i);
-    let a = ptrByteAt(ptr, start + idx);
-    let b = strByteAt(word, idx);
-    if (a != b) cellSet(diff, a - b);
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < minLen && cellGet(diff) == 0) {
+      let idx = i;
+      let a = ptrByteAt(ptr, start + idx);
+      let b = strByteAt(word, idx);
+      if (a != b) cellSet(diff, a - b);
+      continue(idx + 1)
+    }
   };
   let d = cellGet(diff);
   if (d != 0) d else sliceLen - wordLen
@@ -75,60 +76,72 @@ def findLineBounds(t: EmojiTable, word: String): Option (Int, Int) = {
   let low = cellNew(0);
   let high = cellNew(t.len);
   let found: Cell (Option (Int, Int)) = cellNew(None);
-  while (cellGet(low) < cellGet(high) && match cellGet(found) { None -> true, Some(_) -> false }) {
-    let lo = cellGet(low);
-    let hi = cellGet(high);
-    let mid = lo + (hi - lo) / 2;
+  for () {
+    if (cellGet(low) < cellGet(high) && match cellGet(found) { None -> true, Some(_) -> false }) {
+      let lo = cellGet(low);
+      let hi = cellGet(high);
+      let mid = lo + (hi - lo) / 2;
 
-    // Find start of line: rposition of '\n' in [lo..mid)
-    let sPos = cellNew(mid - 1);
-    let start = cellNew(lo);
-    let sDone = cellNew(false);
-    while (cellGet(sPos) >= lo && !cellGet(sDone)) {
-      if (ptrByteAt(ptr, cellGet(sPos)) == 10) {
-        cellSet(start, cellGet(sPos) + 1);
-        cellSet(sDone, true)
+      // Find start of line: rposition of '\n' in [lo..mid)
+      let sPos = cellNew(mid - 1);
+      let start = cellNew(lo);
+      let sDone = cellNew(false);
+      for () {
+        if (cellGet(sPos) >= lo && !cellGet(sDone)) {
+          if (ptrByteAt(ptr, cellGet(sPos)) == 10) {
+            cellSet(start, cellGet(sPos) + 1);
+            cellSet(sDone, true)
+          } else {
+            cellSet(sPos, cellGet(sPos) - 1)
+          };
+          continue()
+        }
+      };
+
+      // Find end of line: position of '\n' in [mid..hi)
+      let ePos = cellNew(mid);
+      let end = cellNew(hi);
+      let eDone = cellNew(false);
+      for () {
+        if (cellGet(ePos) < hi && !cellGet(eDone)) {
+          if (ptrByteAt(ptr, cellGet(ePos)) == 10) {
+            cellSet(end, cellGet(ePos));
+            cellSet(eDone, true)
+          } else {
+            cellSet(ePos, cellGet(ePos) + 1)
+          };
+          continue()
+        }
+      };
+
+      let lineStart = cellGet(start);
+      let lineEnd = cellGet(end);
+
+      // Find '\t' in [lineStart..lineEnd)
+      let tPos = cellNew(lineStart);
+      let keyEnd = cellNew(lineEnd);
+      let tDone = cellNew(false);
+      for () {
+        if (cellGet(tPos) < lineEnd && !cellGet(tDone)) {
+          if (ptrByteAt(ptr, cellGet(tPos)) == 9) {
+            cellSet(keyEnd, cellGet(tPos));
+            cellSet(tDone, true)
+          } else {
+            cellSet(tPos, cellGet(tPos) + 1)
+          };
+          continue()
+        }
+      };
+
+      let cmp = cmpPtrSliceToStr(ptr, lineStart, cellGet(keyEnd), word);
+      if (cmp < 0) {
+        cellSet(low, lineEnd + 1)
+      } else if (cmp > 0) {
+        cellSet(high, lineStart)
       } else {
-        cellSet(sPos, cellGet(sPos) - 1)
-      }
-    };
-
-    // Find end of line: position of '\n' in [mid..hi)
-    let ePos = cellNew(mid);
-    let end = cellNew(hi);
-    let eDone = cellNew(false);
-    while (cellGet(ePos) < hi && !cellGet(eDone)) {
-      if (ptrByteAt(ptr, cellGet(ePos)) == 10) {
-        cellSet(end, cellGet(ePos));
-        cellSet(eDone, true)
-      } else {
-        cellSet(ePos, cellGet(ePos) + 1)
-      }
-    };
-
-    let lineStart = cellGet(start);
-    let lineEnd = cellGet(end);
-
-    // Find '\t' in [lineStart..lineEnd)
-    let tPos = cellNew(lineStart);
-    let keyEnd = cellNew(lineEnd);
-    let tDone = cellNew(false);
-    while (cellGet(tPos) < lineEnd && !cellGet(tDone)) {
-      if (ptrByteAt(ptr, cellGet(tPos)) == 9) {
-        cellSet(keyEnd, cellGet(tPos));
-        cellSet(tDone, true)
-      } else {
-        cellSet(tPos, cellGet(tPos) + 1)
-      }
-    };
-
-    let cmp = cmpPtrSliceToStr(ptr, lineStart, cellGet(keyEnd), word);
-    if (cmp < 0) {
-      cellSet(low, lineEnd + 1)
-    } else if (cmp > 0) {
-      cellSet(high, lineStart)
-    } else {
-      cellSet(found, Some((lineStart, lineEnd)))
+        cellSet(found, Some((lineStart, lineEnd)))
+      };
+      continue()
     }
   };
   cellGet(found)
@@ -148,23 +161,26 @@ pub def emojiTableLookup(t: EmojiTable, word: String): Vec String = {
           Some(tabIdx) -> {
             let valsLen = strLen(line);
             let pos = cellNew(tabIdx + 1);
-            while (cellGet(pos) <= valsLen && vecLen(out) < maxEmojiPerWord()) {
-              let start = cellGet(pos);
-              let end = match strIndexOfByte(line, 32, start) {
-                Some(sp) -> {
-                  cellSet(pos, sp + 1);
-                  sp
-                },
-                None -> {
-                  cellSet(pos, valsLen + 1);
-                  valsLen
-                },
-              };
-              if (end > start) {
-                let token = strSlice(line, start, end);
-                if (isEmojiValue(token) && !strVecContains(out, token)) {
-                  vecPush(out, token)
-                }
+            for () {
+              if (cellGet(pos) <= valsLen && vecLen(out) < maxEmojiPerWord()) {
+                let start = cellGet(pos);
+                let end = match strIndexOfByte(line, 32, start) {
+                  Some(sp) -> {
+                    cellSet(pos, sp + 1);
+                    sp
+                  },
+                  None -> {
+                    cellSet(pos, valsLen + 1);
+                    valsLen
+                  },
+                };
+                if (end > start) {
+                  let token = strSlice(line, start, end);
+                  if (isEmojiValue(token) && !strVecContains(out, token)) {
+                    vecPush(out, token)
+                  }
+                };
+                continue()
               }
             };
             out
@@ -178,52 +194,64 @@ pub def emojiTableLookup(t: EmojiTable, word: String): Vec String = {
 pub def emojiBuildCandidates(emojis: Vec String): Vec Candidate = {
   let n = vecLen(emojis);
   let out: Vec Candidate = vecWithCap(n);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let text = vecGetOr(emojis, cellGet(i), "");
-    vecPush(out, MkCandidate {
-      text: text,
-      comment: "",
-      badge: badgeEmoji(),
-      confidence: 0.10,
-      isExact: true,
-    });
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n) {
+      let text = vecGetOr(emojis, i, "");
+      vecPush(out, MkCandidate {
+        text: text,
+        comment: "",
+        badge: badgeEmoji(),
+        confidence: 0.10,
+        isExact: true,
+      });
+      continue(i + 1)
+    }
   };
   out
 }
 
 def insertVecAt(dst: Vec t, pos: Int, items: Vec t, dummy: t): Void = {
-  let k = cellNew(vecLen(items) - 1);
-  while (cellGet(k) >= 0) {
-    vecInsertAt(dst, pos, vecGetOr(items, cellGet(k), dummy), dummy);
-    cellSet(k, cellGet(k) - 1)
+  for (k = vecLen(items) - 1) {
+    if (k >= 0) {
+      vecInsertAt(dst, pos, vecGetOr(items, k, dummy), dummy);
+      continue(k - 1)
+    }
   }
 }
 
 pub def emojiInjectCandidates(t: EmojiTable, candidates: Vec Candidate): Void = {
   let limit = minInt(vecLen(candidates), emojiScanCandidates());
   let dummy = emptyCandidate(); let idx = cellNew(0); let injected = cellNew(false);
-  while (cellGet(idx) < limit && !cellGet(injected)) {
-    let emojis = emojiTableLookup(t, vecGetOr(candidates, cellGet(idx), dummy).text);
-    if (vecLen(emojis) > 0) {
-      insertVecAt(candidates, cellGet(idx) + 1, emojiBuildCandidates(emojis), dummy);
-      cellSet(injected, true)
-    } else cellSet(idx, cellGet(idx) + 1)
+  for () {
+    if (cellGet(idx) < limit && !cellGet(injected)) {
+      let emojis = emojiTableLookup(t, vecGetOr(candidates, cellGet(idx), dummy).text);
+      if (vecLen(emojis) > 0) {
+        insertVecAt(candidates, cellGet(idx) + 1, emojiBuildCandidates(emojis), dummy);
+        cellSet(injected, true)
+      } else cellSet(idx, cellGet(idx) + 1);
+      continue()
+    }
   }
 }
 
 pub def emojiInjectSpacelessCandidates(t: EmojiTable, candidates: Vec Candidate, starts: Vec (Option Int)): Void = {
   let limit = minInt(vecLen(candidates), emojiScanCandidates());
   let dummy = emptyCandidate(); let idx = cellNew(0); let injected = cellNew(false);
-  while (cellGet(idx) < limit && !cellGet(injected)) {
-    let emojis = emojiTableLookup(t, vecGetOr(candidates, cellGet(idx), dummy).text);
-    if (vecLen(emojis) > 0) {
-      let items = emojiBuildCandidates(emojis); let count = vecLen(items);
-      insertVecAt(candidates, cellGet(idx) + 1, items, dummy);
-      let k = cellNew(0);
-      while (cellGet(k) < count) { vecInsertAt(starts, cellGet(idx) + 1, None, None); cellSet(k, cellGet(k) + 1) };
-      cellSet(injected, true)
-    } else cellSet(idx, cellGet(idx) + 1)
+  for () {
+    if (cellGet(idx) < limit && !cellGet(injected)) {
+      let emojis = emojiTableLookup(t, vecGetOr(candidates, cellGet(idx), dummy).text);
+      if (vecLen(emojis) > 0) {
+        let items = emojiBuildCandidates(emojis); let count = vecLen(items);
+        insertVecAt(candidates, cellGet(idx) + 1, items, dummy);
+        for (k = 0) {
+          if (k < count) {
+            vecInsertAt(starts, cellGet(idx) + 1, None, None);
+            continue(k + 1)
+          }
+        };
+        cellSet(injected, true)
+      } else cellSet(idx, cellGet(idx) + 1);
+      continue()
+    }
   }
 }

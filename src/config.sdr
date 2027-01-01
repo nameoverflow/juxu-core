@@ -496,11 +496,13 @@ def jsonBoolFieldSlot(key: String): Int =
 
 def trimMatchingChar(s: String, target: Int): String = {
   let n = strLen(s);
-  let lo = cellNew(0);
-  while (cellGet(lo) < n && strByteAt(s, cellGet(lo)) == target) { cellSet(lo, cellGet(lo) + 1) };
-  let hi = cellNew(n);
-  while (cellGet(hi) > cellGet(lo) && strByteAt(s, cellGet(hi) - 1) == target) { cellSet(hi, cellGet(hi) - 1) };
-  strSlice(s, cellGet(lo), cellGet(hi))
+  let lo = for (lo = 0) {
+    if (lo < n && strByteAt(s, lo) == target) continue(lo + 1) else lo
+  };
+  let hi = for (hi = n) {
+    if (hi > lo && strByteAt(s, hi - 1) == target) continue(hi - 1) else hi
+  };
+  strSlice(s, lo, hi)
 }
 
 def parseTomlBool(v: String): Bool = {
@@ -525,36 +527,39 @@ pub def configFromTomlStr(src: String): JuxuConfig = {
   let section = cellNew("");
   let totalLen = strLen(src);
   let pos = cellNew(0);
-  while (cellGet(pos) < totalLen) {
-    let lineStart = cellGet(pos);
-    let lineEnd = match strIndexOfByte(src, 10, lineStart) {
-      Some(nl) -> { cellSet(pos, nl + 1); nl },
-      None -> { cellSet(pos, totalLen); totalLen },
-    };
-    let rawLine = strSlice(src, lineStart, lineEnd);
-    let noComment = match strIndexOfByte(rawLine, 35, 0) { Some(h) -> strSlice(rawLine, 0, h), None -> rawLine };
-    let line = strTrim(noComment);
-    let lineLen = strLen(line);
-    if (lineLen > 0) {
-      if (strStartsWith(line, "[") && strEndsWith(line, "]")) {
-        cellSet(section, strToLowerAscii(strTrim(strSlice(line, 1, lineLen - 1))))
-      } else match strIndexOfByte(line, 61, 0) {
-        None -> (),
-        Some(eq) -> {
-          let key = strTrim(strSlice(line, 0, eq));
-          let val = trimMatchingChar(trimMatchingChar(strTrim(strSlice(line, eq + 1, lineLen)), 34), 39);
-          let slot = tomlBoolFieldSlot(key, cellGet(section));
-          if (slot >= 0) arraySet(cb.bools, slot, parseTomlBool(val))
-          else if (key == "schema") cellSet(cb.schema, schemaFromStrTag(val))
-          else if (key == "page_size") applyIntRange(cb.pageSize, val, 3, 9, 255)
-          else if (key == "orientation") cellSet(cb.orientation, orientationFromTag(val))
-          else if (key == "shift_toggle_mode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
-          else if (key == "fourth_empty_behavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val))
-          else if (key == "auto_phrase_threshold") applyIntRange(cb.autoPhraseThreshold, val, 1, 5, 255)
-          else if (key == "promote_threshold") applyFloatRange(cb.promoteThreshold, val, 0.50, 0.99)
-          else if (key == "suggest_threshold") applyFloatRange(cb.suggestThreshold, val, 0.10, 0.85)
-        },
-      }
+  for () {
+    if (cellGet(pos) < totalLen) {
+      let lineStart = cellGet(pos);
+      let lineEnd = match strIndexOfByte(src, 10, lineStart) {
+        Some(nl) -> { cellSet(pos, nl + 1); nl },
+        None -> { cellSet(pos, totalLen); totalLen },
+      };
+      let rawLine = strSlice(src, lineStart, lineEnd);
+      let noComment = match strIndexOfByte(rawLine, 35, 0) { Some(h) -> strSlice(rawLine, 0, h), None -> rawLine };
+      let line = strTrim(noComment);
+      let lineLen = strLen(line);
+      if (lineLen > 0) {
+        if (strStartsWith(line, "[") && strEndsWith(line, "]")) {
+          cellSet(section, strToLowerAscii(strTrim(strSlice(line, 1, lineLen - 1))))
+        } else match strIndexOfByte(line, 61, 0) {
+          None -> (),
+          Some(eq) -> {
+            let key = strTrim(strSlice(line, 0, eq));
+            let val = trimMatchingChar(trimMatchingChar(strTrim(strSlice(line, eq + 1, lineLen)), 34), 39);
+            let slot = tomlBoolFieldSlot(key, cellGet(section));
+            if (slot >= 0) arraySet(cb.bools, slot, parseTomlBool(val))
+            else if (key == "schema") cellSet(cb.schema, schemaFromStrTag(val))
+            else if (key == "page_size") applyIntRange(cb.pageSize, val, 3, 9, 255)
+            else if (key == "orientation") cellSet(cb.orientation, orientationFromTag(val))
+            else if (key == "shift_toggle_mode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
+            else if (key == "fourth_empty_behavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val))
+            else if (key == "auto_phrase_threshold") applyIntRange(cb.autoPhraseThreshold, val, 1, 5, 255)
+            else if (key == "promote_threshold") applyFloatRange(cb.promoteThreshold, val, 0.50, 0.99)
+            else if (key == "suggest_threshold") applyFloatRange(cb.suggestThreshold, val, 0.10, 0.85)
+          },
+        }
+      };
+      continue()
     }
   };
   configBuilderFinish(cb)
@@ -562,7 +567,12 @@ pub def configFromTomlStr(src: String): JuxuConfig = {
 
 def isJsonWs(b: Int): Bool = b == 32 || b == 9 || b == 10 || b == 13
 def skipJsonWs(s: String, n: Int, idx: Cell Int): Void =
-  while (cellGet(idx) < n && isJsonWs(strByteAt(s, cellGet(idx)))) { cellSet(idx, cellGet(idx) + 1) }
+  for () {
+    if (cellGet(idx) < n && isJsonWs(strByteAt(s, cellGet(idx)))) {
+      cellSet(idx, cellGet(idx) + 1);
+      continue()
+    }
+  }
 
 def parseHexDigit(b: Int): Int =
   if (b >= 48 && b <= 57) b - 48
@@ -579,33 +589,36 @@ def parseJsonStringAt(s: String, n: Int, idx: Cell Int): Option String = {
     let out = bufNew();
     let done = cellNew(false);
     let found = cellNew(false);
-    while (cellGet(idx) < n && !cellGet(done)) {
-      let cur = cellGet(idx);
-      let b = strByteAt(s, cur);
-      cellSet(idx, cur + 1);
-      if (b == 34) { cellSet(done, true); cellSet(found, true) }
-      else if (b == 92) {
-        if (cellGet(idx) >= n) cellSet(done, true)
-        else {
-          let esc = strByteAt(s, cellGet(idx));
-          cellSet(idx, cellGet(idx) + 1);
-          if (esc == 34 || esc == 92 || esc == 47) bufPushByte(out, esc)
-          else if (esc == 110) bufPushByte(out, 10)
-          else if (esc == 114) bufPushByte(out, 13)
-          else if (esc == 116) bufPushByte(out, 9)
-          else if (esc == 117 && cellGet(idx) + 4 <= n) {
-            let p = cellGet(idx);
-            let h0 = parseHexDigit(strByteAt(s, p));
-            let h1 = parseHexDigit(strByteAt(s, p + 1));
-            let h2 = parseHexDigit(strByteAt(s, p + 2));
-            let h3 = parseHexDigit(strByteAt(s, p + 3));
-            if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
-              bufPushCodepoint(out, (h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
-            };
-            cellSet(idx, p + 4)
-          } else bufPushByte(out, esc)
-        }
-      } else bufPushByte(out, b)
+    for () {
+      if (cellGet(idx) < n && !cellGet(done)) {
+        let cur = cellGet(idx);
+        let b = strByteAt(s, cur);
+        cellSet(idx, cur + 1);
+        if (b == 34) { cellSet(done, true); cellSet(found, true) }
+        else if (b == 92) {
+          if (cellGet(idx) >= n) cellSet(done, true)
+          else {
+            let esc = strByteAt(s, cellGet(idx));
+            cellSet(idx, cellGet(idx) + 1);
+            if (esc == 34 || esc == 92 || esc == 47) bufPushByte(out, esc)
+            else if (esc == 110) bufPushByte(out, 10)
+            else if (esc == 114) bufPushByte(out, 13)
+            else if (esc == 116) bufPushByte(out, 9)
+            else if (esc == 117 && cellGet(idx) + 4 <= n) {
+              let p = cellGet(idx);
+              let h0 = parseHexDigit(strByteAt(s, p));
+              let h1 = parseHexDigit(strByteAt(s, p + 1));
+              let h2 = parseHexDigit(strByteAt(s, p + 2));
+              let h3 = parseHexDigit(strByteAt(s, p + 3));
+              if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+                bufPushCodepoint(out, (h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
+              };
+              cellSet(idx, p + 4)
+            } else bufPushByte(out, esc)
+          }
+        } else bufPushByte(out, b);
+        continue()
+      }
     };
     if (cellGet(found)) Some(bufToString(out)) else None
   }
@@ -615,10 +628,13 @@ def parseJsonRawTokenAt(s: String, n: Int, idx: Cell Int): Option String = {
   skipJsonWs(s, n, idx);
   let start = cellGet(idx);
   let stop = cellNew(false);
-  while (cellGet(idx) < n && !cellGet(stop)) {
-    let b = strByteAt(s, cellGet(idx));
-    if (b == 44 || b == 125 || isJsonWs(b)) cellSet(stop, true)
-    else cellSet(idx, cellGet(idx) + 1)
+  for () {
+    if (cellGet(idx) < n && !cellGet(stop)) {
+      let b = strByteAt(s, cellGet(idx));
+      if (b == 44 || b == 125 || isJsonWs(b)) cellSet(stop, true)
+      else cellSet(idx, cellGet(idx) + 1);
+      continue()
+    }
   };
   if (start < cellGet(idx)) Some(strSlice(s, start, cellGet(idx))) else None
 }
@@ -631,62 +647,68 @@ pub def configFromJsonStr(json: String): JuxuConfig = {
   if (cellGet(idx) < n && strByteAt(json, cellGet(idx)) == 123) {
     cellSet(idx, cellGet(idx) + 1);
     let running = cellNew(true);
-    while (cellGet(idx) < n && cellGet(running)) {
-      skipJsonWs(json, n, idx);
-      if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) == 125) cellSet(running, false)
-      else if (strByteAt(json, cellGet(idx)) == 44) cellSet(idx, cellGet(idx) + 1)
-      else match parseJsonStringAt(json, n, idx) {
-        None -> cellSet(running, false),
-        Some(key) -> {
-          skipJsonWs(json, n, idx);
-          if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) != 58) cellSet(running, false)
-          else {
-            cellSet(idx, cellGet(idx) + 1);
+    for () {
+      if (cellGet(idx) < n && cellGet(running)) {
+        skipJsonWs(json, n, idx);
+        if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) == 125) cellSet(running, false)
+        else if (strByteAt(json, cellGet(idx)) == 44) cellSet(idx, cellGet(idx) + 1)
+        else match parseJsonStringAt(json, n, idx) {
+          None -> cellSet(running, false),
+          Some(key) -> {
             skipJsonWs(json, n, idx);
-            if (cellGet(idx) >= n) cellSet(running, false)
+            if (cellGet(idx) >= n || strByteAt(json, cellGet(idx)) != 58) cellSet(running, false)
             else {
-              let b = strByteAt(json, cellGet(idx));
-              if (b == 34) {
-                match parseJsonStringAt(json, n, idx) {
-                  None -> cellSet(running, false),
-                  Some(val) ->
-                    if (key == "shiftToggleMode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
-                    else if (key == "fourthEmptyBehavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val)),
-                }
-              } else if (b == 123 || b == 91) {
-                let closeCh = if (b == 123) 125 else 93;
-                let depth = cellNew(1);
-                cellSet(idx, cellGet(idx) + 1);
-                while (cellGet(idx) < n && cellGet(depth) > 0) {
-                  let ch = strByteAt(json, cellGet(idx));
-                  if (ch == 34) { let _ = parseJsonStringAt(json, n, idx); () }
-                  else {
-                    if (ch == b) cellSet(depth, cellGet(depth) + 1)
-                    else if (ch == closeCh) cellSet(depth, cellGet(depth) - 1);
-                    cellSet(idx, cellGet(idx) + 1)
+              cellSet(idx, cellGet(idx) + 1);
+              skipJsonWs(json, n, idx);
+              if (cellGet(idx) >= n) cellSet(running, false)
+              else {
+                let b = strByteAt(json, cellGet(idx));
+                if (b == 34) {
+                  match parseJsonStringAt(json, n, idx) {
+                    None -> cellSet(running, false),
+                    Some(val) ->
+                      if (key == "shiftToggleMode") cellSet(cb.shiftToggleMode, shiftToggleFromTag(val))
+                      else if (key == "fourthEmptyBehavior") cellSet(cb.fourthEmpty, fourthEmptyFromTag(val)),
                   }
+                } else if (b == 123 || b == 91) {
+                  let closeCh = if (b == 123) 125 else 93;
+                  let depth = cellNew(1);
+                  cellSet(idx, cellGet(idx) + 1);
+                  for () {
+                    if (cellGet(idx) < n && cellGet(depth) > 0) {
+                      let ch = strByteAt(json, cellGet(idx));
+                      if (ch == 34) { let _ = parseJsonStringAt(json, n, idx); () }
+                      else {
+                        if (ch == b) cellSet(depth, cellGet(depth) + 1)
+                        else if (ch == closeCh) cellSet(depth, cellGet(depth) - 1);
+                        cellSet(idx, cellGet(idx) + 1)
+                      };
+                      continue()
+                    }
+                  }
+                } else match parseJsonRawTokenAt(json, n, idx) {
+                  None -> cellSet(running, false),
+                  Some(tok) -> {
+                    let slot = jsonBoolFieldSlot(key);
+                    if (slot >= 0) {
+                      if (tok == "true") arraySet(cb.bools, slot, true)
+                      else if (tok == "false") arraySet(cb.bools, slot, false)
+                    } else if (key == "schemaId") {
+                      match parseInt(tok) { Ok(id) if (id >= 0) -> cellSet(cb.schema, schemaFromId(id)), _ -> () }
+                    } else if (key == "pageSize") applyIntRange(cb.pageSize, tok, 3, 9, -1)
+                    else if (key == "vertical") {
+                      if (tok == "true") cellSet(cb.orientation, Vertical)
+                      else if (tok == "false") cellSet(cb.orientation, Horizontal)
+                    } else if (key == "autoPhraseThreshold") applyIntRange(cb.autoPhraseThreshold, tok, 1, 5, -1)
+                    else if (key == "promoteThreshold") applyFloatRange(cb.promoteThreshold, tok, 0.50, 0.99)
+                    else if (key == "suggestThreshold") applyFloatRange(cb.suggestThreshold, tok, 0.10, 0.85)
+                  },
                 }
-              } else match parseJsonRawTokenAt(json, n, idx) {
-                None -> cellSet(running, false),
-                Some(tok) -> {
-                  let slot = jsonBoolFieldSlot(key);
-                  if (slot >= 0) {
-                    if (tok == "true") arraySet(cb.bools, slot, true)
-                    else if (tok == "false") arraySet(cb.bools, slot, false)
-                  } else if (key == "schemaId") {
-                    match parseInt(tok) { Ok(id) if (id >= 0) -> cellSet(cb.schema, schemaFromId(id)), _ -> () }
-                  } else if (key == "pageSize") applyIntRange(cb.pageSize, tok, 3, 9, -1)
-                  else if (key == "vertical") {
-                    if (tok == "true") cellSet(cb.orientation, Vertical)
-                    else if (tok == "false") cellSet(cb.orientation, Horizontal)
-                  } else if (key == "autoPhraseThreshold") applyIntRange(cb.autoPhraseThreshold, tok, 1, 5, -1)
-                  else if (key == "promoteThreshold") applyFloatRange(cb.promoteThreshold, tok, 0.50, 0.99)
-                  else if (key == "suggestThreshold") applyFloatRange(cb.suggestThreshold, tok, 0.10, 0.85)
-                },
               }
             }
-          }
-        },
+          },
+        };
+        continue()
       }
     }
   };

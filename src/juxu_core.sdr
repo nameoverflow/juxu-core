@@ -169,11 +169,13 @@ def isFiniteFloat(v: Float): Bool = v == v && v > -1.0e30 && v < 1.0e30
 
 def strCmpLex(a: String, b: String): Int = {
   let la = strLen(a); let lb = strLen(b); let lim = minInt(la, lb);
-  let i = cellNew(0); let diff = cellNew(0);
-  while (cellGet(i) < lim && cellGet(diff) == 0) {
-    let d = strByteAt(a, cellGet(i)) - strByteAt(b, cellGet(i));
-    if (d != 0) cellSet(diff, d);
-    cellSet(i, cellGet(i) + 1)
+  let diff = cellNew(0);
+  for (i = 0) {
+    if (i < lim && cellGet(diff) == 0) {
+      let d = strByteAt(a, i) - strByteAt(b, i);
+      if (d != 0) cellSet(diff, d);
+      continue(i + 1)
+    }
   };
   if (cellGet(diff) != 0) cellGet(diff) else la - lb
 }
@@ -182,10 +184,11 @@ def buildSnapshot(eng: JuxuEngine, actOpt: Option EngineOutput): EngineSnapshot 
   let cfg = cellGet(eng.config);
   let user = cellGet(eng.user);
   let calibratedKeys = cellNew(0);
-  let ki = cellNew(0);
-  while (cellGet(ki) < 26) {
-    if (touchProfileGetKey(user.touchProfile, cellGet(ki)).samples > 0) cellSet(calibratedKeys, cellGet(calibratedKeys) + 1);
-    cellSet(ki, cellGet(ki) + 1)
+  for (ki = 0) {
+    if (ki < 26) {
+      if (touchProfileGetKey(user.touchProfile, ki).samples > 0) cellSet(calibratedKeys, cellGet(calibratedKeys) + 1);
+      continue(ki + 1)
+    }
   };
   let (validMask, priors) = engineNextKeyMaskAndPriors(eng);
   let t9Opt = if (engineIsT9PinyinMode(eng)) {
@@ -227,24 +230,20 @@ pub def step(eng: JuxuEngine, ev: InputEvent): EngineSnapshot = match ev {
 }
 
 pub def stepAll(eng: JuxuEngine, events: Vec InputEvent): EngineSnapshot = {
-  let last = cellNew(state(eng));
-  let i = cellNew(0);
-  while (cellGet(i) < vecLen(events)) {
-    cellSet(last, step(eng, vecGetOr(events, cellGet(i), ToggleAscii)));
-    cellSet(i, cellGet(i) + 1)
+  let last = for (last = state(eng), i = 0) {
+    if (i < vecLen(events)) continue(step(eng, vecGetOr(events, i, ToggleAscii)), i + 1) else last
   };
-  cellGet(last)
+  last
 }
 
 pub def typeAscii(eng: JuxuEngine, text: String, startMs: Int64, intervalMs: Int64): EngineSnapshot = {
-  let last = cellNew(state(eng));
-  let i = cellNew(0);
-  while (cellGet(i) < strLen(text)) {
-    let idx = cellGet(i);
-    cellSet(last, step(eng, keyChar(strByteAt(text, idx), startMs + intToI64(idx) * intervalMs)));
-    cellSet(i, idx + 1)
+  let last = for (last = state(eng), i = 0) {
+    if (i < strLen(text)) {
+      let idx = i;
+      continue(step(eng, keyChar(strByteAt(text, idx), startMs + intToI64(idx) * intervalMs)), idx + 1)
+    } else last
   };
-  cellGet(last)
+  last
 }
 
 pub def state(eng: JuxuEngine): EngineSnapshot = buildSnapshot(eng, None)
@@ -324,15 +323,16 @@ pub def listUserPhrases(eng: JuxuEngine): Vec UserPhraseInfo = {
   vecSortBy(items, dummy, (a: UserPhrase, b: UserPhrase) -> if (b.count != a.count) b.count - a.count else strCmpLex(a.text, b.text));
   let limit = minInt(vecLen(items), 200);
   let out: Vec UserPhraseInfo = vecWithCap(limit);
-  let i = cellNew(0);
-  while (cellGet(i) < limit) {
-    let p = vecGetOr(items, cellGet(i), dummy);
-    let codeStr = match dictOpt {
-      Some(d) -> match encodePhrase(d, p.text) { Some(c) -> packedAsString(c), None -> "" },
-      None -> "",
-    };
-    vecPush(out, UserPhraseInfo { phrase: p, encodedCode: codeStr });
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < limit) {
+      let p = vecGetOr(items, i, dummy);
+      let codeStr = match dictOpt {
+        Some(d) -> match encodePhrase(d, p.text) { Some(c) -> packedAsString(c), None -> "" },
+        None -> "",
+      };
+      vecPush(out, UserPhraseInfo { phrase: p, encodedCode: codeStr });
+      continue(i + 1)
+    }
   };
   out
 }
@@ -341,8 +341,12 @@ def copyCenters(dst: MutArray (Float, Float), centers: Option (Vec (Float, Float
   match centers {
     Some(cs) -> {
       let n = minInt(vecLen(cs), cap);
-      let i = cellNew(0);
-      while (cellGet(i) < n) { arraySet(dst, cellGet(i), vecGetOr(cs, cellGet(i), (0.0, 0.0))); cellSet(i, cellGet(i) + 1) }
+      for (i = 0) {
+        if (i < n) {
+          arraySet(dst, i, vecGetOr(cs, i, (0.0, 0.0)));
+          continue(i + 1)
+        }
+      }
     },
     None -> (),
   }
@@ -366,21 +370,23 @@ pub def setTouchProfile(eng: JuxuEngine, offsets: Vec TouchKeyOffset): Bool =
   else {
     let zero = touchKeyOffsetZero();
     let allFinite = cellNew(true);
-    let k = cellNew(0);
-    while (cellGet(k) < 26 && cellGet(allFinite)) {
-      let it = vecGetOr(offsets, cellGet(k), zero);
-      if (!isFiniteFloat(it.dx) || !isFiniteFloat(it.dy)) cellSet(allFinite, false);
-      cellSet(k, cellGet(k) + 1)
+    for (k = 0) {
+      if (k < 26 && cellGet(allFinite)) {
+        let it = vecGetOr(offsets, k, zero);
+        if (!isFiniteFloat(it.dx) || !isFiniteFloat(it.dy)) cellSet(allFinite, false);
+        continue(k + 1)
+      }
     };
     if (cellGet(allFinite)) {
       let user = cellGet(eng.user);
-      let i = cellNew(0);
-      while (cellGet(i) < 26) {
-        let idx = cellGet(i);
-        let it = vecGetOr(offsets, idx, zero);
-        let (cdx, cdy) = clampKeyTouchOffset(97 + idx, it.dx, it.dy);
-        touchProfileSetKey(user.touchProfile, idx, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: it.samples });
-        cellSet(i, idx + 1)
+      for (i = 0) {
+        if (i < 26) {
+          let idx = i;
+          let it = vecGetOr(offsets, idx, zero);
+          let (cdx, cdy) = clampKeyTouchOffset(97 + idx, it.dx, it.dy);
+          touchProfileSetKey(user.touchProfile, idx, MkTouchKeyOffset { dx: cdx, dy: cdy, samples: it.samples });
+          continue(idx + 1)
+        }
       };
       userStoreSetDirty(user, true); true
     } else false
@@ -389,12 +395,13 @@ pub def setTouchProfile(eng: JuxuEngine, offsets: Vec TouchKeyOffset): Bool =
 pub def touchProfile(eng: JuxuEngine): Vec KeyTouchSample = {
   let user = cellGet(eng.user);
   let out: Vec KeyTouchSample = vecWithCap(26);
-  let i = cellNew(0);
-  while (cellGet(i) < 26) {
-    let idx = cellGet(i);
-    let kb = bufWithCap(1); bufPushByte(kb, 97 + idx);
-    vecPush(out, KeyTouchSample { keyLabel: bufToString(kb), offset: touchProfileGetKey(user.touchProfile, idx) });
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < 26) {
+      let idx = i;
+      let kb = bufWithCap(1); bufPushByte(kb, 97 + idx);
+      vecPush(out, KeyTouchSample { keyLabel: bufToString(kb), offset: touchProfileGetKey(user.touchProfile, idx) });
+      continue(idx + 1)
+    }
   };
   out
 }
@@ -412,24 +419,26 @@ pub def drainEvalLogJsonl(eng: JuxuEngine): String = engineDrainEvalLogJsonl(eng
 
 def pushIntArr(j: StringBuf, v: Vec Int, count: Int, fallback: Int): Void = {
   bufPushByte(j, 91);
-  let i = cellNew(0);
-  while (cellGet(i) < count) {
-    if (cellGet(i) > 0) bufPushByte(j, 44);
-    bufPushInt(j, vecGetOr(v, cellGet(i), fallback));
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < count) {
+      if (i > 0) bufPushByte(j, 44);
+      bufPushInt(j, vecGetOr(v, i, fallback));
+      continue(i + 1)
+    }
   };
   bufPushByte(j, 93)
 }
 
 def pushTouchOffsetArr(j: StringBuf, count: Int, getFn: (Int) -> TouchKeyOffset): Void = {
   bufPushByte(j, 91);
-  let i = cellNew(0);
-  while (cellGet(i) < count) {
-    if (cellGet(i) > 0) bufPushByte(j, 44);
-    let tk = getFn(cellGet(i));
-    if (tk.samples == 0 || (abs(tk.dx) < 1.0e-4 && abs(tk.dy) < 1.0e-4)) bufPushStr(j, "0,0")
-    else { bufPushStr(j, fmtFloat3(tk.dx)); bufPushByte(j, 44); bufPushStr(j, fmtFloat3(tk.dy)) };
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < count) {
+      if (i > 0) bufPushByte(j, 44);
+      let tk = getFn(i);
+      if (tk.samples == 0 || (abs(tk.dx) < 1.0e-4 && abs(tk.dy) < 1.0e-4)) bufPushStr(j, "0,0")
+      else { bufPushStr(j, fmtFloat3(tk.dx)); bufPushByte(j, 44); bufPushStr(j, fmtFloat3(tk.dy)) };
+      continue(i + 1)
+    }
   };
   bufPushByte(j, 93)
 }
@@ -468,11 +477,12 @@ pub def snapshotToJson(eng: JuxuEngine, snap: EngineSnapshot): String = {
       };
       bufPushStr(j, ",\"t9LockedPrefix\":"); pushJsonStr(j, t9.t9LockedPrefix);
       bufPushStr(j, ",\"t9Syllables\":[");
-      let si = cellNew(0);
-      while (cellGet(si) < vecLen(t9.t9Syllables)) {
-        if (cellGet(si) > 0) bufPushByte(j, 44);
-        pushJsonStr(j, vecGetOr(t9.t9Syllables, cellGet(si), ""));
-        cellSet(si, cellGet(si) + 1)
+      for (si = 0) {
+        if (si < vecLen(t9.t9Syllables)) {
+          if (si > 0) bufPushByte(j, 44);
+          pushJsonStr(j, vecGetOr(t9.t9Syllables, si, ""));
+          continue(si + 1)
+        }
       };
       bufPushByte(j, 93)
     },
@@ -488,17 +498,18 @@ pub def userPhrasesToJson(phrases: Vec UserPhraseInfo): String = {
   let dummy = UserPhraseInfo { phrase: MkUserPhrase { text: "", count: 0, lastSeq: 0, autoComposed: false }, encodedCode: "" };
   let j = bufWithCap(n * 48 + 2);
   bufPushByte(j, 91);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    if (cellGet(i) > 0) bufPushByte(j, 44);
-    let info = vecGetOr(phrases, cellGet(i), dummy);
-    let p = info.phrase;
-    bufPushStr(j, "{\"text\":"); pushJsonStr(j, p.text);
-    bufPushStr(j, ",\"code\":"); pushJsonStr(j, info.encodedCode);
-    bufPushStr(j, ",\"count\":"); bufPushInt(j, p.count);
-    bufPushStr(j, ",\"auto\":"); bufPushStr(j, boolToStr(p.autoComposed));
-    bufPushByte(j, 125);
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n) {
+      if (i > 0) bufPushByte(j, 44);
+      let info = vecGetOr(phrases, i, dummy);
+      let p = info.phrase;
+      bufPushStr(j, "{\"text\":"); pushJsonStr(j, p.text);
+      bufPushStr(j, ",\"code\":"); pushJsonStr(j, info.encodedCode);
+      bufPushStr(j, ",\"count\":"); bufPushInt(j, p.count);
+      bufPushStr(j, ",\"auto\":"); bufPushStr(j, boolToStr(p.autoComposed));
+      bufPushByte(j, 125);
+      continue(i + 1)
+    }
   };
   bufPushByte(j, 93);
   bufToString(j)
@@ -509,18 +520,19 @@ pub def touchProfileToJson(samples: Vec KeyTouchSample): String = {
   let dummy = KeyTouchSample { keyLabel: "a", offset: touchKeyOffsetZero() };
   let j = bufWithCap(1024);
   bufPushByte(j, 91);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let idx = cellGet(i);
-    if (idx > 0) bufPushByte(j, 44);
-    let s = vecGetOr(samples, idx, dummy);
-    let t = s.offset;
-    bufPushStr(j, "{\"key\":"); pushJsonStr(j, s.keyLabel);
-    bufPushStr(j, ",\"dx\":"); bufPushStr(j, fmtFloat(t.dx, 4));
-    bufPushStr(j, ",\"dy\":"); bufPushStr(j, fmtFloat(t.dy, 4));
-    bufPushStr(j, ",\"samples\":"); bufPushInt(j, t.samples);
-    bufPushByte(j, 125);
-    cellSet(i, idx + 1)
+  for (i = 0) {
+    if (i < n) {
+      let idx = i;
+      if (idx > 0) bufPushByte(j, 44);
+      let s = vecGetOr(samples, idx, dummy);
+      let t = s.offset;
+      bufPushStr(j, "{\"key\":"); pushJsonStr(j, s.keyLabel);
+      bufPushStr(j, ",\"dx\":"); bufPushStr(j, fmtFloat(t.dx, 4));
+      bufPushStr(j, ",\"dy\":"); bufPushStr(j, fmtFloat(t.dy, 4));
+      bufPushStr(j, ",\"samples\":"); bufPushInt(j, t.samples);
+      bufPushByte(j, 125);
+      continue(idx + 1)
+    }
   };
   bufPushByte(j, 93);
   bufToString(j)
@@ -529,11 +541,12 @@ pub def touchProfileToJson(samples: Vec KeyTouchSample): String = {
 pub def predictionsToJson(preds: Vec String): String = {
   let j = bufWithCap(128);
   bufPushByte(j, 91);
-  let i = cellNew(0);
-  while (cellGet(i) < vecLen(preds)) {
-    if (cellGet(i) > 0) bufPushByte(j, 44);
-    pushJsonStr(j, vecGetOr(preds, cellGet(i), ""));
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < vecLen(preds)) {
+      if (i > 0) bufPushByte(j, 44);
+      pushJsonStr(j, vecGetOr(preds, i, ""));
+      continue(i + 1)
+    }
   };
   bufPushByte(j, 93);
   bufToString(j)

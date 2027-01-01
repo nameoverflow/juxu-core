@@ -91,24 +91,24 @@ pub def codepointToString(cp: Int): String = {
 
 pub def utf8CharCount(s: String): Int = {
   let n = strLen(s);
-  let pos = cellNew(0);
-  let cnt = cellNew(0);
-  while (cellGet(pos) < n) {
-    let (_, next) = utf8Next(s, cellGet(pos));
-    cellSet(pos, next);
-    cellSet(cnt, cellGet(cnt) + 1)
+  let cnt = for (pos = 0, cnt = 0) {
+    if (pos < n) {
+      let (_, next) = utf8Next(s, pos);
+      continue(next, cnt + 1)
+    } else cnt
   };
-  cellGet(cnt)
+  cnt
 }
 
 pub def utf8ToCodepoints(s: String): Vec Int = {
   let out: Vec Int = vecNew();
   let n = strLen(s);
-  let pos = cellNew(0);
-  while (cellGet(pos) < n) {
-    let (cp, next) = utf8Next(s, cellGet(pos));
-    vecPush(out, cp);
-    cellSet(pos, next)
+  for (pos = 0) {
+    if (pos < n) {
+      let (cp, next) = utf8Next(s, pos);
+      vecPush(out, cp);
+      continue(next)
+    }
   };
   out
 }
@@ -116,48 +116,51 @@ pub def utf8ToCodepoints(s: String): Vec Int = {
 pub def strToLowerAscii(s: String): String = {
   let n = strLen(s);
   let b = bufNew();
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let ch = strByteAt(s, cellGet(i));
-    let lo = if (ch >= 65 && ch <= 90) ch + 32 else ch;
-    bufPushByte(b, lo);
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n) {
+      let ch = strByteAt(s, i);
+      let lo = if (ch >= 65 && ch <= 90) ch + 32 else ch;
+      bufPushByte(b, lo);
+      continue(i + 1)
+    }
   };
   bufToString(b)
 }
 
 pub def strTrim(s: String): String = {
   let n = strLen(s);
-  let lo = cellNew(0);
-  while (cellGet(lo) < n && isWsByte(strByteAt(s, cellGet(lo)))) {
-    cellSet(lo, cellGet(lo) + 1)
+  let lo = for (lo = 0) {
+    if (lo < n && isWsByte(strByteAt(s, lo))) continue(lo + 1) else lo
   };
-  let hi = cellNew(n);
-  while (cellGet(hi) > cellGet(lo) && isWsByte(strByteAt(s, cellGet(hi) - 1))) {
-    cellSet(hi, cellGet(hi) - 1)
+  let hi = for (hi = n) {
+    if (hi > lo && isWsByte(strByteAt(s, hi - 1))) continue(hi - 1) else hi
   };
-  strSlice(s, cellGet(lo), cellGet(hi))
+  strSlice(s, lo, hi)
 }
 
 def isWsByte(b: Int): Bool = b == 32 || b == 9 || b == 10 || b == 13
 
 def insertionSortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Void = {
-  let i = cellNew(lo + 1);
-  while (cellGet(i) <= hi) {
-    let key = vecGetOr(v, cellGet(i), dummy);
-    let j = cellNew(cellGet(i) - 1);
-    let moving = cellNew(true);
-    while (cellGet(j) >= lo && cellGet(moving)) {
-      let cur = vecGetOr(v, cellGet(j), dummy);
-      if (cmp(cur, key) > 0) {
-        vecSet(v, cellGet(j) + 1, cur);
-        cellSet(j, cellGet(j) - 1)
-      } else {
-        cellSet(moving, false)
-      }
-    };
-    vecSet(v, cellGet(j) + 1, key);
-    cellSet(i, cellGet(i) + 1)
+  for (i = lo + 1) {
+    if (i <= hi) {
+      let key = vecGetOr(v, i, dummy);
+      let j = cellNew(i - 1);
+      let moving = cellNew(true);
+      for () {
+        if (cellGet(j) >= lo && cellGet(moving)) {
+          let cur = vecGetOr(v, cellGet(j), dummy);
+          if (cmp(cur, key) > 0) {
+            vecSet(v, cellGet(j) + 1, cur);
+            cellSet(j, cellGet(j) - 1)
+          } else {
+            cellSet(moving, false)
+          };
+          continue()
+        }
+      };
+      vecSet(v, cellGet(j) + 1, key);
+      continue(i + 1)
+    }
   }
 }
 
@@ -168,17 +171,30 @@ def quickSortRange(v: Vec t, dummy: t, cmp: (t, t) -> Int, lo: Int, hi: Int): Vo
     let pivot = vecGetOr(v, mid, dummy);
     let l = cellNew(lo);
     let r = cellNew(hi);
-    while (cellGet(l) <= cellGet(r)) {
-      while (cmp(vecGetOr(v, cellGet(l), dummy), pivot) < 0) cellSet(l, cellGet(l) + 1);
-      while (cmp(vecGetOr(v, cellGet(r), dummy), pivot) > 0) cellSet(r, cellGet(r) - 1);
-      let lv = cellGet(l);
-      let rv = cellGet(r);
-      if (lv <= rv) {
-        let tmp = vecGetOr(v, lv, dummy);
-        vecSet(v, lv, vecGetOr(v, rv, dummy));
-        vecSet(v, rv, tmp);
-        cellSet(l, lv + 1);
-        cellSet(r, rv - 1)
+    for () {
+      if (cellGet(l) <= cellGet(r)) {
+        for () {
+          if (cmp(vecGetOr(v, cellGet(l), dummy), pivot) < 0) {
+            cellSet(l, cellGet(l) + 1);
+            continue()
+          }
+        };
+        for () {
+          if (cmp(vecGetOr(v, cellGet(r), dummy), pivot) > 0) {
+            cellSet(r, cellGet(r) - 1);
+            continue()
+          }
+        };
+        let lv = cellGet(l);
+        let rv = cellGet(r);
+        if (lv <= rv) {
+          let tmp = vecGetOr(v, lv, dummy);
+          vecSet(v, lv, vecGetOr(v, rv, dummy));
+          vecSet(v, rv, tmp);
+          cellSet(l, lv + 1);
+          cellSet(r, rv - 1)
+        };
+        continue()
       }
     };
     if (lo < cellGet(r)) quickSortRange(v, dummy, cmp, lo, cellGet(r));
@@ -216,11 +232,12 @@ pub def asciiToUpperByte(b: Int): Int = if (isAsciiLowerByte(b)) b - 32 else b
 
 pub def hasUpperAscii(s: String): Bool = {
   let n = strLen(s);
-  let i = cellNew(0);
   let found = cellNew(false);
-  while (cellGet(i) < n && !cellGet(found)) {
-    if (isAsciiUpperByte(strByteAt(s, cellGet(i)))) cellSet(found, true);
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n && !cellGet(found)) {
+      if (isAsciiUpperByte(strByteAt(s, i))) cellSet(found, true);
+      continue(i + 1)
+    }
   };
   cellGet(found)
 }
@@ -229,11 +246,12 @@ pub def strAllAsciiAlpha(s: String): Bool = {
   let n = strLen(s);
   if (n == 0) false
   else {
-    let i = cellNew(0);
     let ok = cellNew(true);
-    while (cellGet(i) < n && cellGet(ok)) {
-      if (!isAsciiAlphaByte(strByteAt(s, cellGet(i)))) cellSet(ok, false);
-      cellSet(i, cellGet(i) + 1)
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        if (!isAsciiAlphaByte(strByteAt(s, i))) cellSet(ok, false);
+        continue(i + 1)
+      }
     };
     cellGet(ok)
   }
@@ -241,11 +259,12 @@ pub def strAllAsciiAlpha(s: String): Bool = {
 
 pub def strContainsByte(s: String, target: Int): Bool = {
   let n = strLen(s);
-  let i = cellNew(0);
   let hit = cellNew(false);
-  while (cellGet(i) < n && !cellGet(hit)) {
-    if (strByteAt(s, cellGet(i)) == target) cellSet(hit, true);
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n && !cellGet(hit)) {
+      if (strByteAt(s, i) == target) cellSet(hit, true);
+      continue(i + 1)
+    }
   };
   cellGet(hit)
 }
@@ -258,10 +277,11 @@ pub def hasSecondChar(s: String): Bool = {
 pub def cloneIntVec(v: Vec Int): Vec Int = {
   let n = vecLen(v);
   let out: Vec Int = vecWithCap(n);
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    vecPush(out, vecGetOr(v, cellGet(i), 0));
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n) {
+      vecPush(out, vecGetOr(v, i, 0));
+      continue(i + 1)
+    }
   };
   out
 }
@@ -270,11 +290,12 @@ pub def intVecEq(a: Vec Int, b: Vec Int): Bool = {
   let na = vecLen(a);
   if (na != vecLen(b)) false
   else {
-    let i = cellNew(0);
     let eq = cellNew(true);
-    while (cellGet(i) < na && cellGet(eq)) {
-      if (vecGetOr(a, cellGet(i), 0) != vecGetOr(b, cellGet(i), 0)) cellSet(eq, false);
-      cellSet(i, cellGet(i) + 1)
+    for (i = 0) {
+      if (i < na && cellGet(eq)) {
+        if (vecGetOr(a, i, 0) != vecGetOr(b, i, 0)) cellSet(eq, false);
+        continue(i + 1)
+      }
     };
     cellGet(eq)
   }
@@ -282,11 +303,12 @@ pub def intVecEq(a: Vec Int, b: Vec Int): Bool = {
 
 pub def strVecContains(v: Vec String, target: String): Bool = {
   let n = vecLen(v);
-  let i = cellNew(0);
   let hit = cellNew(false);
-  while (cellGet(i) < n && !cellGet(hit)) {
-    if (vecGetOr(v, cellGet(i), "") == target) cellSet(hit, true);
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n && !cellGet(hit)) {
+      if (vecGetOr(v, i, "") == target) cellSet(hit, true);
+      continue(i + 1)
+    }
   };
   cellGet(hit)
 }
@@ -295,11 +317,12 @@ pub def vecInsertAt(v: Vec a, idx: Int, val: a, dummy: a): Void = {
   let n = vecLen(v);
   let pos = clampInt(idx, 0, n);
   vecPush(v, val);
-  let i = cellNew(n);
-  while (cellGet(i) > pos) {
-    let cur = cellGet(i);
-    vecSet(v, cur, vecGetOr(v, cur - 1, dummy));
-    cellSet(i, cur - 1)
+  for (i = n) {
+    if (i > pos) {
+      let cur = i;
+      vecSet(v, cur, vecGetOr(v, cur - 1, dummy));
+      continue(cur - 1)
+    }
   };
   vecSet(v, pos, val)
 }
@@ -315,11 +338,12 @@ pub def markSeenInt(m: Map Int Bool, k: Int): Bool =
 pub def matchMagic8(ptr: Ptr, byteLen: Int, magic: String): Bool =
   if (byteLen < 8 || strLen(magic) < 8) false
   else {
-    let i = cellNew(0);
     let ok = cellNew(true);
-    while (cellGet(i) < 8 && cellGet(ok)) {
-      if (ptrByteAt(ptr, cellGet(i)) != strByteAt(magic, cellGet(i))) cellSet(ok, false);
-      cellSet(i, cellGet(i) + 1)
+    for (i = 0) {
+      if (i < 8 && cellGet(ok)) {
+        if (ptrByteAt(ptr, i) != strByteAt(magic, i)) cellSet(ok, false);
+        continue(i + 1)
+      }
     };
     cellGet(ok)
   }
@@ -347,11 +371,12 @@ pub def letterToT9Digit(b: Int): Option Int = {
 pub def syllableToT9Digits(s: String): String = {
   let n = strLen(s);
   let sb = bufNew();
-  let i = cellNew(0);
-  while (cellGet(i) < n) {
-    let d = letterToT9Num(strByteAt(s, cellGet(i)));
-    if (d >= 2 && d <= 9) bufPushByte(sb, 48 + d);
-    cellSet(i, cellGet(i) + 1)
+  for (i = 0) {
+    if (i < n) {
+      let d = letterToT9Num(strByteAt(s, i));
+      if (d >= 2 && d <= 9) bufPushByte(sb, 48 + d);
+      continue(i + 1)
+    }
   };
   bufToString(sb)
 }
@@ -361,12 +386,13 @@ pub def packWordToT9Key(word: String): Option String = {
   if (n == 0 || n > 12) None
   else {
     let sb = bufNew();
-    let i = cellNew(0);
     let ok = cellNew(true);
-    while (cellGet(i) < n && cellGet(ok)) {
-      let d = letterToT9Num(strByteAt(word, cellGet(i)));
-      if (d == 0) cellSet(ok, false) else bufPushByte(sb, 48 + d);
-      cellSet(i, cellGet(i) + 1)
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        let d = letterToT9Num(strByteAt(word, i));
+        if (d == 0) cellSet(ok, false) else bufPushByte(sb, 48 + d);
+        continue(i + 1)
+      }
     };
     if (cellGet(ok)) Some(bufToString(sb)) else None
   }

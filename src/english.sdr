@@ -17,11 +17,13 @@ pub def packT9Digits(digits: String): Option Int64 = {
   let n = strLen(digits);
   if (n < 2 || n > 12) None
   else {
-    let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
-    while (cellGet(i) < n && cellGet(ok)) {
-      let b = strByteAt(digits, cellGet(i));
-      if (b < 50 || b > 57) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48));
-      cellSet(i, cellGet(i) + 1)
+    let acc = cellNew(1); let ok = cellNew(true);
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        let b = strByteAt(digits, i);
+        if (b < 50 || b > 57) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(b - 48));
+        continue(i + 1)
+      }
     };
     if (cellGet(ok)) Some(cellGet(acc)) else None
   }
@@ -31,11 +33,13 @@ pub def packWordToT9Key(word: String): Option Int64 = {
   let n = strLen(word);
   if (n < 2 || n > 12) None
   else {
-    let acc = cellNew(1); let ok = cellNew(true); let i = cellNew(0);
-    while (cellGet(i) < n && cellGet(ok)) {
-      let d = letterToT9Num(strByteAt(word, cellGet(i)));
-      if (d == 0) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
-      cellSet(i, cellGet(i) + 1)
+    let acc = cellNew(1); let ok = cellNew(true);
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        let d = letterToT9Num(strByteAt(word, i));
+        if (d == 0) cellSet(ok, false) else cellSet(acc, (cellGet(acc) << 4) | intToI64(d));
+        continue(i + 1)
+      }
     };
     if (cellGet(ok)) Some(cellGet(acc)) else None
   }
@@ -45,11 +49,13 @@ def wordToT9Digits(word: String): Option String = {
   let n = strLen(word);
   if (n < 2 || n > 12) None
   else {
-    let out = bufNew(); let ok = cellNew(true); let i = cellNew(0);
-    while (cellGet(i) < n && cellGet(ok)) {
-      let d = letterToT9Num(strByteAt(word, cellGet(i)));
-      if (d == 0) cellSet(ok, false) else bufPushByte(out, 48 + d);
-      cellSet(i, cellGet(i) + 1)
+    let out = bufNew(); let ok = cellNew(true);
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        let d = letterToT9Num(strByteAt(word, i));
+        if (d == 0) cellSet(ok, false) else bufPushByte(out, 48 + d);
+        continue(i + 1)
+      }
     };
     if (cellGet(ok)) Some(bufToString(out)) else None
   }
@@ -59,8 +65,13 @@ def isValidT9Digits(digits: String): Bool = {
   let n = strLen(digits);
   if (n < 2 || n > 12) false
   else {
-    let ok = cellNew(true); let i = cellNew(0);
-    while (cellGet(i) < n && cellGet(ok)) { let b = strByteAt(digits, cellGet(i)); if (b < 50 || b > 57) cellSet(ok, false); cellSet(i, cellGet(i) + 1) };
+    let ok = cellNew(true);
+    for (i = 0) {
+      if (i < n && cellGet(ok)) {
+        let b = strByteAt(digits, i); if (b < 50 || b > 57) cellSet(ok, false);
+        continue(i + 1)
+      }
+    };
     cellGet(ok)
   }
 }
@@ -110,7 +121,12 @@ def entryKeyAt(d: EnDictView, idx: Int): String = {
 
 def lowerBound(d: EnDictView, lower: String): Int = {
   let lo = cellNew(0); let hi = cellNew(d.entryCount);
-  while (cellGet(lo) < cellGet(hi)) { let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2; if (entryKeyAt(d, mid) < lower) cellSet(lo, mid + 1) else cellSet(hi, mid) };
+  for () {
+    if (cellGet(lo) < cellGet(hi)) {
+      let mid = cellGet(lo) + (cellGet(hi) - cellGet(lo)) / 2; if (entryKeyAt(d, mid) < lower) cellSet(lo, mid + 1) else cellSet(hi, mid);
+      continue()
+    }
+  };
   cellGet(lo)
 }
 
@@ -150,8 +166,13 @@ pub def lookupWithMorphology(d: EnDictView, lower: String): Option EnMorphHit =
   match lookupExact(d, lower) {
     Some(e) -> Some(MkEnMorphHit { display: e.display, weight: e.weight, flags: e.flags }),
     None -> {
-      let n = strLen(lower); let allLo = cellNew(n >= 4); let i = cellNew(0);
-      while (cellGet(i) < n && cellGet(allLo)) { if (!isAsciiLowerByte(strByteAt(lower, cellGet(i)))) cellSet(allLo, false); cellSet(i, cellGet(i) + 1) };
+      let n = strLen(lower); let allLo = cellNew(n >= 4);
+      for (i = 0) {
+        if (i < n && cellGet(allLo)) {
+          if (!isAsciiLowerByte(strByteAt(lower, i))) cellSet(allLo, false);
+          continue(i + 1)
+        }
+      };
       if (!cellGet(allLo)) None
       else {
         let res: Cell (Option EnMorphHit) = cellNew(
@@ -172,13 +193,16 @@ pub def prefixInfo(d: EnDictView, lower: String): Option (Int, Bool) =
   else {
     let lowerLen = strLen(lower); let idx = cellNew(lowerBound(d, lower));
     let maxW = cellNew(0); let found = cellNew(false); let hasLonger = cellNew(false); let scanned = cellNew(0); let stop = cellNew(false);
-    while (cellGet(idx) < d.entryCount && cellGet(scanned) < 96 && !cellGet(stop)) {
-      let e = entryAt(d, cellGet(idx));
-      if (!strStartsWith(e.key, lower)) cellSet(stop, true)
-      else {
-        cellSet(found, true); if (e.weight > cellGet(maxW)) cellSet(maxW, e.weight);
-        if (strLen(e.key) > lowerLen) cellSet(hasLonger, true);
-        cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1)
+    for () {
+      if (cellGet(idx) < d.entryCount && cellGet(scanned) < 96 && !cellGet(stop)) {
+        let e = entryAt(d, cellGet(idx));
+        if (!strStartsWith(e.key, lower)) cellSet(stop, true)
+        else {
+          cellSet(found, true); if (e.weight > cellGet(maxW)) cellSet(maxW, e.weight);
+          if (strLen(e.key) > lowerLen) cellSet(hasLonger, true);
+          cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1)
+        };
+        continue()
       }
     };
     if (cellGet(found)) Some((cellGet(maxW), cellGet(hasLonger))) else None
@@ -189,16 +213,24 @@ pub def lookupPrefix(d: EnDictView, lower: String, limit: Int): Vec EnEntry =
   else {
     let lowerLen = strLen(lower); let idx = cellNew(lowerBound(d, lower));
     let pool: Vec EnEntry = vecNew(); let scanned = cellNew(0); let stop = cellNew(false);
-    while (cellGet(idx) < d.entryCount && cellGet(scanned) < 160 && !cellGet(stop)) {
-      let e = entryAt(d, cellGet(idx));
-      if (!strStartsWith(e.key, lower)) cellSet(stop, true)
-      else { vecPush(pool, e); cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1) }
+    for () {
+      if (cellGet(idx) < d.entryCount && cellGet(scanned) < 160 && !cellGet(stop)) {
+        let e = entryAt(d, cellGet(idx));
+        if (!strStartsWith(e.key, lower)) cellSet(stop, true)
+        else { vecPush(pool, e); cellSet(idx, cellGet(idx) + 1); cellSet(scanned, cellGet(scanned) + 1) };
+        continue()
+      }
     };
     vecSortBy(pool, MkEnEntry { key: "", display: "", weight: 0, flags: 0 }, (a: EnEntry, b: EnEntry) -> {
       let aEx = if (strLen(a.key) == lowerLen) 1 else 0; let bEx = if (strLen(b.key) == lowerLen) 1 else 0;
       if (bEx != aEx) bEx - aEx else if (b.weight != a.weight) b.weight - a.weight else strLen(a.key) - strLen(b.key)
     });
-    while (vecLen(pool) > limit) { let _ = vecPop(pool); () };
+    for () {
+      if (vecLen(pool) > limit) {
+        let _ = vecPop(pool); ();
+        continue()
+      }
+    };
     pool
   }
 
@@ -206,30 +238,38 @@ def getOrBuildT9Index(d: EnDictView): Map String (Vec Int) =
   match cellGet(d.t9Index) {
     Some(m) -> m,
     None -> {
-      let m: Map String (Vec Int) = mapNew(); let keys: Vec String = vecNew(); let i = cellNew(0);
-      while (cellGet(i) < d.entryCount) {
-        let idx = cellGet(i); let e = entryAt(d, idx); let klen = strLen(e.key);
-        if (e.weight >= (if (klen == 2) 50000 else if (klen == 3) 42000 else 32000)) {
-          match wordToT9Digits(e.key) {
-            Some(k) -> match mapGet(m, k) {
-              Some(b) -> vecPush(b, idx),
-              None -> { let b: Vec Int = vecNew(); vecPush(b, idx); mapInsert(m, k, b); vecPush(keys, k) },
+      let m: Map String (Vec Int) = mapNew(); let keys: Vec String = vecNew();
+      for (i = 0) {
+        if (i < d.entryCount) {
+          let idx = i; let e = entryAt(d, idx); let klen = strLen(e.key);
+          if (e.weight >= (if (klen == 2) 50000 else if (klen == 3) 42000 else 32000)) {
+            match wordToT9Digits(e.key) {
+              Some(k) -> match mapGet(m, k) {
+                Some(b) -> vecPush(b, idx),
+                None -> { let b: Vec Int = vecNew(); vecPush(b, idx); mapInsert(m, k, b); vecPush(keys, k) },
+              },
+              None -> (),
+            }
+          };
+          continue(idx + 1)
+        }
+      };
+      for (ki = 0) {
+        if (ki < vecLen(keys)) {
+          match mapGet(m, vecGetOr(keys, ki, "")) {
+            Some(bucket) -> {
+              vecSortBy(bucket, 0, (a: Int, b: Int) -> entryAt(d, b).weight - entryAt(d, a).weight);
+              for () {
+                if (vecLen(bucket) > 4) {
+                  let _ = vecPop(bucket); ();
+                  continue()
+                }
+              }
             },
             None -> (),
-          }
-        };
-        cellSet(i, idx + 1)
-      };
-      let ki = cellNew(0);
-      while (cellGet(ki) < vecLen(keys)) {
-        match mapGet(m, vecGetOr(keys, cellGet(ki), "")) {
-          Some(bucket) -> {
-            vecSortBy(bucket, 0, (a: Int, b: Int) -> entryAt(d, b).weight - entryAt(d, a).weight);
-            while (vecLen(bucket) > 4) { let _ = vecPop(bucket); () }
-          },
-          None -> (),
-        };
-        cellSet(ki, cellGet(ki) + 1)
+          };
+          continue(ki + 1)
+        }
       };
       cellSet(d.t9Index, Some(m)); m
     },
@@ -240,8 +280,13 @@ pub def lookupT9(d: EnDictView, digits: String, limit: Int): Vec EnEntry =
   else match mapGet(getOrBuildT9Index(d), digits) {
     None -> vecNew(),
     Some(indices) -> {
-      let takeN = minInt(limit, vecLen(indices)); let out: Vec EnEntry = vecWithCap(takeN); let i = cellNew(0);
-      while (cellGet(i) < takeN) { vecPush(out, entryAt(d, vecGetOr(indices, cellGet(i), 0))); cellSet(i, cellGet(i) + 1) };
+      let takeN = minInt(limit, vecLen(indices)); let out: Vec EnEntry = vecWithCap(takeN);
+      for (i = 0) {
+        if (i < takeN) {
+          vecPush(out, entryAt(d, vecGetOr(indices, i, 0)));
+          continue(i + 1)
+        }
+      };
       out
     },
   }
